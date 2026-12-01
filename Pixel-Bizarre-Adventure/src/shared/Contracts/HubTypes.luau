@@ -7,6 +7,7 @@ local Map = require("./MapTypes")
 local Save = require("./SaveTypes")
 
 export type ShopOfferId = string
+export type PublicHubStation = "Shop" | "Smith" | "Clinic" | "Parlor" | "Hall" | "Activities" | "SetOut" | "Closed"
 
 export type ShopOffer = {
 	id: ShopOfferId,

@@ -5,6 +5,7 @@
 export type AssetId = string
 export type AssetKey =
 	  "TutorialStage"
+	| "MoriohHubMap"
 	| "PlayerIdle"
 	| "DarioIdle"
 	| "DarioWifeIdle"
@@ -130,6 +131,7 @@ export type AssetKey =
 -- Asset 0 is an unset placeholder. Render a local fallback for it.
 local assets: { [AssetKey]: AssetId } = {
 	TutorialStage = "rbxassetid://125950299050411", -- [STAGE 320x180] Raining Carriage Crash backdrop
+	MoriohHubMap = "rbxassetid://105620780195279", -- [MAP 640x360] Morioh Public Hub
 	PlayerIdle = "rbxassetid://132770080817195", -- [CHARACTER_LEGACY 96x96] Default modular fighter base (Tan)
 	DarioIdle = "rbxassetid://122621350377738", -- [CHARACTER 96x96] Tutorial Boss: Dario Brando battle idle (Row 88)
 	DarioWifeIdle = "rbxassetid://139194949847303", -- [CHARACTER 96x96] Tutorial Wave 2: Dario's Wife battle idle (Row 88)
