@@ -18,6 +18,8 @@ local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
 local OriginSelect = require(script.Parent.Parent.Battle.OriginSelect)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
+local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
+local PublicHubView = require(script.Parent.PublicHubView)
 local BlacksmithScreen = require(script.Parent.Parent.Phase4.BlacksmithScreen)
 local ClinicScreen = require(script.Parent.Parent.Phase4.ClinicScreen)
 local ParlorScreen = require(script.Parent.Parent.Phase4.ParlorScreen)
@@ -52,6 +54,9 @@ local HubScreen = {}
 function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local frame = PixelUi.frame(root, "Hub", 0, 0, 320, 180, Palette.Backdrop)
 	local topBar = CampaignUi.topBar(frame)
+	local campaignRemotes = ReplicatedStorage.Shared:FindFirstChild(Remote.Campaign.FolderName)
+	local stationRemote = if campaignRemotes then campaignRemotes:FindFirstChild(Remote.Campaign.OpenHubStation.name) else nil
+	local town = if not actions.isMock and stationRemote and stationRemote:IsA("RemoteEvent") then PublicHubView.start(root) else nil
 
 	-- Left column.
 	local stage = PixelUi.box(frame, "Stage", 2, 16, 98, 78, Palette.PurpleDark)
@@ -79,6 +84,27 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		Parlor = "D'Arby's Parlor",
 	}
 	local setOut = CampaignUi.button(frame, "SetOut", 4, 165, 94, 13, "SET OUT >")
+	local townControls = PixelUi.frame(root, "TownControls", 0, 0, 320, 180)
+	local townBag = CampaignUi.button(townControls, "Bag", 4, 152, 58, 24, "BAG")
+	local townParty = CampaignUi.button(townControls, "Party", 66, 152, 58, 24, "PARTY")
+	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
+	local townConnection: RBXScriptConnection? = nil
+	local function showTown(visible: boolean)
+		if not town then return end
+		town.showTown(visible)
+		townControls.Visible = visible
+		frame.Visible = not visible
+	end
+	townControls.Visible = false
+	backToTown.outline.Visible = town ~= nil
+	if town then
+		stationButtons.Shop.outline.Visible = false
+		for _, button in phase4Buttons do button.outline.Visible = false end
+		hallButton.outline.Visible = false
+		activityButton.outline.Visible = false
+		setOut.outline.Visible = false
+		showTown(true)
+	end
 
 	local content = PixelUi.frame(frame, "Content", CONTENT_X, 16, 214, 162)
 
@@ -672,6 +698,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		local function onClose()
 			overlay = nil
+			showTown(true)
 			rerender()
 			-- Every station spends the shared Yen wallet. Show the current balance.
 			actions.refreshCampaign()
@@ -688,6 +715,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		else
 			overlay = ParlorScreen.open(frame, { client = client, toast = actions.toast, onClose = onClose })
 		end
+		showTown(false)
 	end
 
 	for kind, button in phase4Buttons do
@@ -721,6 +749,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			toast = actions.toast,
 			onClose = function()
 				overlay = nil
+				showTown(true)
 				rerender()
 				-- Pass the Torch resets the campaign, and Echo bonuses can change it.
 				actions.refreshCampaign()
@@ -729,6 +758,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				actions.refreshCampaign()
 			end,
 		})
+		showTown(false)
 	end
 	hallButton.button.Activated:Connect(function()
 		openHall()
@@ -759,17 +789,19 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			toast = actions.toast,
 			onClose = function()
 				overlay = nil
+				showTown(true)
 				rerender()
 				-- Payouts change the Yen balance.
 				actions.refreshCampaign()
 			end,
 		})
+		showTown(false)
 	end
 	activityButton.button.Activated:Connect(function()
 		openActivities()
 	end)
 
-	setOut.button.Activated:Connect(function()
+	local function venture()
 		local hub = hubPayload()
 		if busy or not hub then
 			return
@@ -779,7 +811,32 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			return
 		end
 		actions.submit({ kind = "Navigate", destination = "ActMap" })
+	end
+	setOut.button.Activated:Connect(venture)
+
+	local function openTab(tab: Station)
+		if busy or overlay or openingStation then return end
+		station, selection = tab, nil
+		showTown(false)
+		rerender()
+	end
+	townBag.button.Activated:Connect(function() openTab("Bag") end)
+	townParty.button.Activated:Connect(function() openTab("Party") end)
+	backToTown.button.Activated:Connect(function()
+		if not busy and not overlay and not openingStation then showTown(true) end
 	end)
+	if town and stationRemote and stationRemote:IsA("RemoteEvent") then
+		townConnection = stationRemote.OnClientEvent:Connect(function(stationId: HubTypes.PublicHubStation, label: string)
+			if not townControls.Visible or busy or overlay or openingStation then return end
+			if stationId == "SetOut" then venture()
+			elseif stationId == "Closed" then actions.toast(label .. " is closed.")
+			elseif stationId == "Shop" then openTab("Shop")
+			elseif stationId == "Hall" then openHall()
+			elseif stationId == "Activities" then openActivities()
+			elseif stationId == "Smith" or stationId == "Clinic" or stationId == "Parlor" then openStation(stationId)
+			end
+		end)
+	end
 
 	function self.render(_self: Screen.Screen, current: Snapshot)
 		local scene = current.scene
@@ -815,12 +872,15 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 
 	function self.destroy(_self: Screen.Screen)
+		if townConnection then townConnection:Disconnect() end
+		if town then town.close() end
 		local open = overlay
 		overlay = nil
 		if open then
 			open:destroy()
 		end
 		frame:Destroy()
+		townControls:Destroy()
 	end
 
 	return self

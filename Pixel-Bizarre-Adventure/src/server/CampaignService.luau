@@ -9,6 +9,7 @@ local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract"
 local Session = require("@game/ReplicatedStorage/Shared/Core/CampaignSession")
 local ActBattle = require("@game/ReplicatedStorage/Shared/Core/CampaignActBattle")
 local Progression = require("@game/ReplicatedStorage/Shared/Core/CampaignProgression")
+local PublicHubWorld = require("./PublicHubWorld")
 
 local onboardingSteps = table.freeze({
 	"Joined", "AppearanceCreated", "TutorialStarted", "TutorialCleared", "OriginChosen",
@@ -101,6 +102,10 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	local actUpdates = Instance.new("RemoteEvent")
 	actUpdates.Name = actRoutes.ActBattleSnapshotChanged.name
 	actUpdates.Parent = actFolder
+	local station = Instance.new("RemoteEvent")
+	station.Name = routes.OpenHubStation.name
+	station.Parent = folder
+	local hubWorld = PublicHubWorld.new(station, session.isSafeHub)
 
 	local timers: { [number]: { battleId: string, deadline: number } } = {}
 	local function scheduleCheck(player: Player)
@@ -125,6 +130,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 			if not ok then
 				warn("Act battle QTE timeout failed", result)
 			elseif result and result.ok and player.Parent == Players then
+				hubWorld.sync(player)
 				recordOnboarding(player, session.onboarding(userId))
 				actUpdates:FireClient(player, result.snapshot)
 				if result.campaignSnapshot then updates:FireClient(player, result.campaignSnapshot) end
@@ -151,6 +157,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 				warn("Campaign request failed", name, result)
 				return errorResponse("SaveUnavailable", "The campaign request could not be completed.")
 			end
+			hubWorld.sync(player)
 			if result.ok then recordOnboarding(player, session.onboarding(id)) end
 			return result
 		end

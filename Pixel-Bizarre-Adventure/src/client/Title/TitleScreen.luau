@@ -1,0 +1,646 @@
+--!strict
+-- The title screen, Character Select and Character Creator, shown when the
+-- client starts and before the campaign loads.
+--
+-- Layers, back to front, on 640 x 360 canvases. The art canvas covers the
+-- whole screen (cropping a little on screens that aren't 16:9); the logo,
+-- menu and pages sit on a second canvas fitted inside the safe area.
+--   1. background   bg_gradient.png, full screen
+--   2. dots         dot_tile.png 96 x 96, always scrolling upward
+--   3. characters   characters.png lineup, full screen
+--   4. PIXEL'S      top half of the logo, shown at once
+--   5. BIZARRE ADVENTURE, its purple trails and the star: slides in from the
+--      right CONFIG.intro.delaySeconds later, then sways left/right and bobs
+--   6. menu         CHARACTER SELECT / SERVER SELECT / SETTINGS image buttons
+--   7. version text (bottom right, empty until there is one to show)
+-- The logo and menu are the full mockup scaled by CONFIG.menuScale (0.75).
+--
+-- CHARACTER SELECT opens the save slots (SlotSelect); an empty slot opens the
+-- Creator (CharacterCreator). TitleScreen.show(playerGui) yields until a
+-- character is picked or created, fades out, removes everything it made and
+-- returns that slot.
+--
+-- Image ids: each layer takes CONFIG.images[layer] when set, otherwise the
+-- AssetManifest key named in IMAGE_KEYS, otherwise a local fallback.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
+local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local TitleUi = require(script.Parent.TitleUi)
+local SlotStore = require(script.Parent.SlotStore)
+local SlotSelect = require(script.Parent.SlotSelect)
+local CharacterCreator = require(script.Parent.CharacterCreator)
+
+local TitleScreen = {}
+
+export type Layer =
+	"background"
+	| "dots"
+	| "characters"
+	| "logoPixels"
+	| "logoBizarre"
+	| "star"
+	| "btnCharacterSelect"
+	| "btnCharacterSelectHighlighted"
+	| "btnServerSelect"
+	| "btnServerSelectHighlighted"
+	| "btnSettings"
+	| "btnSettingsHighlighted"
+	| "btnBlank"
+	| "btnBlankHighlighted"
+
+export type MenuId = "CharacterSelect" | "ServerSelect" | "Settings"
+
+local UNSET = PixelUi.UNSET_ASSET
+
+TitleScreen.CONFIG = {
+	-- Image ids (not Decal ids), owned by the PBA group 245426840. Set one to
+	-- UNSET to fall back to the AssetManifest key or the local fallback.
+	images = {
+		background = "rbxassetid://79611232855164", -- bg_gradient.png 640 x 360
+		dots = "rbxassetid://94222642932335", -- dot_tile.png 96 x 96
+		characters = "rbxassetid://88367291269890", -- characters.png 640 x 360
+		logoPixels = "rbxassetid://102395087720303", -- logo_pixels.png 220 x 96 (PIXEL'S only)
+		logoBizarre = "rbxassetid://126643532593785", -- logo_bizarre.png 220 x 96 (trails + BIZARRE ADVENTURE)
+		star = "rbxassetid://132142430030795", -- star.png 72 x 72
+		btnCharacterSelect = "rbxassetid://133764721469393", -- 260 x 30
+		btnCharacterSelectHighlighted = "rbxassetid://125076533658961",
+		btnServerSelect = "rbxassetid://120518521846718",
+		btnServerSelectHighlighted = "rbxassetid://74189445584166",
+		btnSettings = "rbxassetid://104571258128734",
+		btnSettingsHighlighted = "rbxassetid://88386789488161",
+		btnBlank = "rbxassetid://134014718230642",
+		btnBlankHighlighted = "rbxassetid://81172960681348",
+	} :: { [Layer]: string },
+
+	-- The logo and menu at 75% of the full-screen mockup.
+	menuScale = 0.75,
+
+	dots = {
+		-- Canvas pixels per second. Positive scrolls upward.
+		speed = 12,
+		tileSize = 96,
+		transparency = 0,
+	},
+
+	logo = {
+		-- Mockup logo scale (2x art pixels) times menuScale.
+		scale = 1.5,
+		centerX = 320,
+		top = 40,
+	},
+
+	intro = {
+		-- PIXEL'S shows at once; the rest slides in from the right this much later.
+		delaySeconds = 1,
+		slideSeconds = 0.9,
+		fromOffsetX = 480,
+	},
+
+	-- After the slide: left/right sway and up/down bob of BIZARRE ADVENTURE,
+	-- the trails and the star. Travel is the full distance from one end to
+	-- the other in canvas pixels; seconds is one leg (right, or left).
+	sway = {
+		xTravel = 45,
+		xSeconds = 2,
+		yTravel = 15,
+		ySeconds = 4,
+	},
+
+	star = {
+		visible = true,
+		-- Held still for now so the sway can be judged on its own.
+		spin = false,
+		degreesPerSecond = 90,
+		-- 0 spins smoothly; 15 turns it in 15 degree steps.
+		stepDegrees = 0,
+		-- Centre on the trails' left end, in logo art pixels.
+		logoAnchorX = 30,
+		logoAnchorY = 56,
+	},
+
+	menu = {
+		top = 200,
+		-- Distance between button tops, before scaling (mockup: 36).
+		spacing = 36,
+	},
+
+	-- Bottom-right text such as the update number. Empty shows nothing.
+	versionText = "",
+
+	fadeSeconds = 0.35,
+}
+
+-- AssetManifest keys checked when CONFIG.images leaves a layer unset.
+local IMAGE_KEYS: { [Layer]: string } = {
+	background = "TitleBackground",
+	dots = "TitleDotTile",
+	characters = "TitleCharacters",
+	logoPixels = "TitleLogoPixels",
+	logoBizarre = "TitleLogoBizarre",
+	star = "TitleStar",
+	btnCharacterSelect = "TitleBtnCharacterSelect",
+	btnCharacterSelectHighlighted = "TitleBtnCharacterSelectHighlighted",
+	btnServerSelect = "TitleBtnServerSelect",
+	btnServerSelectHighlighted = "TitleBtnServerSelectHighlighted",
+	btnSettings = "TitleBtnSettings",
+	btnSettingsHighlighted = "TitleBtnSettingsHighlighted",
+	btnBlank = "TitleBtnBlank",
+	btnBlankHighlighted = "TitleBtnBlankHighlighted",
+}
+
+local MENU: { { id: MenuId, label: string, normal: Layer, highlighted: Layer } } = {
+	{ id = "CharacterSelect", label = "CHARACTER SELECT", normal = "btnCharacterSelect", highlighted = "btnCharacterSelectHighlighted" },
+	{ id = "ServerSelect", label = "SERVER SELECT", normal = "btnServerSelect", highlighted = "btnServerSelectHighlighted" },
+	{ id = "Settings", label = "SETTINGS", normal = "btnSettings", highlighted = "btnSettingsHighlighted" },
+}
+
+local COMING_SOON: { [MenuId]: string } = {
+	ServerSelect = "Server Select is coming soon.",
+	Settings = "Settings are coming soon.",
+}
+
+local CANVAS_WIDTH = PixelUi.HUD_WIDTH
+local CANVAS_HEIGHT = PixelUi.HUD_HEIGHT
+local LOGO_WIDTH, LOGO_HEIGHT = 220, 96
+local STAR_SIZE = 72
+local BUTTON_WIDTH, BUTTON_HEIGHT = 260, 30
+local TOAST_SECONDS = 2.5
+-- How far past the safe area the closing fade reaches, in screen pixels.
+local FADE_BLEED = 400
+
+local GRADIENT_EDGE = Color3.fromRGB(22, 6, 51)
+local GRADIENT_MIDDLE = Color3.fromRGB(45, 13, 94)
+local GOLD = Color3.fromHex("#f6c94a")
+
+local CONFIRM_KEYS: { [Enum.KeyCode]: boolean } = {
+	[Enum.KeyCode.Return] = true,
+	[Enum.KeyCode.KeypadEnter] = true,
+	[Enum.KeyCode.Space] = true,
+	[Enum.KeyCode.ButtonA] = true,
+	[Enum.KeyCode.ButtonStart] = true,
+}
+local UP_KEYS: { [Enum.KeyCode]: boolean } = { [Enum.KeyCode.Up] = true, [Enum.KeyCode.W] = true, [Enum.KeyCode.DPadUp] = true }
+local DOWN_KEYS: { [Enum.KeyCode]: boolean } = { [Enum.KeyCode.Down] = true, [Enum.KeyCode.S] = true, [Enum.KeyCode.DPadDown] = true }
+
+-- The image id for a layer, or nil when nothing is uploaded yet.
+function TitleScreen.imageFor(layer: Layer): string?
+	local configured = TitleScreen.CONFIG.images[layer]
+	if configured and configured ~= "" and configured ~= UNSET then
+		return configured
+	end
+	local fromManifest = (AssetManifest :: any)[IMAGE_KEYS[layer]]
+	if type(fromManifest) == "string" and fromManifest ~= "" and fromManifest ~= UNSET then
+		return fromManifest
+	end
+	return nil
+end
+
+-- Star rotation after `elapsed` seconds, snapped to stepDegrees when set.
+function TitleScreen.starRotation(elapsed: number): number
+	local star = TitleScreen.CONFIG.star
+	if not star.spin then
+		return 0
+	end
+	local angle = (elapsed * star.degreesPerSecond) % 360
+	if star.stepDegrees > 0 then
+		angle = math.floor(angle / star.stepDegrees) * star.stepDegrees
+	end
+	return angle
+end
+
+-- Upward dot offset after `elapsed` seconds: whole canvas pixels in
+-- (-tileSize, 0], so the tiled strip loops without a seam.
+function TitleScreen.dotOffset(elapsed: number): number
+	local dots = TitleScreen.CONFIG.dots
+	local travel = math.floor(elapsed * dots.speed) % dots.tileSize
+	return -travel
+end
+
+-- Where BIZARRE ADVENTURE sits relative to its resting place after `elapsed`
+-- seconds on the title: hidden (nil) before the delay, sliding in with an
+-- eased overshoot, then swaying and bobbing. Whole canvas pixels.
+function TitleScreen.logoOffset(elapsed: number): (number?, number)
+	local intro = TitleScreen.CONFIG.intro
+	local sway = TitleScreen.CONFIG.sway
+	if elapsed < intro.delaySeconds then
+		return nil, 0
+	end
+	local sliding = elapsed - intro.delaySeconds
+	if sliding < intro.slideSeconds then
+		local eased = TweenService:GetValue(sliding / intro.slideSeconds, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		return math.round(intro.fromOffsetX * (1 - eased)), 0
+	end
+	local t = sliding - intro.slideSeconds
+	local x = sway.xTravel / 2 * math.sin(math.pi * t / sway.xSeconds)
+	local y = sway.yTravel / 2 * math.sin(math.pi * t / sway.ySeconds)
+	return math.round(x), math.round(y)
+end
+
+local function buildBackground(canvas: Frame)
+	local id = TitleScreen.imageFor("background")
+	if id then
+		PixelUi.image(canvas, "Background", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, id).ZIndex = 1
+		return
+	end
+	local fill = PixelUi.frame(canvas, "Background", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, Color3.new(1, 1, 1))
+	fill.ZIndex = 1
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = 90
+	gradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, GRADIENT_EDGE),
+		ColorSequenceKeypoint.new(0.5, GRADIENT_MIDDLE),
+		ColorSequenceKeypoint.new(1, GRADIENT_EDGE),
+	})
+	gradient.Parent = fill
+end
+
+-- A tiled strip one tile taller than the canvas, moved up by up to one tile
+-- and wrapped: an endless upward scroll.
+local function buildDots(canvas: Frame): ImageLabel?
+	local id = TitleScreen.imageFor("dots")
+	if not id then
+		return nil
+	end
+	local dots = TitleScreen.CONFIG.dots
+	local strip = PixelUi.image(canvas, "Dots", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT + dots.tileSize, id)
+	strip.ScaleType = Enum.ScaleType.Tile
+	strip.TileSize = UDim2.fromOffset(dots.tileSize, dots.tileSize)
+	strip.ImageTransparency = dots.transparency
+	strip.ZIndex = 2
+	return strip
+end
+
+local function outlined(parent: Instance, name: string, x: number, y: number, w: number, h: number, text: string, size: number, color: Color3): TextLabel
+	local label = TitleUi.label(parent, name, x, y, w, h, text, size, color, Enum.TextXAlignment.Center)
+	label.TextTruncate = Enum.TextTruncate.None
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = PixelUi.Colors.Ink
+	stroke.Thickness = 2
+	stroke.LineJoinMode = Enum.LineJoinMode.Miter
+	stroke.Parent = label
+	return label
+end
+
+export type Logo = { pixels: GuiObject, bizarre: Frame, star: ImageLabel?, left: number, top: number }
+
+-- PIXEL'S and the sliding group share one rectangle so they line up exactly
+-- when the group is at rest.
+local function buildLogo(parent: Frame): Logo
+	local logo = TitleScreen.CONFIG.logo
+	local width, height = LOGO_WIDTH * logo.scale, LOGO_HEIGHT * logo.scale
+	local left = math.round(logo.centerX - width / 2)
+	local top = logo.top
+
+	local pixelsId = TitleScreen.imageFor("logoPixels")
+	local pixels: GuiObject
+	if pixelsId then
+		pixels = PixelUi.image(parent, "LogoPixels", left, top, width, height, pixelsId)
+	else
+		pixels = outlined(parent, "LogoPixels", left, top, width, math.floor(height * 0.36), "PIXEL'S", 40, Color3.fromHex("#f7a8e0"))
+	end
+	pixels.ZIndex = 4
+
+	local bizarre = PixelUi.frame(parent, "LogoBizarre", left, top, width, height)
+	bizarre.ZIndex = 5
+	local bizarreId = TitleScreen.imageFor("logoBizarre")
+	if bizarreId then
+		PixelUi.image(bizarre, "Art", 0, 0, width, height, bizarreId).ZIndex = 5
+	else
+		outlined(bizarre, "Bizarre", 0, math.floor(height * 0.42), width, math.floor(height * 0.28), "BIZARRE", 28, GOLD).ZIndex = 5
+		outlined(bizarre, "Adventure", 0, math.floor(height * 0.7), width, math.floor(height * 0.28), "ADVENTURE", 28, GOLD).ZIndex = 5
+	end
+
+	local starConfig = TitleScreen.CONFIG.star
+	local starId = TitleScreen.imageFor("star")
+	local star: ImageLabel? = nil
+	if starConfig.visible and starId then
+		local size = STAR_SIZE * logo.scale
+		local cx, cy = starConfig.logoAnchorX * logo.scale, starConfig.logoAnchorY * logo.scale
+		local image = PixelUi.image(bizarre, "Star", math.round(cx - size / 2), math.round(cy - size / 2), size, size, starId)
+		image.ZIndex = 6
+		star = image
+	end
+	return { pixels = pixels, bizarre = bizarre, star = star, left = left, top = top }
+end
+
+export type MenuButton = { id: MenuId, image: GuiButton, setHighlighted: (on: boolean) -> () }
+
+local function buildMenu(parent: Frame): { MenuButton }
+	local scale = TitleScreen.CONFIG.menuScale
+	local w, h = BUTTON_WIDTH * scale, BUTTON_HEIGHT * scale
+	local x = (CANVAS_WIDTH - w) / 2
+	local buttons: { MenuButton } = {}
+	for i, entry in MENU do
+		local y = TitleScreen.CONFIG.menu.top + (i - 1) * TitleScreen.CONFIG.menu.spacing * scale
+		local normal, lit = TitleScreen.imageFor(entry.normal), TitleScreen.imageFor(entry.highlighted)
+		if normal and lit then
+			local button = Instance.new("ImageButton")
+			button.Name = entry.id
+			button.BackgroundTransparency = 1
+			button.BorderSizePixel = 0
+			button.AutoButtonColor = false
+			button.Position = UDim2.fromOffset(x, y)
+			button.Size = UDim2.fromOffset(w, h)
+			button.Image = normal
+			button.ResampleMode = Enum.ResamplerMode.Pixelated
+			button.ZIndex = 7
+			button.Parent = parent
+			buttons[i] = {
+				id = entry.id,
+				image = button,
+				setHighlighted = function(on: boolean)
+					button.Image = if on then lit else normal
+				end,
+			}
+		else
+			local fallback = TitleUi.button(parent, entry.id, x, y, w, h, entry.label, TitleUi.TEXT)
+			fallback.frame.ZIndex = 7
+			fallback.button.ZIndex = 7
+			buttons[i] = {
+				id = entry.id,
+				image = fallback.button,
+				setHighlighted = function(on: boolean)
+					fallback.setState(if on then "Gold" else "Normal")
+				end,
+			}
+		end
+	end
+	return buttons
+end
+
+-- A 640 x 360 canvas centred in `screenGui`, kept scaled to the screen.
+-- "Cover" fills the whole screen and crops what spills over (the art);
+-- "Contain" fits inside the safe area so no control is cut off (the UI).
+local function canvasIn(screenGui: ScreenGui, mode: "Cover" | "Contain"): (Frame, () -> ())
+	local canvas = Instance.new("Frame")
+	canvas.Name = "Canvas"
+	canvas.AnchorPoint = Vector2.new(0.5, 0.5)
+	canvas.Position = UDim2.fromScale(0.5, 0.5)
+	canvas.Size = UDim2.fromOffset(CANVAS_WIDTH, CANVAS_HEIGHT)
+	canvas.BackgroundTransparency = 1
+	canvas.BorderSizePixel = 0
+	canvas.ClipsDescendants = false
+	canvas.Parent = screenGui
+	local scale = Instance.new("UIScale")
+	scale.Parent = canvas
+	local function refit()
+		local size = screenGui.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+		local x, y = size.X / CANVAS_WIDTH, size.Y / CANVAS_HEIGHT
+		scale.Scale = if mode == "Cover" then math.max(x, y) else math.min(x, y)
+	end
+	local connection = screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
+	refit()
+	return canvas, function()
+		connection:Disconnect()
+	end
+end
+
+-- Shows the title and yields until a character is picked or created.
+-- Returns the chosen slot.
+function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?): SlotStore.Slot
+	local config = TitleScreen.CONFIG
+	local slots = store or SlotStore.new()
+
+	-- The art fills the whole screen, under the top bar and notch too.
+	local backdropGui = Instance.new("ScreenGui")
+	backdropGui.Name = "PixelTitleBackdrop"
+	backdropGui.DisplayOrder = 19
+	backdropGui.IgnoreGuiInset = true
+	backdropGui.ScreenInsets = Enum.ScreenInsets.None
+	backdropGui.ResetOnSpawn = false
+	backdropGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local art, stopArt = canvasIn(backdropGui, "Cover")
+
+	buildBackground(art)
+	local dots = buildDots(art)
+	local characters = TitleScreen.imageFor("characters")
+	if characters then
+		PixelUi.image(art, "Characters", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, characters).ZIndex = 3
+	end
+
+	-- Logo, menu and pages fit inside the safe area.
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "PixelTitle"
+	screenGui.DisplayOrder = 20
+	screenGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local canvas, stopCanvas = canvasIn(screenGui, "Contain")
+
+	-- Darkens the art behind Character Select and the Creator.
+	local shade = PixelUi.frame(art, "Shade", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, Color3.fromHex("#07040f"))
+	shade.BackgroundTransparency = 0.35
+	shade.ZIndex = 8
+	shade.Visible = false
+
+	local menuLayer = PixelUi.frame(canvas, "Menu", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
+	menuLayer.ZIndex = 4
+	local logo = buildLogo(menuLayer)
+	logo.bizarre.Visible = false
+	local menuButtons = buildMenu(menuLayer)
+
+	local version = TitleUi.label(canvas, "Version", CANVAS_WIDTH - 210, CANVAS_HEIGHT - 18, 200, 14, config.versionText, TitleUi.SMALL, TitleUi.Colors.Dim, Enum.TextXAlignment.Right)
+	version.ZIndex = 7
+
+	-- Along the bottom edge, under the page counter and clear of BACK.
+	local toastLabel = TitleUi.label(canvas, "Toast", 120, CANVAS_HEIGHT - 20, CANVAS_WIDTH - 240, 18, "", TitleUi.TEXT, GOLD, Enum.TextXAlignment.Center)
+	toastLabel.ZIndex = 20
+	local toastStroke = Instance.new("UIStroke")
+	toastStroke.Color = PixelUi.Colors.Ink
+	toastStroke.Thickness = 2
+	toastStroke.Parent = toastLabel
+	local toastToken = 0
+	local function toast(message: string)
+		toastToken += 1
+		local token = toastToken
+		toastLabel.Text = string.upper(message)
+		task.delay(TOAST_SECONDS, function()
+			if toastToken == token then
+				toastLabel.Text = ""
+			end
+		end)
+	end
+
+	-- Covers both guis edge to edge on the way out.
+	local fade = Instance.new("Frame")
+	fade.Name = "Fade"
+	fade.BackgroundColor3 = Color3.new(0, 0, 0)
+	fade.BackgroundTransparency = 1
+	fade.BorderSizePixel = 0
+	fade.Position = UDim2.fromOffset(-FADE_BLEED, -FADE_BLEED)
+	fade.Size = UDim2.new(1, 2 * FADE_BLEED, 1, 2 * FADE_BLEED)
+	fade.ZIndex = 30
+	fade.Parent = screenGui
+
+	backdropGui.Parent = playerGui
+	screenGui.Parent = playerGui
+
+	local done = Instance.new("BindableEvent")
+	local chosen: SlotStore.Slot? = nil
+	local leaving = false
+	local connections: { RBXScriptConnection } = {}
+	local pageKind: "Menu" | "Slots" | "Creator" = "Menu"
+	local page: { destroy: () -> () }? = nil
+	local selected = 1
+
+	local function highlight(index: number)
+		selected = index
+		for i, button in menuButtons do
+			button.setHighlighted(i == selected)
+		end
+	end
+	highlight(1)
+
+	local function finish(slot: SlotStore.Slot)
+		if leaving then
+			return
+		end
+		leaving = true
+		chosen = slot
+		local tween = TweenService:Create(fade, TweenInfo.new(config.fadeSeconds, Enum.EasingStyle.Linear), { BackgroundTransparency = 0 })
+		tween.Completed:Once(function()
+			done:Fire()
+		end)
+		tween:Play()
+	end
+
+	local openSlots: () -> ()
+	local function openMenu()
+		local old = page
+		if old then
+			old.destroy()
+		end
+		page = nil
+		pageKind = "Menu"
+		shade.Visible = false
+		menuLayer.Visible = true
+		highlight(selected)
+	end
+
+	local function openCreator(index: number)
+		local old = page
+		if old then
+			old.destroy()
+		end
+		pageKind = "Creator"
+		page = CharacterCreator.new(canvas, index, {
+			create = function(slotIndex: number, character: SlotStore.Character)
+				local ok, message = slots:save(slotIndex, character)
+				if not ok then
+					toast(message or "Couldn't save that character.")
+					return
+				end
+				local slot = slots:get(slotIndex)
+				if slot then
+					finish(slot)
+				end
+			end,
+			back = function()
+				openSlots()
+			end,
+			toast = toast,
+		})
+	end
+
+	function openSlots()
+		local old = page
+		if old then
+			old.destroy()
+		end
+		pageKind = "Slots"
+		shade.Visible = true
+		menuLayer.Visible = false
+		page = SlotSelect.new(canvas, slots, {
+			play = finish,
+			create = openCreator,
+			back = openMenu,
+			toast = toast,
+		})
+	end
+
+	local function activate(index: number)
+		if leaving or pageKind ~= "Menu" then
+			return
+		end
+		highlight(index)
+		local id = menuButtons[index].id
+		if id == "CharacterSelect" then
+			openSlots()
+		else
+			toast(COMING_SOON[id] or "Coming soon.")
+		end
+	end
+
+	for i, button in menuButtons do
+		table.insert(connections, button.image.MouseEnter:Connect(function()
+			if pageKind == "Menu" then
+				highlight(i)
+			end
+		end))
+		table.insert(connections, button.image.Activated:Connect(function()
+			activate(i)
+		end))
+	end
+
+	table.insert(
+		connections,
+		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+			if processed or pageKind ~= "Menu" then
+				return
+			end
+			if UP_KEYS[input.KeyCode] then
+				highlight(if selected <= 1 then #menuButtons else selected - 1)
+			elseif DOWN_KEYS[input.KeyCode] then
+				highlight(if selected >= #menuButtons then 1 else selected + 1)
+			elseif CONFIRM_KEYS[input.KeyCode] then
+				activate(selected)
+			end
+		end)
+	)
+
+	local elapsed = 0
+	table.insert(
+		connections,
+		RunService.RenderStepped:Connect(function(dt: number)
+			elapsed += dt
+			if dots then
+				dots.Position = UDim2.fromOffset(0, TitleScreen.dotOffset(elapsed))
+			end
+			local x, y = TitleScreen.logoOffset(elapsed)
+			logo.bizarre.Visible = x ~= nil
+			if x then
+				logo.bizarre.Position = UDim2.fromOffset(logo.left + x, logo.top + y)
+			end
+			local star = logo.star
+			if star then
+				star.Rotation = TitleScreen.starRotation(elapsed)
+			end
+		end)
+	)
+
+	done.Event:Wait()
+
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	local open = page
+	if open then
+		open.destroy()
+	end
+	done:Destroy()
+	stopArt()
+	stopCanvas()
+	screenGui:Destroy()
+	backdropGui:Destroy()
+	return chosen :: SlotStore.Slot
+end
+
+return TitleScreen
