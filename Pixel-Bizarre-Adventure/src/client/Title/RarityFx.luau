@@ -225,10 +225,11 @@ function RarityFx.emit(label: TextLabel, layer: GuiObject, isBizarre: () -> bool
 						startX += textEnd
 					end
 					count += 1
-					local size = math.max(10, math.min(18, label.Size.Y.Offset + 2))
+					local height = label.Size.Y.Offset
+					local size = math.clamp(math.round(height * 1.5), 16, 28)
 					local glyph = RarityFx.glyph(layer, size)
-					local x = startX + math.random(-2, 6)
-					local y = at.Y + math.random(0, 4)
+					local x = startX + size / 2 + math.random(0, 6)
+					local y = at.Y + height / 2 + math.random(-2, 2)
 					glyph.Position = UDim2.fromOffset(x, y)
 					glyph.Rotation = math.random(-14, 4)
 					glyph.TextTransparency = 1

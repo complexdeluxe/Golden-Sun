@@ -361,13 +361,17 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		local line = Bloodlines.roll()
 		bloodlineId = line.id
 		hintText = ""
+		-- CanvasPosition is in screen pixels, so scale the row's canvas y.
+		local pixels = scroller.AbsoluteCanvasSize.Y / math.max(1, y)
+		local window = scroller.AbsoluteWindowSize.Y
+		local bottom = math.max(0, scroller.AbsoluteCanvasSize.Y - window)
 		local row = rows[line.id]
 		if row then
-			local target = math.max(0, row.y - scroller.AbsoluteWindowSize.Y / 2)
+			local target = math.clamp(row.y * pixels - window / 2, 0, bottom)
 			scroller.CanvasPosition = Vector2.new(0, target)
 		else
 			-- Common: show the bottom of the list, where the Common line is.
-			scroller.CanvasPosition = Vector2.new(0, y)
+			scroller.CanvasPosition = Vector2.new(0, bottom)
 		end
 		refresh()
 	end)
