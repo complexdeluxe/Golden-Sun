@@ -43,6 +43,7 @@ local PixelUi = require(script.Parent.PixelUi)
 local FighterSprite = require(script.Parent.FighterSprite)
 local SpriteSheet = require(script.Parent.SpriteSheet)
 local Audio = require(script.Parent.Parent.Audio.Audio)
+local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 
 -- The HUD draws the shared battle fields. The sandbox adds the Black Sabbath
@@ -536,6 +537,30 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local ringApproach, ringApproachStroke = circle(ringArea, "Approach", Colors.Victory)
 	ringApproach.Position = Hud.offset(40, 31)
 	ringTargetStroke.Thickness = Hud.scale
+	-- Colorblind setting: a white dashed ring just outside the target, so
+	-- the overlap reads without telling gold from white.
+	local dashFrames: { Frame } = {}
+	local DASHES = 12
+	for i = 1, DASHES do
+		local angle = (i - 1) / DASHES * math.pi * 2
+		local dash = Instance.new("Frame")
+		dash.Name = `Dash{i}`
+		dash.AnchorPoint = Vector2.new(0.5, 0.5)
+		dash.Position = UDim2.fromScale(0.5 + 0.66 * math.cos(angle), 0.5 + 0.66 * math.sin(angle))
+		dash.Size = UDim2.fromOffset(3 * Hud.scale, Hud.scale)
+		dash.Rotation = math.deg(angle) + 90
+		dash.BorderSizePixel = 0
+		dash.BackgroundColor3 = Color3.new(1, 1, 1)
+		dash.ZIndex = ringTarget.ZIndex + 1
+		dash.Parent = ringTarget
+		table.insert(dashFrames, dash)
+	end
+	local unwatchDashes = ClientSettings.watch(function(settings)
+		for _, dash in dashFrames do
+			dash.Visible = settings.colorblindRing
+		end
+	end)
+	ringTarget.Destroying:Once(unwatchDashes)
 	ringApproachStroke.Thickness = 2 * Hud.scale
 	local ringCount = Hud.label(qteFill, "RingCount", 142, 30, 54, 9, "", Colors.Text)
 	local ringHint = Hud.label(qteFill, "RingHint", 142, 44, 54, 9, "", Colors.TextDim)

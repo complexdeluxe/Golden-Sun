@@ -203,4 +203,15 @@ return table.freeze({
 		GetActivitySnapshot = remoteFunction("GetActivitySnapshot"),
 		SubmitActivityAction = remoteFunction("SubmitActivityAction"),
 	}),
+	Title = table.freeze({
+		FolderName = "TitleRemotes",
+		GetSettings = remoteFunction("GetSettings"),
+		SaveSettings = remoteFunction("SaveSettings"),
+		CheckName = remoteFunction("CheckName"),
+		ListServers = remoteFunction("ListServers"),
+		JoinServer = remoteFunction("JoinServer"),
+		QuickJoin = remoteFunction("QuickJoin"),
+		CreatePrivateServer = remoteFunction("CreatePrivateServer"),
+		JoinPrivateCode = remoteFunction("JoinPrivateCode"),
+	}),
 })

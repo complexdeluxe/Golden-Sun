@@ -1,28 +1,41 @@
 --!strict
--- Character Creator for a save slot.
+-- Character Creator for a save slot, laid out like the Character Creation
+-- concept (build_menu_ui_concepts.py, screen 3) on the 640 x 360 canvas.
 --
--- The character stands in the middle of the screen. Left panel: name, gender,
--- age, the free bloodline roll and the bloodline odds list. Right panel: all
--- appearance choices together (skin tone, hairstyle, hair colour) with a
--- RANDOM button. CREATE saves the slot; BACK returns to Character Select.
+-- Left, IDENTITY & BLOODLINE: name, gender, age, the bloodline ROLL with its
+-- rolls left, the rolled result, and every bloodline's chance in a
+-- scrolling list grouped by tier (Common is one line: ordinary surnames
+-- with no buffs).
+-- Centre: the full name, the character on a pedestal with IDLE / WALK /
+-- GUARD previews, a summary, BACK and CREATE.
+-- Right, ORIGIN & APPEARANCE: starting origin, character model, skin tone,
+-- hairstyle and hair colour, with RANDOM.
 --
--- There is no female sprite yet, so Female keeps the current body and says so.
+-- CREATE asks the server to check the name (rules plus Roblox's text
+-- filter) before saving the slot. There is no female sprite yet, so Female
+-- keeps the current body and says so.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignUi = require(script.Parent.Parent.Campaign.CampaignUi)
-local TitleUi = require(script.Parent.TitleUi)
+local MenuKit = require(script.Parent.MenuKit)
 local Bloodlines = require(script.Parent.Bloodlines)
+local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
+local TitleConnection = require(script.Parent.TitleConnection)
+local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
 
-local Colors = TitleUi.Colors
+local Colors = MenuKit.Colors
 
-local PANEL_W = 204
-local PANEL_H = 344
-local PANEL_TOP = 8
 local DEFAULT_AGE = 17
+-- Free rolls for one new character.
+local ROLLS = 3
+local ROW_H = 15
+local TIER_H = 18
 
-local AGE_NOTE = "Younger characters age more slowly. Some things stay locked for non-adults."
+local ORIGIN_TEXT: { [SlotStore.Origin]: string } = { Part1_Hamon = "PART 1 HAMON", Part3_Stand = "PART 3 STAND" }
 
 export type Callbacks = {
 	create: (index: number, character: SlotStore.Character) -> (),
@@ -40,132 +53,217 @@ local CharacterCreator = {}
 function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callbacks): Page
 	local root = PixelUi.frame(canvas, "Creator", 0, 0, 640, 360)
 	root.ZIndex = 10
+	local connections: { RBXScriptConnection } = {}
+	local stops: { () -> () } = {}
+	local closed = false
 
 	local look = Looks.default()
 	local gender: SlotStore.Gender = "Male"
 	local age = DEFAULT_AGE
+	local origin: SlotStore.Origin = "Part3_Stand"
+	local model: SlotStore.Model = "Custom2D"
 	local bloodlineId: string? = nil
+	local rollsLeft = ROLLS
 	local typedName = ""
+	local hintText = ""
+	local pose: "Idle" | "Walk" = "Idle"
+	local checking = false
 
-	-- Centre: the character, header and summary.
-	local centreX = PANEL_W + 16
-	local centreW = 640 - 2 * centreX
-	TitleUi.label(root, "Title", centreX, 10, centreW, 18, `CREATE CHARACTER - SLOT {slotIndex}`, TitleUi.TEXT, Colors.Gold, Enum.TextXAlignment.Center)
-	local fullName = TitleUi.label(root, "FullName", centreX, 30, centreW, 18, "", TitleUi.TITLE, Colors.Text, Enum.TextXAlignment.Center)
-	local stage = PixelUi.frame(root, "Stage", 320 - 96, 56, 192, 192)
-	PixelUi.frame(root, "Shadow", 320 - 56, 238, 112, 8, Color3.fromHex("#0b0716")).BackgroundTransparency = 0.4
-	local figure = PixelUi.frame(stage, "Figure", 0, 0, 96, 96)
-	local scale = Instance.new("UIScale")
-	scale.Scale = 2
-	scale.Parent = figure
-	local preview = CampaignUi.preview(figure, "Preview", 0, 0)
-	local summary = TitleUi.label(root, "Summary", centreX, 254, centreW, 14, "", TitleUi.SMALL, Colors.Text, Enum.TextXAlignment.Center)
-	local lookLine = TitleUi.label(root, "Look", centreX, 270, centreW, 14, "", TitleUi.SMALL, Colors.Dim, Enum.TextXAlignment.Center)
-	local hint = TitleUi.label(root, "Hint", centreX, 290, centreW, 14, "", TitleUi.SMALL, Colors.Gold, Enum.TextXAlignment.Center)
-	local back = TitleUi.button(root, "Back", centreX + 10, 322, 84, 26, "BACK", TitleUi.TEXT)
-	local create = TitleUi.button(root, "Create", 640 - centreX - 94, 322, 84, 26, "CREATE", TitleUi.TEXT)
+	MenuKit.veil(root, 0.55)
+	MenuKit.banner(root, `CHARACTER CREATION - SLOT {slotIndex}`, "IDENTITY, BLOODLINE ROLLS & APPEARANCE SETUP")
 
-	-- Left: who they are.
-	local leftPanel = TitleUi.panel(root, "Character", 8, PANEL_TOP, PANEL_W, PANEL_H)
-	local function rowLabel(parent: Frame, name: string, y: number, text: string): TextLabel
-		return TitleUi.label(parent, name, 10, y, 80, 20, text, TitleUi.SMALL, Colors.Text)
-	end
-	local function divider(parent: Frame, y: number)
-		PixelUi.frame(parent, `Divider{y}`, 6, y, PANEL_W - 12, 1, Colors.Divider)
-	end
-
-	rowLabel(leftPanel, "NameLabel", 8, "NAME")
+	-- Left: identity and bloodline ---------------------------------------------------------
+	local left = MenuKit.panel(root, "Identity", 12, 46, 200, 302, "IDENTITY & BLOODLINE").frame
+	MenuKit.label(left, "NameLabel", 10, 26, 44, 18, "NAME", MenuKit.SMALL, Colors.Muted)
+	local nameFrame = MenuKit.panel(left, "NameField", 54, 24, 136, 20, nil, Colors.Border, Colors.Input).frame
 	local nameBox = Instance.new("TextBox")
 	nameBox.Name = "NameBox"
-	nameBox.Position = UDim2.fromOffset(62, 6)
-	nameBox.Size = UDim2.fromOffset(PANEL_W - 70, 24)
-	nameBox.BackgroundColor3 = Colors.Row
-	nameBox.BorderSizePixel = 0
+	nameBox.Position = UDim2.fromOffset(4, 2)
+	nameBox.Size = UDim2.fromOffset(128, 16)
+	nameBox.BackgroundTransparency = 1
 	nameBox.FontFace = PixelUi.FONT
-	nameBox.TextSize = TitleUi.TEXT
+	nameBox.TextSize = MenuKit.SMALL
 	nameBox.TextColor3 = Colors.Text
-	nameBox.PlaceholderText = "TYPE A NAME"
-	nameBox.PlaceholderColor3 = Colors.Dim
+	nameBox.PlaceholderText = "TYPE A NAME..."
+	nameBox.PlaceholderColor3 = Colors.Disabled
 	nameBox.ClearTextOnFocus = false
 	nameBox.Text = ""
-	nameBox.TextXAlignment = Enum.TextXAlignment.Center
-	nameBox.Parent = leftPanel
-	local nameStroke = Instance.new("UIStroke")
-	nameStroke.Color = Colors.RowEdge
-	nameStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	nameStroke.Parent = nameBox
-	divider(leftPanel, 36)
+	nameBox.TextXAlignment = Enum.TextXAlignment.Left
+	nameBox.ZIndex = 2
+	nameBox.Parent = nameFrame
 
-	rowLabel(leftPanel, "GenderLabel", 42, "GENDER")
-	local male = TitleUi.button(leftPanel, "Male", 62, 42, 64, 22, "MALE")
-	local female = TitleUi.button(leftPanel, "Female", 132, 42, 64, 22, "FEMALE")
-	divider(leftPanel, 70)
+	MenuKit.label(left, "GenderLabel", 10, 51, 50, 18, "GENDER", MenuKit.SMALL, Colors.Muted)
+	local male = MenuKit.button(left, "Male", 60, 49, 62, 19, "MALE")
+	local female = MenuKit.button(left, "Female", 128, 49, 62, 19, "FEMALE")
 
-	rowLabel(leftPanel, "AgeLabel", 76, "AGE")
-	local ageDown = TitleUi.button(leftPanel, "AgeDown", 62, 76, 26, 22, "<")
-	local ageValue = TitleUi.label(leftPanel, "AgeValue", 90, 76, 78, 22, "", TitleUi.TEXT, Colors.Text, Enum.TextXAlignment.Center)
-	local ageUp = TitleUi.button(leftPanel, "AgeUp", 170, 76, 26, 22, ">")
-	local ageNote = TitleUi.label(leftPanel, "AgeNote", 10, 100, PANEL_W - 20, 36, `{SlotStore.MIN_AGE} TO {SlotStore.MAX_AGE}. {AGE_NOTE}`, 10, Colors.Dim)
-	ageNote.TextWrapped = true
-	ageNote.TextYAlignment = Enum.TextYAlignment.Top
-	divider(leftPanel, 140)
+	MenuKit.label(left, "AgeLabel", 10, 76, 50, 18, "AGE", MenuKit.SMALL, Colors.Muted)
+	local ageDown = MenuKit.button(left, "AgeDown", 60, 74, 24, 19, "<", nil, MenuKit.TEXT)
+	local ageValue = MenuKit.label(left, "AgeValue", 86, 74, 80, 19, "", MenuKit.TEXT, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local ageUp = MenuKit.button(left, "AgeUp", 166, 74, 24, 19, ">", nil, MenuKit.TEXT)
+	MenuKit.divider(left, 8, 100, 184)
 
-	rowLabel(leftPanel, "BloodlineLabel", 146, "BLOODLINE")
-	local roll = TitleUi.button(leftPanel, "Roll", 120, 146, 76, 22, "ROLL")
-	local rolled = TitleUi.label(leftPanel, "Rolled", 10, 172, PANEL_W - 20, 18, "NOT ROLLED", TitleUi.TEXT, Colors.Dim, Enum.TextXAlignment.Center)
-	divider(leftPanel, 196)
+	MenuKit.label(left, "BloodlineLabel", 10, 106, 100, 18, "BLOODLINE", MenuKit.SMALL, Colors.Gold)
+	local roll = MenuKit.button(left, "Roll", 108, 104, 82, 21, "ROLL (3)", "Gold", MenuKit.SMALL, true)
+	local badge = MenuKit.panel(left, "Rolled", 10, 129, 180, 20, nil, Colors.Gold, Colors.Header).frame
+	local rolled = MenuKit.label(badge, "Text", 4, 0, 172, 20, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
+	rolled.ZIndex = 2
+	MenuKit.label(left, "ListTitle", 10, 152, 180, 12, "CHANCE PER ROLL:", MenuKit.TINY, Colors.Muted)
 
-	TitleUi.label(leftPanel, "ListTitle", 10, 200, PANEL_W - 20, 16, "BLOODLINES", TitleUi.TEXT, Colors.Gold)
-	TitleUi.label(leftPanel, "ListSub", 10, 216, PANEL_W - 20, 12, "CHANCE PER ROLL (FREE)", 10, Colors.Dim)
-	local rows: { [string]: Frame } = {}
-	for i, line in Bloodlines.LIST do
-		local style = Bloodlines.RARITY[line.rarity]
-		local y = 232 + (i - 1) * 22
-		local row = TitleUi.panel(leftPanel, `Row{line.id}`, 6, y, PANEL_W - 12, 20, Colors.Row, Colors.RowEdge)
-		PixelUi.frame(row, "Chip", 6, 6, 8, 8, style.color)
-		local name = TitleUi.label(row, "Name", 20, 0, 80, 20, string.upper(line.name), TitleUi.SMALL, style.color)
-		TitleUi.paintRarity(name, style.color, style.gradient)
-		TitleUi.label(row, "Rarity", 92, 0, 60, 20, style.label, 10, style.color)
-		local chance = Bloodlines.chance(line)
-		local whole = math.round(chance)
-		local text = if math.abs(chance - whole) < 1e-6 then `{whole}%` else string.format("%.1f%%", chance)
-		TitleUi.label(row, "Chance", PANEL_W - 64, 0, 46, 20, text, TitleUi.SMALL, style.color, Enum.TextXAlignment.Right)
-		rows[line.id] = row
+	local scroller = Instance.new("ScrollingFrame")
+	scroller.Name = "Bloodlines"
+	scroller.Position = UDim2.fromOffset(6, 166)
+	scroller.Size = UDim2.fromOffset(188, 130)
+	scroller.BackgroundColor3 = Colors.Input
+	scroller.BackgroundTransparency = 0.2
+	scroller.BorderSizePixel = 0
+	scroller.ScrollBarThickness = 4
+	scroller.ScrollBarImageColor3 = Colors.Lavender
+	scroller.ScrollingDirection = Enum.ScrollingDirection.Y
+	scroller.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+	scroller.ElasticBehavior = Enum.ElasticBehavior.Never
+	scroller.ZIndex = 2
+	scroller.Parent = left
+
+	type Row = { frame: Frame, stroke: UIStroke, name: TextLabel, y: number }
+	local rows: { [string]: Row } = {}
+	local y = 2
+	local listW = 180
+	for _, rarity in Bloodlines.TIERS do
+		local style = Bloodlines.RARITY[rarity]
+		local lines = Bloodlines.inTier(rarity)
+		-- Tier header: swatch, tier name, how many, and the tier's total chance.
+		local header = PixelUi.frame(scroller, `Tier{rarity}`, 2, y, listW, TIER_H, Colors.Header)
+		header.ZIndex = 2
+		local chip = PixelUi.frame(header, "Chip", 4, 5, 8, 8, style.color)
+		chip.ZIndex = 3
+		RarityFx.paintChip(chip, rarity)
+		local tierLabel = MenuKit.label(header, "Tier", 16, 0, 100, TIER_H, style.label, MenuKit.SMALL, style.color)
+		tierLabel.ZIndex = 3
+		RarityFx.paintText(tierLabel, rarity)
+		local countText = if style.listed then `{#lines}` else `{#lines} SURNAMES`
+		local count = MenuKit.label(header, "Count", 84, 0, 56, TIER_H, countText, MenuKit.TINY, Colors.Muted, Enum.TextXAlignment.Right)
+		count.ZIndex = 3
+		local total = MenuKit.label(header, "Chance", listW - 40, 0, 36, TIER_H, Bloodlines.formatChance(style.chance), MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Right)
+		total.ZIndex = 3
+		y += TIER_H + 1
+		if style.listed then
+			for _, line in lines do
+				local row = PixelUi.frame(scroller, `Row{line.id}`, 2, y, listW, ROW_H - 1, Colors.Row)
+				row.ZIndex = 2
+				local stroke = Instance.new("UIStroke")
+				stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+				stroke.Color = Colors.Gold
+				stroke.Enabled = false
+				stroke.Parent = row
+				local rowChip = PixelUi.frame(row, "Chip", 5, 4, 6, 6, style.color)
+				rowChip.ZIndex = 3
+				RarityFx.paintChip(rowChip, rarity)
+				local name = MenuKit.label(row, "Name", 16, 0, 110, ROW_H - 1, Bloodlines.upper(line.name), MenuKit.SMALL, style.color)
+				name.ZIndex = 3
+				RarityFx.paintText(name, rarity)
+				local chance = MenuKit.label(row, "Chance", listW - 52, 0, 48, ROW_H - 1, Bloodlines.formatChance(Bloodlines.chance(line)), MenuKit.TINY, Colors.Text, Enum.TextXAlignment.Right)
+				chance.ZIndex = 3
+				rows[line.id] = { frame = row, stroke = stroke, name = name, y = y }
+				if rarity == "Bizarre" then
+					table.insert(stops, RarityFx.emit(name, root, function()
+						return true
+					end, scroller))
+				end
+				y += ROW_H
+			end
+		else
+			local note = MenuKit.label(scroller, "CommonNote", 8, y, listW - 8, 12, "ORDINARY SURNAMES. NO BUFFS.", MenuKit.TINY, Colors.Muted)
+			note.ZIndex = 2
+			y += 14
+		end
+		y += 3
 	end
+	scroller.CanvasSize = UDim2.fromOffset(0, y)
 
-	-- Right: how they look.
-	local rightPanel = TitleUi.panel(root, "Appearance", 640 - 8 - PANEL_W, PANEL_TOP, PANEL_W, PANEL_H)
-	rowLabel(rightPanel, "AppearanceLabel", 8, "APPEARANCE")
-	local random = TitleUi.button(rightPanel, "Random", 112, 6, 84, 24, "RANDOM")
-	random.setState("Selected")
-	divider(rightPanel, 36)
+	-- Centre: name, pedestal and actions ---------------------------------------------------
+	local fullName = MenuKit.label(root, "FullName", 226, 46, 188, 22, "", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local pedestal = MenuKit.panel(root, "Pedestal", 226, 74, 188, 198, nil, Colors.Gold, Colors.PanelMid).frame
+	local viewLabel = MenuKit.label(pedestal, "View", 10, 6, 168, 12, "", MenuKit.TINY, Colors.Cyan)
+	viewLabel.ZIndex = 2
+	local floor = PixelUi.frame(pedestal, "Floor", 46, 158, 96, 16, Color3.fromRGB(14, 8, 28))
+	floor.ZIndex = 1
+	local floorCorner = Instance.new("UICorner")
+	floorCorner.CornerRadius = UDim.new(0.5, 0)
+	floorCorner.Parent = floor
+	local floorStroke = Instance.new("UIStroke")
+	floorStroke.Color = Colors.Border
+	floorStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	floorStroke.Parent = floor
+	local figureScale = 1.7
+	local figureLeft = math.round(94 - 48 * figureScale)
+	local figureTop = 166 - math.round(88 * figureScale)
+	local figure = PixelUi.frame(pedestal, "Figure", figureLeft, figureTop, 96, 96)
+	figure.ZIndex = 2
+	local scale = Instance.new("UIScale")
+	scale.Scale = figureScale
+	scale.Parent = figure
+	local preview = CampaignUi.preview(figure, "Preview", 0, 0)
+	local idle = MenuKit.button(pedestal, "Idle", 10, 176, 48, 17, "IDLE", "Gold", MenuKit.TINY)
+	local walk = MenuKit.button(pedestal, "Walk", 62, 176, 56, 17, "WALK 8F", nil, MenuKit.TINY)
+	local guard = MenuKit.button(pedestal, "Guard", 122, 176, 56, 17, "GUARD", "Muted", MenuKit.TINY)
 
-	rowLabel(rightPanel, "SkinLabel", 42, "SKIN")
-	local skins: { TitleUi.Swatch } = {}
+	local summary = MenuKit.label(root, "Summary", 216, 276, 208, 12, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+	local summaryTwo = MenuKit.label(root, "SummaryTwo", 216, 289, 208, 12, "", MenuKit.TINY, Colors.Gold, Enum.TextXAlignment.Center)
+	local hint = MenuKit.label(root, "Hint", 216, 301, 208, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Center)
+	local back = MenuKit.button(root, "Back", 226, 316, 88, 30, "< BACK", nil, MenuKit.TEXT)
+	local create = MenuKit.button(root, "Create", 324, 316, 90, 30, "CREATE", "Primary", MenuKit.TEXT)
+
+	-- Right: origin, model and appearance ---------------------------------------------------
+	local right = MenuKit.panel(root, "Appearance", 428, 46, 200, 302, "ORIGIN & APPEARANCE").frame
+	MenuKit.label(right, "OriginLabel", 10, 24, 180, 14, "STARTING ORIGIN", MenuKit.SMALL, Colors.Gold)
+	local hamon = MenuKit.button(right, "Hamon", 10, 40, 88, 22, "P1: HAMON")
+	local stand = MenuKit.button(right, "Stand", 102, 40, 88, 22, "P3: STAND")
+	MenuKit.label(right, "ModelLabel", 10, 68, 180, 14, "CHARACTER MODEL", MenuKit.SMALL, Colors.Cyan)
+	local avatar = MenuKit.button(right, "Avatar", 10, 84, 100, 20, "ROBLOX AVATAR", "Muted", MenuKit.TINY)
+	local custom = MenuKit.button(right, "Custom", 114, 84, 76, 20, "CUSTOM 2D", "Gold", MenuKit.TINY)
+	MenuKit.label(right, "ModelNote", 10, 107, 180, 10, "Uses player R6/R15 captured in 8 frames", MenuKit.TINY, Colors.Muted)
+	MenuKit.divider(right, 8, 122, 184)
+
+	MenuKit.label(right, "AppearanceLabel", 10, 130, 100, 16, "APPEARANCE", MenuKit.SMALL, Colors.Text)
+	local random = MenuKit.button(right, "Random", 116, 128, 74, 18, "RANDOM", "Gold", MenuKit.TINY)
+	MenuKit.label(right, "SkinLabel", 10, 150, 180, 10, "SKIN TONE", MenuKit.TINY, Colors.Muted)
+	type Swatch = { outer: Frame, button: TextButton }
+	local function swatch(parent: Frame, name: string, x: number, yy: number, w: number, h: number, color: Color3): Swatch
+		local outer = PixelUi.frame(parent, name, x, yy, w, h, Colors.Border)
+		local ink = Instance.new("UIStroke")
+		ink.Color = Colors.Ink
+		ink.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		ink.Parent = outer
+		PixelUi.frame(outer, "Chip", 2, 2, w - 4, h - 4, color)
+		local press = PixelUi.button(outer, "Press", 0, 0, w, h, "")
+		return { outer = outer, button = press }
+	end
+	local skins: { Swatch } = {}
 	for i, tone in Looks.catalog.skinTones do
-		skins[i] = TitleUi.swatch(rightPanel, `Skin{tone.id}`, 10 + (i - 1) * 46, 64, 42, 28, Color3.fromHex(tone.swatchHex))
+		local column = (i - 1) % 4
+		local row = (i - 1) // 4
+		skins[i] = swatch(right, `Skin{tone.id}`, 10 + column * 46, 162 + row * 24, 38, 20, Color3.fromHex(tone.swatchHex))
 	end
-	local skinName = TitleUi.label(rightPanel, "SkinName", 10, 94, PANEL_W - 20, 14, "", TitleUi.SMALL, Colors.Dim, Enum.TextXAlignment.Center)
-	divider(rightPanel, 114)
-
-	rowLabel(rightPanel, "HairLabel", 120, "HAIR")
-	local hairPrev = TitleUi.button(rightPanel, "HairPrev", 10, 142, 30, 26, "<")
-	local hairName = TitleUi.label(rightPanel, "HairName", 42, 142, PANEL_W - 84, 26, "", TitleUi.TEXT, Colors.Text, Enum.TextXAlignment.Center)
-	local hairNext = TitleUi.button(rightPanel, "HairNext", PANEL_W - 40, 142, 30, 26, ">")
-	divider(rightPanel, 176)
-
-	rowLabel(rightPanel, "ColorLabel", 182, "HAIR COLOR")
-	local colorSwatches: { TitleUi.Swatch } = {}
+	local skinRows = math.max(1, math.ceil(#Looks.catalog.skinTones / 4))
+	local hairTop = 162 + skinRows * 24 + 4
+	MenuKit.label(right, "HairLabel", 10, hairTop, 180, 10, "HAIR STYLE", MenuKit.TINY, Colors.Muted)
+	local hairPrev = MenuKit.button(right, "HairPrev", 10, hairTop + 12, 22, 18, "<", nil, MenuKit.TEXT)
+	local hairName = MenuKit.label(right, "HairName", 34, hairTop + 12, 132, 18, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+	local hairNext = MenuKit.button(right, "HairNext", 168, hairTop + 12, 22, 18, ">", nil, MenuKit.TEXT)
+	local colorTop = hairTop + 36
+	MenuKit.label(right, "ColorLabel", 10, colorTop, 180, 10, "HAIR COLOR", MenuKit.TINY, Colors.Muted)
+	local colorSwatches: { Swatch } = {}
 	for i, color in Looks.catalog.hairColors or {} do
 		local column = (i - 1) % 4
 		local row = (i - 1) // 4
-		colorSwatches[i] = TitleUi.swatch(rightPanel, `Color{color.id}`, 10 + column * 46, 204 + row * 34, 42, 30, Color3.fromHex(color.hex))
+		colorSwatches[i] = swatch(right, `Color{color.id}`, 10 + column * 46, colorTop + 12 + row * 22, 38, 18, Color3.fromHex(color.hex))
 	end
-	local colorName = TitleUi.label(rightPanel, "ColorName", 10, 276, PANEL_W - 20, 14, "", TitleUi.SMALL, Colors.Dim, Enum.TextXAlignment.Center)
-	local genderNote = TitleUi.label(rightPanel, "GenderNote", 10, 300, PANEL_W - 20, 36, "", 10, Colors.Dim, Enum.TextXAlignment.Center)
-	genderNote.TextWrapped = true
 
-	local hintText = ""
+	-- The full name gives off menacing glyphs when it is a Joestar.
+	table.insert(stops, RarityFx.emit(fullName, root, function()
+		local line = Bloodlines.byId(bloodlineId)
+		return line ~= nil and line.rarity == "Bizarre"
+	end))
 
 	local function currentName(): (string?, string?)
 		return SlotStore.cleanName(typedName)
@@ -174,86 +272,137 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local function refresh()
 		local line = Bloodlines.byId(bloodlineId)
 		local first = currentName()
-		local surname = if line then line.name else "???"
-		fullName.Text = string.upper(`{first or "???"} {surname}`)
+		local surname = if line then Bloodlines.upper(line.name) else "???"
+		fullName.Text = `{string.upper(first or "???")} {surname}`
 		if line then
-			local style = Bloodlines.RARITY[line.rarity]
-			TitleUi.paintRarity(fullName, style.color, style.gradient)
-			rolled.Text = `{string.upper(line.name)} ({style.label})`
-			TitleUi.paintRarity(rolled, style.color, style.gradient)
+			RarityFx.paintText(fullName, line.rarity)
+			rolled.Text = `ROLLED: {Bloodlines.upper(line.name)} ({Bloodlines.RARITY[line.rarity].label})`
+			RarityFx.paintText(rolled, line.rarity)
 		else
-			TitleUi.paintRarity(fullName, Colors.Text, nil)
-			rolled.Text = "NOT ROLLED"
-			TitleUi.paintRarity(rolled, Colors.Dim, nil)
+			RarityFx.paintText(fullName, nil, Colors.GoldHi)
+			rolled.Text = "NOT ROLLED YET"
+			RarityFx.paintText(rolled, nil, Colors.Muted)
 		end
 		for id, row in rows do
-			local stroke = row:FindFirstChildOfClass("UIStroke") :: UIStroke
-			stroke.Color = if id == bloodlineId then Colors.Gold else Colors.RowEdge
+			row.stroke.Enabled = id == bloodlineId
 		end
+		roll.setText(`ROLL ({rollsLeft})`)
+		roll.setStyle(if rollsLeft > 0 then "Gold" else "Muted")
 
 		preview.set(look, Looks.swatchHex(look.skinToneId), Looks.spritesFor(look))
-		summary.Text = `{string.upper(gender)}  /  AGE {age}  /  HUMAN`
-		lookLine.Text = string.upper(`{look.skinToneId} / {Looks.hairLabel(look.hairStyleId)} / {Looks.hairColorLabel(look.hairColorHex)}`)
+		viewLabel.Text = if model == "Custom2D" then "VIEW:  2D PIXEL SPRITE" else "VIEW:  8-FRAME AVATAR"
+		idle.setStyle(if pose == "Idle" then "Gold" else "Normal")
+		walk.setStyle(if pose == "Walk" then "Gold" else "Normal")
+		summary.Text = `{string.upper(gender)}  ·  AGE {age}  ·  {ORIGIN_TEXT[origin]}`
+		local lineText = if line then `{Bloodlines.upper(line.name)} BLOODLINE` else "NO BLOODLINE YET"
+		summaryTwo.Text = `{lineText}  ·  {if model == "Custom2D" then "2D SPRITE" else "R6 RIG"}`
 
-		male.setState(if gender == "Male" then "Gold" else "Normal")
-		female.setState(if gender == "Female" then "Gold" else "Normal")
-		genderNote.Text = if gender == "Female" then "NO FEMALE SPRITE YET. THE CURRENT BODY IS SHOWN." else ""
+		male.setStyle(if gender == "Male" then "Primary" else "Normal")
+		female.setStyle(if gender == "Female" then "Primary" else "Normal")
 		ageValue.Text = tostring(age)
-		ageDown.setState(if age > SlotStore.MIN_AGE then "Normal" else "Disabled")
-		ageUp.setState(if age < SlotStore.MAX_AGE then "Normal" else "Disabled")
+		ageDown.setStyle(if age > SlotStore.MIN_AGE then "Normal" else "Muted")
+		ageUp.setStyle(if age < SlotStore.MAX_AGE then "Normal" else "Muted")
+		hamon.setStyle(if origin == "Part1_Hamon" then "Gold" else "Normal")
+		stand.setStyle(if origin == "Part3_Stand" then "Gold" else "Normal")
 
 		for i, tone in Looks.catalog.skinTones do
-			skins[i].setChosen(tone.id == look.skinToneId)
+			skins[i].outer.BackgroundColor3 = if tone.id == look.skinToneId then Colors.Gold else Colors.Border
 		end
-		skinName.Text = string.upper(look.skinToneId)
 		hairName.Text = string.upper(Looks.hairLabel(look.hairStyleId))
 		for i, color in Looks.catalog.hairColors or {} do
-			colorSwatches[i].setChosen(look.hairColorHex ~= nil and string.upper(color.hex) == string.upper(look.hairColorHex))
+			local chosen = look.hairColorHex ~= nil and string.upper(color.hex) == string.upper(look.hairColorHex)
+			colorSwatches[i].outer.BackgroundColor3 = if chosen then Colors.Gold else Colors.Border
 		end
-		colorName.Text = string.upper(Looks.hairColorLabel(look.hairColorHex))
 
 		local _, nameError = currentName()
-		local ready = nameError == nil and line ~= nil
-		create.setState(if ready then "Gold" else "Disabled")
-		hint.Text = if hintText ~= "" then hintText elseif nameError and typedName ~= "" then nameError else ""
+		local ready = nameError == nil and line ~= nil and not checking
+		create.setStyle(if ready then "Primary" else "Muted")
+		create.setText(if checking then "CHECKING..." else "CREATE")
+		local genderNote = if gender == "Female" then "NO FEMALE SPRITE YET. THE CURRENT BODY IS SHOWN." else ""
+		hint.Text = string.upper(if hintText ~= "" then hintText elseif nameError and typedName ~= "" then nameError else genderNote)
+		hint.TextColor3 = if hintText ~= "" or (nameError and typedName ~= "") then Colors.Crimson else Colors.Muted
 	end
 
-	nameBox:GetPropertyChangedSignal("Text"):Connect(function()
-		if #nameBox.Text > SlotStore.NAME_MAX then
-			nameBox.Text = string.sub(nameBox.Text, 1, SlotStore.NAME_MAX)
+	local function on(signal: RBXScriptSignal, handler: (...any) -> ())
+		table.insert(connections, signal:Connect(handler))
+	end
+
+	on(nameBox:GetPropertyChangedSignal("Text"), function()
+		if #nameBox.Text > CharacterName.MAX then
+			nameBox.Text = string.sub(nameBox.Text, 1, CharacterName.MAX)
 			return
 		end
 		typedName = nameBox.Text
 		hintText = ""
 		refresh()
 	end)
-	male.button.Activated:Connect(function()
+	on(male.button.Activated, function()
 		gender = "Male"
 		refresh()
 	end)
-	female.button.Activated:Connect(function()
+	on(female.button.Activated, function()
 		gender = "Female"
 		refresh()
 	end)
-	ageDown.button.Activated:Connect(function()
+	on(ageDown.button.Activated, function()
 		age = math.max(SlotStore.MIN_AGE, age - 1)
 		refresh()
 	end)
-	ageUp.button.Activated:Connect(function()
+	on(ageUp.button.Activated, function()
 		age = math.min(SlotStore.MAX_AGE, age + 1)
 		refresh()
 	end)
-	roll.button.Activated:Connect(function()
-		bloodlineId = Bloodlines.roll().id
+	on(roll.button.Activated, function()
+		if rollsLeft <= 0 then
+			callbacks.toast("No rolls left for this character.")
+			return
+		end
+		rollsLeft -= 1
+		local line = Bloodlines.roll()
+		bloodlineId = line.id
 		hintText = ""
+		local row = rows[line.id]
+		if row then
+			local target = math.max(0, row.y - scroller.AbsoluteWindowSize.Y / 2)
+			scroller.CanvasPosition = Vector2.new(0, target)
+		else
+			-- Common: show the bottom of the list, where the Common line is.
+			scroller.CanvasPosition = Vector2.new(0, y)
+		end
 		refresh()
 	end)
-	random.button.Activated:Connect(function()
+	on(hamon.button.Activated, function()
+		origin = "Part1_Hamon"
+		refresh()
+	end)
+	on(stand.button.Activated, function()
+		origin = "Part3_Stand"
+		refresh()
+	end)
+	on(avatar.button.Activated, function()
+		callbacks.toast("Roblox avatar capture is coming soon.")
+	end)
+	on(custom.button.Activated, function()
+		model = "Custom2D"
+		refresh()
+	end)
+	on(idle.button.Activated, function()
+		pose = "Idle"
+		refresh()
+	end)
+	on(walk.button.Activated, function()
+		pose = "Walk"
+		refresh()
+	end)
+	on(guard.button.Activated, function()
+		callbacks.toast("Guard frames come with the 8-frame avatar.")
+	end)
+	on(random.button.Activated, function()
 		look = Looks.random()
 		refresh()
 	end)
 	for i, tone in Looks.catalog.skinTones do
-		skins[i].button.Activated:Connect(function()
+		on(skins[i].button.Activated, function()
 			look.skinToneId = tone.id
 			refresh()
 		end)
@@ -272,20 +421,23 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		look.hairStyleId = hair[(at - 1 + delta) % #hair + 1].id
 		refresh()
 	end
-	hairPrev.button.Activated:Connect(function()
+	on(hairPrev.button.Activated, function()
 		stepHair(-1)
 	end)
-	hairNext.button.Activated:Connect(function()
+	on(hairNext.button.Activated, function()
 		stepHair(1)
 	end)
 	for i, color in Looks.catalog.hairColors or {} do
-		colorSwatches[i].button.Activated:Connect(function()
+		on(colorSwatches[i].button.Activated, function()
 			look.hairColorHex = color.hex
 			refresh()
 		end)
 	end
-	back.button.Activated:Connect(callbacks.back)
-	create.button.Activated:Connect(function()
+	on(back.button.Activated, callbacks.back)
+	on(create.button.Activated, function()
+		if checking then
+			return
+		end
 		local name, nameError = currentName()
 		if not name then
 			hintText = nameError or "Enter a name."
@@ -297,8 +449,20 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			refresh()
 			return
 		end
+		checking = true
+		refresh()
+		local response = TitleConnection.call(TitleConnection.routes.CheckName.name, name)
+		checking = false
+		if closed then
+			return
+		end
+		if not response.ok then
+			hintText = response.message or "That name isn't allowed."
+			refresh()
+			return
+		end
 		callbacks.create(slotIndex, {
-			firstName = name,
+			firstName = response.name or name,
 			gender = gender,
 			age = age,
 			bloodlineId = bloodlineId :: string,
@@ -306,7 +470,22 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			primary = nil,
 			level = 1,
 			appearance = table.clone(look),
+			origin = origin,
+			model = model,
 		})
+	end)
+
+	-- Pose preview: IDLE breathes, WALK steps. Pixel steps, no smoothing.
+	task.spawn(function()
+		local tick = 0
+		while not closed do
+			local step = if pose == "Walk" then 0.14 else 0.5
+			task.wait(step)
+			tick += 1
+			local lift = if pose == "Walk" then (if tick % 2 == 0 then 0 else -2) else (if tick % 2 == 0 then 0 else -1)
+			local sway = if pose == "Walk" then (if tick % 4 < 2 then 1 else -1) else 0
+			figure.Position = UDim2.fromOffset(figureLeft + sway, figureTop + lift)
+		end
 	end)
 
 	refresh()
@@ -314,6 +493,13 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	return {
 		root = root,
 		destroy = function()
+			closed = true
+			for _, stop in stops do
+				stop()
+			end
+			for _, connection in connections do
+				connection:Disconnect()
+			end
 			root:Destroy()
 		end,
 	}

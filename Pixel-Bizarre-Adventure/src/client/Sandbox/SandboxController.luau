@@ -22,6 +22,7 @@ type Response = RemoteContract.SandboxResponse
 
 local START_ATTEMPTS = 5
 local START_RETRY_SECONDS = 2
+local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
 local DEFAULT_START: RemoteContract.StartSandboxRequest = { level = 10, stageTag = "Night", qteMode = "Manual" }
 
 local SandboxController = {}
@@ -236,7 +237,8 @@ function SandboxController.run(screenGui: ScreenGui)
 		accept(incoming)
 	end)
 
-	start(DEFAULT_START)
+	-- The first fight starts in the player's saved QTE mode.
+	start({ level = DEFAULT_START.level, stageTag = DEFAULT_START.stageTag, qteMode = ClientSettings.get().qteMode })
 end
 
 return SandboxController

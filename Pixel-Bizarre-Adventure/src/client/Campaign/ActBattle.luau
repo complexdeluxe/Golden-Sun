@@ -19,6 +19,7 @@ local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppe
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local CombatHudV2 = require(script.Parent.Parent.Battle.CombatHudV2)
 local ActBattleConnection = require(script.Parent.ActBattleConnection)
+local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
 
 type Snapshot = MapTypes.ActBattleSnapshot
 type Response = RemoteContract.ActBattleResponse
@@ -319,6 +320,18 @@ function ActBattle.open(
 				busy = false
 				view:setBusy(false)
 				apply(response)
+				-- Switch a fresh fight to the player's saved QTE mode once.
+				local current = snapshot
+				local preferred = ClientSettings.get().qteMode
+				if current and current.qteMode ~= preferred and current.outcome == "InProgress" and not current.qtePrompt then
+					request(function(live)
+						return connection.setQteMode({
+							battleId = live.battleId,
+							expectedRevision = live.revision,
+							qteMode = preferred,
+						})
+					end)
+				end
 				return
 			end
 			if raw.campaignSnapshot then
