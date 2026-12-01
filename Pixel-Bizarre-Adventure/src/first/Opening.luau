@@ -58,8 +58,8 @@ local Opening = {}
 Opening.CONFIG = {
 	-- Image ids owned by the PBA group 245426840.
 	images = {
-		sun = UNSET, -- opening_sun.png 96 x 96, white on transparent
-		sunBlur = UNSET, -- opening_sun_blur.png 160 x 160, pre-blurred copy
+		sun = "rbxassetid://134865305905849", -- opening_sun.png 96 x 96, white on transparent
+		sunBlur = "rbxassetid://104920644707650", -- opening_sun_blur.png 160 x 160, pre-blurred copy
 	},
 
 	sun = {
@@ -105,11 +105,11 @@ Opening.CONFIG = {
 	themeVolume = 0.4,
 
 	villains = {
-		DioPart1 = { quote = UNSET, theme = UNSET, themeStart = 0, effect = "Freeze" },
-		Kars = { quote = UNSET, theme = UNSET, themeStart = 0, effect = "Slice" },
-		DioPart3 = { quote = UNSET, theme = UNSET, themeStart = 0, effect = "TimeStop" },
-		Diavolo = { quote = UNSET, theme = UNSET, themeStart = 0, effect = "TimeErase" },
-		Kira = { quote = UNSET, theme = UNSET, themeStart = 0, effect = "Explosion" },
+		DioPart1 = { quote = "rbxassetid://107767120961295", theme = UNSET, themeStart = 0, effect = "Freeze" },
+		Kars = { quote = "rbxassetid://95409587566702", theme = UNSET, themeStart = 0, effect = "Slice" },
+		DioPart3 = { quote = "rbxassetid://125317518049723", theme = UNSET, themeStart = 0, effect = "TimeStop" },
+		Diavolo = { quote = "rbxassetid://73379723649169", theme = UNSET, themeStart = 0, effect = "TimeErase" },
+		Kira = { quote = "rbxassetid://107568123014613", theme = UNSET, themeStart = 0, effect = "Explosion" },
 	} :: { [VillainId]: Villain },
 
 	-- Transition sound effects. Placeholders until the final clips arrive.
@@ -323,21 +323,35 @@ Transitions.Freeze = function(ctx: Context)
 	gradient.Parent = frost
 	tween(ice, 1.1, { BackgroundTransparency = 0.45 }, Enum.EasingStyle.Sine)
 	tween(frost, 1.1, { BackgroundTransparency = 0.55 }, Enum.EasingStyle.Sine)
-	-- Cracks: thin white lines spreading from the middle.
+	-- Cracks: jagged white lines spreading out from the middle, each drawn
+	-- as a few segments that grow one after another.
 	local rng = ctx.random
 	local centre = ctx.size / 2
+	local reach = ctx.size.Magnitude
 	for i = 1, 14 do
-		local angle = (i / 14) * 360 + rng:NextNumber(-12, 12)
-		local length = rng:NextNumber(0.25, 0.6) * ctx.size.Magnitude
-		local crack = fill(card, "Crack", WHITE, 0, 42)
-		crack.AnchorPoint = Vector2.new(0, 0.5)
-		crack.Position = UDim2.fromOffset(centre.X, centre.Y)
-		crack.Size = UDim2.fromOffset(0, 2)
-		crack.Rotation = angle
-		tween(crack, 0.9, { Size = UDim2.fromOffset(length, 2) }, Enum.EasingStyle.Quart)
+		local heading = math.rad((i / 14) * 360 + rng:NextNumber(-12, 12))
+		local from = centre
+		task.spawn(function()
+			for _ = 1, 3 do
+				heading += math.rad(rng:NextNumber(-25, 25))
+				local length = reach * rng:NextNumber(0.08, 0.2)
+				local to = from + Vector2.new(math.cos(heading), math.sin(heading)) * length
+				local crack = fill(card, "Crack", WHITE, 0, 42)
+				-- GUI rotation turns around the centre, so grow from the
+				-- start point by moving the centre along with the length.
+				crack.AnchorPoint = Vector2.new(0.5, 0.5)
+				crack.Rotation = math.deg(heading)
+				crack.Position = UDim2.fromOffset(from.X, from.Y)
+				crack.Size = UDim2.fromOffset(0, 2)
+				local middle = (from + to) / 2
+				tween(crack, 0.25, { Size = UDim2.fromOffset(length, 2), Position = UDim2.fromOffset(middle.X, middle.Y) }, Enum.EasingStyle.Linear)
+				task.wait(0.25)
+				from = to
+			end
+		end)
 		task.wait(0.05)
 	end
-	task.wait(0.6)
+	task.wait(0.8)
 	ctx.sfx("Shatter")
 	local pieces = cutCard(ctx, grid(ctx.size, 7, 4), 60)
 	card.Visible = false
