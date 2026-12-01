@@ -58,8 +58,8 @@ local Opening = {}
 Opening.CONFIG = {
 	-- Image ids owned by the PBA group 245426840.
 	images = {
-		sun = "rbxassetid://134865305905849", -- opening_sun.png 96 x 96, white on transparent
-		sunBlur = "rbxassetid://104920644707650", -- opening_sun_blur.png 160 x 160, pre-blurred copy
+		sun = "rbxassetid://81755325295270", -- opening_sun.png 96 x 96, white on transparent
+		sunBlur = "rbxassetid://110151723497701", -- opening_sun_blur.png 160 x 160, pre-blurred copy
 	},
 
 	sun = {
