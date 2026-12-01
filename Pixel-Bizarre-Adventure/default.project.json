@@ -12,6 +12,14 @@
         "$ignoreUnknownInstances": true
       }
     },
+    "ReplicatedFirst": {
+      "$className": "ReplicatedFirst",
+      "First": {
+        "$className": "Folder",
+        "$path": "src/first",
+        "$ignoreUnknownInstances": true
+      }
+    },
     "ServerScriptService": {
       "$className": "ServerScriptService",
       "Server": {

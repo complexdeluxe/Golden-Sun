@@ -200,6 +200,18 @@ function TitleScreen.imageFor(layer: Layer): string?
 	return nil
 end
 
+-- Every image the title uses, for preloading before it is shown.
+function TitleScreen.assetIds(): { string }
+	local ids: { string } = {}
+	for layer in IMAGE_KEYS do
+		local id = TitleScreen.imageFor(layer)
+		if id then
+			table.insert(ids, id)
+		end
+	end
+	return ids
+end
+
 -- Star rotation after `elapsed` seconds, snapped to stepDegrees when set.
 function TitleScreen.starRotation(elapsed: number): number
 	local star = TitleScreen.CONFIG.star
@@ -403,10 +415,20 @@ local function canvasIn(screenGui: ScreenGui, mode: "Cover" | "Contain"): (Frame
 	end
 end
 
+export type ShowOptions = {
+	-- While this returns true (the opening still covers the screen) the
+	-- logo's intro waits and menu keys are ignored.
+	held: (() -> boolean)?,
+}
+
 -- Shows the title and yields until a character is picked or created.
 -- Returns the chosen slot.
-function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?): SlotStore.Slot
+function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOptions: ShowOptions?): SlotStore.Slot
 	local config = TitleScreen.CONFIG
+	local held = showOptions and showOptions.held
+	local function isHeld(): boolean
+		return held ~= nil and held()
+	end
 	local slots = store or SlotStore.new()
 
 	-- The art fills the whole screen, under the top bar and notch too.
@@ -593,7 +615,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?): SlotSto
 	table.insert(
 		connections,
 		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-			if processed or pageKind ~= "Menu" then
+			if processed or pageKind ~= "Menu" or isHeld() then
 				return
 			end
 			if UP_KEYS[input.KeyCode] then
@@ -610,6 +632,9 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?): SlotSto
 	table.insert(
 		connections,
 		RunService.RenderStepped:Connect(function(dt: number)
+			if isHeld() then
+				return
+			end
 			elapsed += dt
 			if dots then
 				dots.Position = UDim2.fromOffset(0, TitleScreen.dotOffset(elapsed))
