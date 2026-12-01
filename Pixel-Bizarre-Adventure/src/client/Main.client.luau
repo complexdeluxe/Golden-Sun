@@ -6,8 +6,9 @@
 -- Hub -> Act 1 map (F1 -> F2 -> D1) -> results and companion recruitment.
 -- See Campaign/CampaignController.
 --
--- The animated title screen (Title/TitleScreen) comes first and waits for
--- PRESS START. Set the workspace attribute PBA_SkipTitle = true to skip it.
+-- The title screen (Title/TitleScreen) comes first: the menu, Character
+-- Select and the Character Creator. The look made there is handed to the
+-- campaign. Set the workspace attribute PBA_SkipTitle = true to skip it.
 --
 -- Phase 2 test hook: set the workspace attribute PBA_StartInSandbox = true to
 -- skip straight to the Black Sabbath Night sandbox (Combat HUD v2).
@@ -32,8 +33,13 @@ if workspace:GetAttribute("PBA_StartInSandbox") == true then
 	return
 end
 
+local options: CampaignController.Options = {}
 if workspace:GetAttribute("PBA_SkipTitle") ~= true then
-	TitleScreen.show(playerGui)
+	local slot = TitleScreen.show(playerGui)
+	local character = slot.character
+	if character then
+		options.appearance = character.appearance
+	end
 end
 
-CampaignController.run(playerGui)
+CampaignController.run(playerGui, options)

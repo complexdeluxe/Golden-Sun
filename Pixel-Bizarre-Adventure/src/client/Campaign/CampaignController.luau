@@ -2,7 +2,9 @@
 -- Runs the Phase 3 campaign client: fetch the campaign snapshot, draw the
 -- screen for its scene, send each choice to the server, redraw from the reply.
 --
---   Creator      -> CreatorScreen
+--   Creator      -> CreatorScreen, or, when the title's Character Creator
+--                   already chose a look (options.appearance), that look is
+--                   committed straight away instead
 --   Tutorial     -> the existing Phase 1 tutorial (TutorialFlow), then refresh
 --   OriginSelect -> the existing Origin picker (TutorialFlow), then refresh
 --   Hub          -> HubScreen (Shop, Bag, Party, Set Out)
@@ -17,6 +19,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
+local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local RemoteContract = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignConnection = require(script.Parent.CampaignConnection)
@@ -57,7 +60,14 @@ local SCREENS: { [string]: (root: Frame, actions: Screen.Actions) -> Screen.Scre
 
 local CampaignController = {}
 
-function CampaignController.run(playerGui: Instance)
+export type Options = {
+	-- The look picked in the title screen's Character Creator. Committed once
+	-- if the server asks for the Creator, so the player isn't asked twice.
+	appearance: AppearanceTypes.Appearance?,
+}
+
+function CampaignController.run(playerGui: Instance, options: Options?)
+	local pendingAppearance = if options then options.appearance else nil
 	local campaignGui = Instance.new("ScreenGui")
 	campaignGui.Name = "PixelCampaign"
 	campaignGui.Parent = playerGui
@@ -252,6 +262,18 @@ function CampaignController.run(playerGui: Instance)
 
 	function show(current: Snapshot)
 		local kind = current.scene.kind :: SceneKind
+		local look = pendingAppearance
+		if kind == "Creator" and look then
+			pendingAppearance = nil
+			loading.Visible = true
+			task.defer(function()
+				actions.submit({
+					kind = "CommitAppearance",
+					appearance = { skinToneId = look.skinToneId, hairStyleId = look.hairStyleId, hairColorHex = look.hairColorHex },
+				})
+			end)
+			return
+		end
 		playMusicFor(current)
 		if kind == "ActEncounter" and not connection.isMock then
 			if openBattle(current) then
