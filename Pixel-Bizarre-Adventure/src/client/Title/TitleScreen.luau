@@ -34,14 +34,15 @@ export type Layer = "background" | "dots" | "characters" | "logo" | "star"
 local UNSET = PixelUi.UNSET_ASSET
 
 TitleScreen.CONFIG = {
-	-- Paste uploaded ids here ("rbxassetid://123..."), or leave them unset and
-	-- add the IMAGE_KEYS entries to AssetManifest instead.
+	-- Image ids (not Decal ids), uploaded to the PBA group 245426840 through
+	-- Open Cloud on 2026-12-01. Set one to UNSET to use the AssetManifest
+	-- IMAGE_KEYS entry or the local fallback instead.
 	images = {
-		background = UNSET,
-		dots = UNSET,
-		characters = UNSET,
-		logo = UNSET,
-		star = UNSET,
+		background = "rbxassetid://79611232855164", -- bg_gradient.png 640 x 360
+		dots = "rbxassetid://94222642932335", -- dot_tile.png 96 x 96
+		characters = "rbxassetid://88367291269890", -- characters.png 640 x 360
+		logo = "rbxassetid://95622156529346", -- logo.png 220 x 96, trails trimmed
+		star = "rbxassetid://132142430030795", -- star.png 72 x 72
 	} :: { [Layer]: string },
 
 	dots = {
