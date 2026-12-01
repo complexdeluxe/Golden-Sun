@@ -226,7 +226,8 @@ function RarityFx.emit(label: TextLabel, layer: GuiObject, isBizarre: () -> bool
 					end
 					count += 1
 					local height = label.Size.Y.Offset
-					local size = math.clamp(math.round(height * 1.5), 16, 28)
+					-- About 43% smaller than the first test build's 16 px glyph.
+					local size = math.clamp(math.round(height * 0.65), 8, 16)
 					local glyph = RarityFx.glyph(layer, size)
 					local x = startX + size / 2 + math.random(0, 6)
 					local y = at.Y + height / 2 + math.random(-2, 2)
