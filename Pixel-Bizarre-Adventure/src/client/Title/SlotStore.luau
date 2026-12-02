@@ -13,8 +13,14 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
+local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
 
 export type Gender = "Male" | "Female"
+-- The starting origin picked in the Creator (Part 1 Hamon or Part 3 Stand).
+export type Origin = "Part1_Hamon" | "Part3_Stand"
+-- How the character is drawn: the custom 2D sprite, or (later) the
+-- player's own Roblox avatar captured in 8 frames.
+export type Model = "Custom2D" | "RobloxAvatar"
 
 export type Character = {
 	firstName: string,
@@ -25,6 +31,8 @@ export type Character = {
 	primary: string?,
 	level: number,
 	appearance: AppearanceTypes.Appearance,
+	origin: Origin?,
+	model: Model?,
 }
 
 export type Slot = {
@@ -39,7 +47,7 @@ SlotStore.OPEN_SLOTS = 3
 SlotStore.MAX_SLOTS = 6
 SlotStore.MIN_AGE = 15
 SlotStore.MAX_AGE = 20
-SlotStore.NAME_MAX = 14
+SlotStore.NAME_MAX = CharacterName.MAX
 
 export type Store = {
 	list: (self: Store) -> { Slot },
@@ -49,22 +57,11 @@ export type Store = {
 	unlock: (self: Store, index: number) -> (boolean, string?),
 }
 
--- Trims and checks a typed first name. Returns the clean name or an error.
--- Display only: a name other players can see must also pass TextService
--- filtering on the server once names are saved.
+-- Trims and checks a typed first name: letters, single spaces and . ' -
+-- ("John D. Gold"). Returns the clean name or an error. The Creator also
+-- asks the server to run it through Roblox's text filter before saving.
 function SlotStore.cleanName(raw: string): (string?, string?)
-	local name = string.gsub(string.gsub(raw, "^%s+", ""), "%s+$", "")
-	name = string.gsub(name, "%s+", " ")
-	if name == "" then
-		return nil, "Enter a name."
-	end
-	if #name > SlotStore.NAME_MAX then
-		return nil, `Names are up to {SlotStore.NAME_MAX} letters.`
-	end
-	if string.find(name, "[^%a '%-]") then
-		return nil, "Letters, spaces, ' and - only."
-	end
-	return name, nil
+	return CharacterName.clean(raw)
 end
 
 function SlotStore.new(): Store

@@ -16,7 +16,9 @@
 -- The logo and menu are the full mockup scaled by CONFIG.menuScale (0.75).
 --
 -- CHARACTER SELECT opens the save slots (SlotSelect); an empty slot opens the
--- Creator (CharacterCreator). TitleScreen.show(playerGui) yields until a
+-- Creator (CharacterCreator). SERVER SELECT opens ServerSelect and SETTINGS
+-- opens SettingsScreen. The dot scroll and star spin follow the player's
+-- Title BG Scroll & Star Spin settings. TitleScreen.show(playerGui) yields until a
 -- character is picked or created, fades out, removes everything it made and
 -- returns that slot.
 --
@@ -34,6 +36,9 @@ local TitleUi = require(script.Parent.TitleUi)
 local SlotStore = require(script.Parent.SlotStore)
 local SlotSelect = require(script.Parent.SlotSelect)
 local CharacterCreator = require(script.Parent.CharacterCreator)
+local ServerSelect = require(script.Parent.ServerSelect)
+local SettingsScreen = require(script.Parent.SettingsScreen)
+local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
 
 local TitleScreen = {}
 
@@ -104,11 +109,12 @@ TitleScreen.CONFIG = {
 	-- After the slide: left/right sway and up/down bob of BIZARRE ADVENTURE,
 	-- the trails and the star. Travel is the full distance from one end to
 	-- the other in canvas pixels; seconds is one leg (right, or left).
+	-- Half the earlier travel (45 / 15) at half the speed (2 / 4 seconds).
 	sway = {
-		xTravel = 45,
-		xSeconds = 2,
-		yTravel = 15,
-		ySeconds = 4,
+		xTravel = 22.5,
+		xSeconds = 4,
+		yTravel = 7.5,
+		ySeconds = 8,
 	},
 
 	star = {
@@ -159,17 +165,12 @@ local MENU: { { id: MenuId, label: string, normal: Layer, highlighted: Layer } }
 	{ id = "Settings", label = "SETTINGS", normal = "btnSettings", highlighted = "btnSettingsHighlighted" },
 }
 
-local COMING_SOON: { [MenuId]: string } = {
-	ServerSelect = "Server Select is coming soon.",
-	Settings = "Settings are coming soon.",
-}
-
 local CANVAS_WIDTH = PixelUi.HUD_WIDTH
 local CANVAS_HEIGHT = PixelUi.HUD_HEIGHT
 local LOGO_WIDTH, LOGO_HEIGHT = 220, 96
 local STAR_SIZE = 72
 local BUTTON_WIDTH, BUTTON_HEIGHT = 260, 30
-local TOAST_SECONDS = 2.5
+local TOAST_SECONDS = 3
 -- How far past the safe area the closing fade reaches, in screen pixels.
 local FADE_BLEED = 400
 
@@ -213,9 +214,11 @@ function TitleScreen.assetIds(): { string }
 end
 
 -- Star rotation after `elapsed` seconds, snapped to stepDegrees when set.
-function TitleScreen.starRotation(elapsed: number): number
+-- `spin` overrides CONFIG.star.spin (the player's Star Spin setting).
+function TitleScreen.starRotation(elapsed: number, spin: boolean?): number
 	local star = TitleScreen.CONFIG.star
-	if not star.spin then
+	local spinning = if spin == nil then star.spin else spin
+	if not spinning then
 		return 0
 	end
 	local angle = (elapsed * star.degreesPerSecond) % 360
@@ -472,9 +475,11 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	local version = TitleUi.label(canvas, "Version", CANVAS_WIDTH - 210, CANVAS_HEIGHT - 18, 200, 14, config.versionText, TitleUi.SMALL, TitleUi.Colors.Dim, Enum.TextXAlignment.Right)
 	version.ZIndex = 7
 
-	-- Along the bottom edge, under the page counter and clear of BACK.
-	local toastLabel = TitleUi.label(canvas, "Toast", 120, CANVAS_HEIGHT - 20, CANVAS_WIDTH - 240, 18, "", TitleUi.TEXT, GOLD, Enum.TextXAlignment.Center)
+	-- Near the bottom, on a dark strip so it reads over any page.
+	local toastLabel = TitleUi.label(canvas, "Toast", 100, CANVAS_HEIGHT - 62, CANVAS_WIDTH - 200, 18, "", TitleUi.SMALL, GOLD, Enum.TextXAlignment.Center)
 	toastLabel.ZIndex = 20
+	toastLabel.BackgroundColor3 = Color3.fromRGB(14, 6, 28)
+	toastLabel.TextWrapped = true
 	local toastStroke = Instance.new("UIStroke")
 	toastStroke.Color = PixelUi.Colors.Ink
 	toastStroke.Thickness = 2
@@ -484,9 +489,11 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		toastToken += 1
 		local token = toastToken
 		toastLabel.Text = string.upper(message)
+		toastLabel.BackgroundTransparency = 0.15
 		task.delay(TOAST_SECONDS, function()
 			if toastToken == token then
 				toastLabel.Text = ""
+				toastLabel.BackgroundTransparency = 1
 			end
 		end)
 	end
@@ -509,7 +516,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	local chosen: SlotStore.Slot? = nil
 	local leaving = false
 	local connections: { RBXScriptConnection } = {}
-	local pageKind: "Menu" | "Slots" | "Creator" = "Menu"
+	local pageKind: "Menu" | "Slots" | "Creator" | "Servers" | "Settings" = "Menu"
 	local page: { destroy: () -> () }? = nil
 	local selected = 1
 
@@ -588,6 +595,28 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		})
 	end
 
+	local function openServers()
+		local old = page
+		if old then
+			old.destroy()
+		end
+		pageKind = "Servers"
+		shade.Visible = true
+		menuLayer.Visible = false
+		page = ServerSelect.new(canvas, { back = openMenu, toast = toast })
+	end
+
+	local function openSettings()
+		local old = page
+		if old then
+			old.destroy()
+		end
+		pageKind = "Settings"
+		shade.Visible = true
+		menuLayer.Visible = false
+		page = SettingsScreen.new(canvas, { back = openMenu, toast = toast })
+	end
+
 	local function activate(index: number)
 		if leaving or pageKind ~= "Menu" then
 			return
@@ -596,8 +625,10 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		local id = menuButtons[index].id
 		if id == "CharacterSelect" then
 			openSlots()
-		else
-			toast(COMING_SOON[id] or "Coming soon.")
+		elseif id == "ServerSelect" then
+			openServers()
+		elseif id == "Settings" then
+			openSettings()
 		end
 	end
 
@@ -628,6 +659,13 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end)
 	)
 
+	local scrollOn, spinOn = true, config.star.spin
+	local scrollTime = 0
+	local unwatchSettings = ClientSettings.watch(function(settings)
+		scrollOn = settings.titleScroll
+		spinOn = settings.titleSpin
+	end)
+
 	local elapsed = 0
 	table.insert(
 		connections,
@@ -636,8 +674,11 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 				return
 			end
 			elapsed += dt
+			if scrollOn then
+				scrollTime += dt
+			end
 			if dots then
-				dots.Position = UDim2.fromOffset(0, TitleScreen.dotOffset(elapsed))
+				dots.Position = UDim2.fromOffset(0, TitleScreen.dotOffset(scrollTime))
 			end
 			local x, y = TitleScreen.logoOffset(elapsed)
 			logo.bizarre.Visible = x ~= nil
@@ -646,7 +687,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			end
 			local star = logo.star
 			if star then
-				star.Rotation = TitleScreen.starRotation(elapsed)
+				star.Rotation = TitleScreen.starRotation(elapsed, spinOn)
 			end
 		end)
 	)
@@ -656,6 +697,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	for _, connection in connections do
 		connection:Disconnect()
 	end
+	unwatchSettings()
 	local open = page
 	if open then
 		open.destroy()

@@ -60,6 +60,39 @@ local function root(): Folder
 	return made
 end
 
+-- Music and effects play through these groups so the Settings volumes
+-- (master x music, master x effects) apply to every Sound, current and new.
+local groups: { [string]: SoundGroup } = {}
+local volumes = { master = 0.8, music = 0.7, sfx = 0.9 }
+
+local function group(name: "Music" | "Sfx"): SoundGroup
+	local existing = groups[name]
+	if existing and existing.Parent then
+		return existing
+	end
+	local made = Instance.new("SoundGroup")
+	made.Name = `PBA_{name}`
+	made.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+	made.Parent = SoundService
+	groups[name] = made
+	return made
+end
+
+-- Settings volumes, each 0 to 100.
+function Audio.setVolumes(master: number, music: number, sfx: number)
+	volumes.master = math.clamp(master, 0, 100) / 100
+	volumes.music = math.clamp(music, 0, 100) / 100
+	volumes.sfx = math.clamp(sfx, 0, 100) / 100
+	group("Music").Volume = volumes.master * volumes.music
+	group("Sfx").Volume = volumes.master * volumes.sfx
+end
+
+-- The group a Sound outside this module (for example the title's music)
+-- should join so the player's volume settings reach it.
+function Audio.groupFor(kind: "Music" | "Sfx"): SoundGroup
+	return group(kind)
+end
+
 local function isSet(id: string?): boolean
 	return id ~= nil and id ~= "" and id ~= UNSET
 end
@@ -83,6 +116,7 @@ function Audio.music(cue: MusicCue?)
 	sound.SoundId = id
 	sound.Looped = true
 	sound.Volume = MUSIC_VOLUME
+	sound.SoundGroup = group("Music")
 	sound.Parent = root()
 	sound:Play()
 	musicSound = sound
@@ -116,6 +150,7 @@ function Audio.sfx(cue: SfxCue)
 		made.Name = `Sfx_{cue}`
 		made.SoundId = id
 		made.Volume = SFX_VOLUME
+		made.SoundGroup = group("Sfx")
 		made.Parent = root()
 		effects[cue] = made
 		sound = made
