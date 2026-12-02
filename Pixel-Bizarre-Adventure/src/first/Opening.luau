@@ -280,13 +280,13 @@ Opening.CONFIG = {
 		beatDrop = 3.35,
 		-- The slashes fire rapidly over this many seconds just before the drop,
 		-- in the quiet after the singing.
-		burstSeconds = 0.9,
+		burstSeconds = 0.6,
 		-- Every cut is at least this many degrees off level and off upright,
 		-- and stays this fraction of the screen height clear of the middle.
 		minAngle = 18,
 		clearMiddle = 0.1,
 		-- Seconds each slash takes to cross the screen.
-		drawSeconds = 0.07,
+		drawSeconds = 0.05,
 		-- From halfway to the drop the white trails fade to this, showing the
 		-- title through the cuts. The black stays solid.
 		trailTransparency = 0.6,
@@ -325,15 +325,15 @@ Opening.CONFIG = {
 		bubbleEvery = 0.09,
 		orangeSeconds = 1.2,
 		orange = Color3.fromRGB(255, 170, 90),
-		trembleCanvas = 2,
-		shakeCanvas = 6,
+		trembleCanvas = 1,
+		shakeCanvas = 4,
 		buildSeconds = 1.5,
 	},
 
 	-- Ash left hanging over the title after Kira's explosion.
 	ash = {
-		specks = 70,
-		seconds = 5,
+		specks = 150,
+		seconds = 8,
 	},
 
 	timeErase = {
@@ -349,11 +349,11 @@ Opening.CONFIG = {
 		shootSeconds = 0.06,
 		holdSeconds = 0.03,
 		gapSeconds = 0.02,
-		revealSeconds = 0.25,
+		revealSeconds = 0.12,
 		-- Scales the patterns' stagger between streaks (1 = as written).
 		spread = 0.5,
 		-- The white flash as the moment is erased fades over this long.
-		whiteSeconds = 0.25,
+		whiteSeconds = 0.06,
 		-- During the quote: seconds in when the screen starts going red with
 		-- trailing afterimages ("...Diavolo!"), how long the red takes to come
 		-- in, and when the small flashes start ("Unchanged as ever!").
@@ -651,7 +651,7 @@ local function newDisc(parent: Instance, pixels: Pixels, centre: Vector2, color:
 			if row > r then
 				frame.Visible = false
 			else
-				local half = math.floor(math.sqrt(r * r - row * row) + 0.5)
+				local half = math.floor(math.sqrt((r + 0.5) ^ 2 - row * row))
 				frame.Visible = true
 				frame.Position = UDim2.fromOffset((cx - half) * size, (cy + row) * size)
 				frame.Size = UDim2.fromOffset((2 * half + 1) * size, size)
@@ -1084,7 +1084,7 @@ Transitions.Slice = function(ctx: Context)
 	local order = Opening.slashes(ctx.size, config.slashes, rng)
 	local count = #order
 	-- Rapid fire in the quiet just before the drop.
-	local last = config.beatDrop - 0.1
+	local last = config.beatDrop - 0.25
 	local first = last - config.burstSeconds
 	local trails: { Frame } = {}
 	local lastSfx = 0
@@ -1249,7 +1249,7 @@ Transitions.TimeStop = function(ctx: Context)
 
 	-- Resumed: the stopped moment fades away and the theme starts. The
 	-- spheres close back into the middle over the title, the last to spread
-	-- closing first, fading as they go.
+	-- closing first.
 	local closing = spreading
 	for i, disc in closing do
 		disc.move(ctx.gui, 70 + i)
@@ -1273,7 +1273,6 @@ Transitions.TimeStop = function(ctx: Context)
 			closing[i].transparency(1)
 		else
 			closing[i].set(radius)
-			closing[i].transparency(0.15 + 0.5 * t)
 		end
 	end)
 	for _, disc in closing do
@@ -1502,7 +1501,7 @@ local function ashFall(ctx: Context, seconds: number)
 	local specks: { Speck } = {}
 	for _ = 1, config.specks do
 		local at = Vector2.new(rng:NextNumber(0, ctx.size.X), rng:NextNumber(0, ctx.size.Y))
-		local side = size * rng:NextInteger(1, 2)
+		local side = size * rng:NextInteger(1, 3)
 		local frame = block(holder, "Ash", at.X, at.Y, side, side, shades[rng:NextInteger(1, #shades)], 0, 1)
 		table.insert(specks, {
 			frame = frame,
@@ -1519,7 +1518,8 @@ local function ashFall(ctx: Context, seconds: number)
 		for _, speck in specks do
 			speck.at += (speck.velocity + Vector2.new(math.sin(elapsed * 2 + speck.wobble) * size * 3, 0)) * dt
 			speck.frame.Position = UDim2.fromOffset(ctx.pixels.snap(speck.at.X), ctx.pixels.snap(speck.at.Y))
-			speck.frame.BackgroundTransparency = math.clamp(elapsed / speck.life, 0, 1)
+			-- Solid for the first half of its life, then fading.
+			speck.frame.BackgroundTransparency = math.clamp((elapsed / speck.life - 0.5) * 2, 0, 1)
 		end
 		if elapsed >= seconds then
 			connection:Disconnect()
@@ -1532,7 +1532,7 @@ Transitions.Explosion = function(ctx: Context)
 	local card = ctx.card
 	local px = ctx.pixels
 	local centre = ctx.size / 2
-	for i = 1, 6 do
+	for i = 1, 3 do
 		card.Position = UDim2.fromOffset(ctx.random:NextInteger(-1, 1) * px.size * math.ceil(i / 2), ctx.random:NextInteger(-1, 1) * px.size * math.ceil(i / 2))
 		task.wait(0.04)
 	end
@@ -1566,7 +1566,7 @@ Transitions.Explosion = function(ctx: Context)
 	end)
 	ashFall(ctx, Opening.CONFIG.ash.seconds)
 	-- Burst outward and burn away where they are: barely any fall.
-	scatter(ctx, pieces, centre, ctx.size.Y * 1.1, 0.55, 0.15)
+	scatter(ctx, pieces, centre, ctx.size.Y * 0.7, 0.8, 0.15)
 	cleanup(pieces)
 end
 
@@ -1675,10 +1675,15 @@ local function preludeExplosion(ctx: Context, voice: Sound, ended: () -> boolean
 			if bubbling then
 				amount = config.trembleCanvas + (config.shakeCanvas - config.trembleCanvas) * math.clamp((now - bubbling) / config.buildSeconds, 0, 1)
 			else
-				amount = config.trembleCanvas * math.clamp((now - trembleFrom) / 1.5, 0.4, 1)
+				amount = config.trembleCanvas * math.clamp((now - trembleFrom) / 2, 0, 1)
 			end
 			local step = 2 -- one native pixel on the 640 x 360 canvas
-			local reach = math.max(1, math.floor(amount / step + 0.5))
+			-- Below one native pixel it only moves now and then, so it starts
+			-- as a barely-there tremble and grows.
+			local reach = math.floor(amount / step + 0.5)
+			if reach < 1 and rng:NextNumber() < amount / step then
+				reach = 1
+			end
 			canvas.Position = home + UDim2.fromOffset(rng:NextInteger(-reach, reach) * step, rng:NextInteger(-reach, reach) * step)
 			nextShake = now + (if bubbling then 0.04 else 0.07)
 		end
