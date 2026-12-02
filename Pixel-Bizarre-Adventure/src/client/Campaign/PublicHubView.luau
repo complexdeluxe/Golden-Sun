@@ -9,18 +9,11 @@ local JUMPING = Enum.HumanoidStateType.Jumping
 local SCALE = Layout.StudsPerPixel
 local MAP_HALF_WIDTH, MAP_HALF_HEIGHT = Layout.Width * SCALE / 2, Layout.Height * SCALE / 2
 
-local function start(screens: Frame)
-	local gui = screens:FindFirstAncestorWhichIsA("ScreenGui")
-	local viewport = screens.Parent
-	local letterbox = if viewport then viewport.Parent else nil
-	local backdrop = if gui then gui:FindFirstChild("Backdrop") else nil
-	local surfaces: { GuiObject } = {}
-	for _, item in { viewport, letterbox, backdrop } do
-		if item and item:IsA("GuiObject") then table.insert(surfaces, item) end
-	end
-	local function showTown(visible: boolean)
-		for _, item in surfaces do item.BackgroundTransparency = if visible then 1 else 0 end
-	end
+local function start(_screens: Frame)
+	-- MoriohHubScene draws the town over the whole screen, so the screen
+	-- backgrounds stay opaque and the 3D world under them is never seen. The
+	-- top-down camera stays so the movement keys match the map directions.
+	local function showTown(_visible: boolean) end
 
 	local activeCamera: Camera? = nil
 	local previousType: Enum.CameraType? = nil

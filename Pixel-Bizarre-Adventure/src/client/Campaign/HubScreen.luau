@@ -22,6 +22,7 @@ local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local Screen = require(script.Parent.Screen)
 local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local PublicHubView = require(script.Parent.PublicHubView)
+local MoriohHubScene = require(script.Parent.MoriohHubScene)
 local BlacksmithScreen = require(script.Parent.Parent.Phase4.BlacksmithScreen)
 local ClinicScreen = require(script.Parent.Parent.Phase4.ClinicScreen)
 local ParlorScreen = require(script.Parent.Parent.Phase4.ParlorScreen)
@@ -98,8 +99,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local townScale = Instance.new("UIScale")
 	townScale.Scale = 0.5
 	townScale.Parent = townButtons
-	local townBag = WindowKit.button(townButtons, "Bag", 10, 306, 112, 44, "BAG", "Normal", MenuKit.TITLE)
-	local townParty = WindowKit.button(townButtons, "Party", 130, 306, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
+	townButtons.ZIndex = 2
+	-- Only Bag and Party sit over the town for now (no level or yen yet).
+	local townBag = WindowKit.button(townButtons, "Bag", 10, 10, 112, 44, "BAG", "Normal", MenuKit.TITLE)
+	local townParty = WindowKit.button(townButtons, "Party", 130, 10, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
+	-- Set below, once the station handlers exist.
+	local townScene: MoriohHubScene.Scene? = nil
 	local windowLayer = WindowKit.layer(root)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
@@ -107,6 +112,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if not town then return end
 		town.showTown(visible)
 		townControls.Visible = visible
+		if townScene then townScene.setVisible(visible) end
 		frame.Visible = not visible
 	end
 	townControls.Visible = false
@@ -911,17 +917,24 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	backToTown.button.Activated:Connect(function()
 		if not busy and not overlay and not openingStation then showTown(true) end
 	end)
+	-- A building in the town was clicked, or the server opened a station.
+	local function visitStation(stationId: HubTypes.PublicHubStation, label: string)
+		if not townControls.Visible or busy or overlay or openingStation or popup or picker then return end
+		if stationId == "SetOut" then venture()
+		elseif stationId == "Closed" then actions.toast(label .. " is coming soon.")
+		elseif stationId == "Shop" then openTab("Shop")
+		elseif stationId == "Hall" then openHall()
+		elseif stationId == "Activities" then openActivities()
+		elseif stationId == "Smith" or stationId == "Clinic" or stationId == "Parlor" then openStation(stationId)
+		end
+	end
 	if town and stationRemote and stationRemote:IsA("RemoteEvent") then
-		townConnection = stationRemote.OnClientEvent:Connect(function(stationId: HubTypes.PublicHubStation, label: string)
-			if not townControls.Visible or busy or overlay or openingStation or popup or picker then return end
-			if stationId == "SetOut" then venture()
-			elseif stationId == "Closed" then actions.toast(label .. " is closed.")
-			elseif stationId == "Shop" then openTab("Shop")
-			elseif stationId == "Hall" then openHall()
-			elseif stationId == "Activities" then openActivities()
-			elseif stationId == "Smith" or stationId == "Clinic" or stationId == "Parlor" then openStation(stationId)
-			end
-		end)
+		townConnection = stationRemote.OnClientEvent:Connect(visitStation)
+		local firstDay = campaignRemotes and campaignRemotes:FindFirstChild(Remote.Campaign.ClaimFirstHubDay.name)
+		local claimFirstDay = if firstDay and firstDay:IsA("RemoteFunction")
+			then function(): boolean return firstDay:InvokeServer() == true end
+			else nil
+		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay)
 	end
 
 	function self.render(_self: Screen.Screen, current: Snapshot)
@@ -970,6 +983,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if townConnection then townConnection:Disconnect() end
 		closePopup()
 		closePicker()
+		if townScene then townScene.destroy() end
 		if town then town.close() end
 		local open = overlay
 		overlay = nil
