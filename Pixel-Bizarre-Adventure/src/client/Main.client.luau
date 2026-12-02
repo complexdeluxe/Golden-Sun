@@ -74,6 +74,7 @@ if not skipTitle then
 			bloodline = if line then line.name else nil,
 			gender = character.gender :: string,
 		}
+		options.origin = character.origin
 	end
 else
 	opening.stopTheme()
