@@ -64,6 +64,11 @@ export type SfxId =
 	| "TimeStop"
 	| "TimeErase"
 
+-- One track in a theme's loop: a sound and where in it to start. `join`
+-- marks a track that continues straight on from the one before it (one song
+-- uploaded in pieces), so it hands over without a crossfade.
+export type LoopPart = { id: string, from: number, join: boolean? }
+
 export type Villain = {
 	-- Voice line, played as the title text fades in.
 	quote: string,
@@ -78,6 +83,9 @@ export type Villain = {
 	loopFrom: number,
 	-- Seconds the theme fades in over the first time it starts.
 	fadeIn: number,
+	-- What plays after the first pass, in order, forever. Defaults to the
+	-- theme itself from loopFrom.
+	loop: { LoopPart }?,
 	effect: Effect,
 	-- English subtitles for the quote: { seconds into the clip, line }. Each
 	-- line replaces the one before at a pause in the speech.
@@ -211,7 +219,10 @@ Opening.CONFIG = {
 			quote = "rbxassetid://107568123014613",
 			beforeQuote = "Detonate",
 			-- theme_kira.mp3: Killer cut to 2:12 - 2:58, looped on its own. The full
-			-- song (upload 97719476479267) was rejected by moderation.
+			-- song (97719476479267) and its 0:00 - 2:12 part (88593196965316) were
+			-- both rejected by moderation. If a 0:00 - 2:12 upload is approved, add
+			-- loop = { { id = <it>, from = 0 }, { id = <this cut>, from = 0, join = true } }
+			-- to play the cut once and then loop the whole song.
 			theme = "rbxassetid://135680814429923",
 			startAt = 0,
 			loopFrom = 0,
@@ -345,6 +356,9 @@ function Opening.ownAssets(villain: VillainId?): { string }
 		local entry = config.villains[villain]
 		add(entry.quote)
 		add(entry.theme)
+		for _, part in entry.loop or {} do
+			add(part.id)
+		end
 	end
 	for _, id in config.sfx do
 		add(id)
@@ -1135,33 +1149,50 @@ end
 Opening.Transitions = Transitions
 
 ------------------------------------------------------------------------------
--- Theme player: plays a cut theme with a fade-in, the loudness envelope, and
--- a crossfade into the next loop.
+-- Theme player: plays the villain's theme once from startAt with a fade-in,
+-- then its loop parts in order forever, under the loudness envelope. Moving
+-- back to the top of the loop crossfades; a part marked `join` follows the
+-- part before it with only a click-free hand-over.
 
 type ThemePlayer = {
 	elapsed: () -> number,
 	stop: (seconds: number) -> (),
 }
 
+-- Seconds a `join` part overlaps the part before it.
+local JOIN_SECONDS = 0.05
+
 local function playTheme(entry: Villain, parent: Instance): ThemePlayer?
 	local config = Opening.CONFIG
 	if not isSet(entry.theme) then
 		return nil
 	end
-	local sounds: { Sound } = {}
-	for i = 1, 2 do
-		local sound = newSound(`Theme{i}`, entry.theme, 0, parent) :: Sound
-		sound.Looped = false
-		table.insert(sounds, sound)
+	local parts: { LoopPart } = entry.loop or { { id = entry.theme, from = entry.loopFrom } }
+	-- Two sounds per loop part, so a part can crossfade into itself.
+	local first = newSound("Theme", entry.theme, 0, parent) :: Sound
+	first.Looped = false
+	local pool: { { Sound } } = {}
+	local all: { Sound } = { first }
+	for i, part in parts do
+		pool[i] = {}
+		for k = 1, 2 do
+			local sound = newSound(`Theme{i}_{k}`, part.id, 0, parent) :: Sound
+			sound.Looped = false
+			pool[i][k] = sound
+			table.insert(all, sound)
+		end
 	end
-	local active = 1
-	-- Seconds into the crossfade, or nil when not crossing.
-	local crossing: number? = nil
+
+	local current = first
+	local nextIndex = 1
+	local incoming: Sound? = nil
+	local crossing = 0
+	local crossLength = 0
 	local started = os.clock()
 	local stopping: { at: number, seconds: number }? = nil
 
-	sounds[1].TimePosition = entry.startAt
-	sounds[1]:Play()
+	first.TimePosition = entry.startAt
+	first:Play()
 
 	local function level(): number
 		local t = os.clock() - started
@@ -1176,27 +1207,30 @@ local function playTheme(entry: Villain, parent: Instance): ThemePlayer?
 
 	local connection: RBXScriptConnection
 	connection = RunService.Heartbeat:Connect(function(dt: number)
-		local current = sounds[active]
-		local other = sounds[3 - active]
 		local gain = level()
 		local length = current.TimeLength
-		local crossfade = math.min(config.themeCrossfade, length / 4)
-		if crossing == nil and length > 0 and current.TimePosition >= length - crossfade then
+		local part = parts[nextIndex]
+		local overlap = if part.join then JOIN_SECONDS else math.min(config.themeCrossfade, length / 4)
+		if incoming == nil and length > 0 and current.TimePosition >= length - overlap then
+			local pair = pool[nextIndex]
+			local sound = if pair[1] == current then pair[2] else pair[1]
+			sound.TimePosition = part.from
+			sound:Play()
+			incoming = sound
 			crossing = 0
-			other.TimePosition = entry.loopFrom
-			other:Play()
+			crossLength = overlap
+			nextIndex = nextIndex % #parts + 1
 		end
-		local x = crossing
-		if x then
-			x += dt
-			crossing = x
-			local mix = math.clamp(x / math.max(crossfade, 0.01), 0, 1)
+		local sound = incoming
+		if sound then
+			crossing += dt
+			local mix = math.clamp(crossing / math.max(crossLength, 0.01), 0, 1)
 			current.Volume = gain * (1 - mix)
-			other.Volume = gain * mix
+			sound.Volume = gain * mix
 			if mix >= 1 then
 				current:Stop()
-				active = 3 - active
-				crossing = nil
+				current = sound
+				incoming = nil
 			end
 		else
 			current.Volume = gain
@@ -1204,15 +1238,14 @@ local function playTheme(entry: Villain, parent: Instance): ThemePlayer?
 		local s = stopping
 		if s and os.clock() - s.at >= s.seconds then
 			connection:Disconnect()
-			cleanup(sounds)
+			cleanup(all)
 		end
 	end)
 
 	return {
 		-- Seconds since the theme started (Kars' slashes keep time with it).
 		elapsed = function(): number
-			local first = sounds[1]
-			if active == 1 and crossing == nil and first.IsPlaying then
+			if current == first and incoming == nil and first.IsPlaying then
 				return first.TimePosition - entry.startAt
 			end
 			return os.clock() - started
