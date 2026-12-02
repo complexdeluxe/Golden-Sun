@@ -10,7 +10,8 @@
 --      slows its spin.
 --   3. One villain is picked at random. Their quote plays as the text fades
 --      in, with English subtitles centred under it; when it ends their transition breaks the black card apart and
---      reveals the title screen underneath, and their theme starts.
+--      reveals the title screen underneath. Each theme starts with its
+--      villain's effect sound and fades in over the villain's `fadeIn`.
 --
 -- Villains and their transitions (Transitions below):
 --   DioPart1  Freeze: the screen ices over and cracks to its edges, then
@@ -173,9 +174,9 @@ Opening.CONFIG = {
 		DioPart1 = {
 			quote = "rbxassetid://107767120961295",
 			theme = "rbxassetid://101201903280423", -- theme_dio_full.mp3: Dio's World, ends at 5:15
-			startAt = 221, -- 3:41, fading in to full by 3:42
+			startAt = 221, -- 3:41, fading in over half a second
 			loopFrom = 0.5,
-			fadeIn = 1,
+			fadeIn = 0.5,
 			effect = "Freeze",
 			subtitles = {
 				{ 0, "I reject my humanity, JoJo!!" },
@@ -214,7 +215,7 @@ Opening.CONFIG = {
 			theme = "rbxassetid://139086474066800", -- theme_diavolo_full.mp3: ends at 1:49
 			startAt = 83, -- 1:23
 			loopFrom = 0.5,
-			fadeIn = 0,
+			fadeIn = 1,
 			effect = "TimeErase",
 			subtitles = {
 				{ 0, "I am the Emperor!" },
@@ -235,7 +236,7 @@ Opening.CONFIG = {
 			theme = "rbxassetid://135680814429923",
 			startAt = 0,
 			loopFrom = 0,
-			fadeIn = 0,
+			fadeIn = 0.5,
 			effect = "Explosion",
 			subtitles = {
 				{ 0.25, "I- I did it!" },
@@ -306,11 +307,15 @@ Opening.CONFIG = {
 		-- burst floods the screen, the moment is erased under it, and its
 		-- streaks rush off the far edge over `revealSeconds`, showing the title.
 		flashes = 3,
+		-- The whole thing fits inside the short erase sound: the flood covers
+		-- the screen about 0.65 s in and the title is clear by about 0.9 s.
 		-- How long a streak takes to shoot across, and how long it hangs.
-		shootSeconds = 0.12,
-		holdSeconds = 0.08,
-		gapSeconds = 0.06,
-		revealSeconds = 0.35,
+		shootSeconds = 0.06,
+		holdSeconds = 0.03,
+		gapSeconds = 0.02,
+		revealSeconds = 0.25,
+		-- Scales the patterns' stagger between streaks (1 = as written).
+		spread = 0.5,
 	},
 
 	-- How the pieces of a broken screen fly: each starts at a random tilt
@@ -912,6 +917,7 @@ Transitions.Freeze = function(ctx: Context)
 		RunService.RenderStepped:Wait()
 	end
 	ctx.sfx("Shatter")
+	ctx.theme()
 	-- The shards already hold their ice: show them in place of the card.
 	for _, layer in layers do
 		ice:Clone().Parent = layer
@@ -1118,6 +1124,7 @@ Transitions.TimeStop = function(ctx: Context)
 	local config = Opening.CONFIG.timeStop
 	local started = os.clock()
 	local sound = ctx.sfx("TimeStop")
+	ctx.theme()
 	local centre = ctx.size / 2
 	local big = ctx.size.Magnitude * 0.55
 	-- Chunkier blocks than the rest of the opening: five full-screen discs.
@@ -1328,12 +1335,13 @@ local function eraseBurst(ctx: Context, parent: Instance, z: number, streaks: { 
 			core.Position = UDim2.new(if streak.dir > 0 then 0.15 else 0.05, 0, 0, math.floor(streak.h / 2) * size)
 		end
 		local seconds = config.shootSeconds * ctx.random:NextNumber(0.7, 1.3)
-		task.delay(streak.delay, function()
+		local delay = streak.delay * config.spread
+		task.delay(delay, function()
 			if band.Parent then
 				tween(band, seconds, { Size = UDim2.fromOffset(length, streak.h * size) }, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 			end
 		end)
-		longest = math.max(longest, streak.delay + seconds)
+		longest = math.max(longest, delay + seconds)
 		table.insert(frames, band)
 	end
 	return frames, longest
@@ -1358,6 +1366,7 @@ Transitions.TimeErase = function(ctx: Context)
 	local config = Opening.CONFIG.timeErase
 	local rows = ctx.pixels.rows
 	ctx.sfx("TimeErase")
+	ctx.theme()
 	local last = 0
 	local function nextPattern(): number
 		local pick = rng:NextInteger(1, #ERASE_PATTERNS)
@@ -1397,6 +1406,7 @@ Transitions.Explosion = function(ctx: Context)
 	end
 	card.Position = UDim2.fromOffset(0, 0)
 	ctx.sfx("Explosion")
+	ctx.theme()
 	local pieces = cutCard(ctx, 8, 5, 60)
 	card.Visible = false
 	ctx.impact()

@@ -40,6 +40,9 @@ MenuKit.Colors = {
 	MutedEdge = Color3.fromRGB(74, 58, 106),
 	MutedFill = Color3.fromRGB(28, 18, 48),
 	Track = Color3.fromRGB(40, 24, 72),
+	-- Wiping: a red edge and fill, and the tint laid over slots to wipe.
+	Danger = Color3.fromRGB(232, 52, 72),
+	DangerFill = Color3.fromRGB(92, 16, 40),
 }
 
 local Colors = MenuKit.Colors
@@ -127,7 +130,7 @@ function MenuKit.panel(
 	return { frame = outer, title = titleLabel }
 end
 
-export type ButtonStyle = "Normal" | "Gold" | "Primary" | "Muted"
+export type ButtonStyle = "Normal" | "Gold" | "Primary" | "Muted" | "Danger"
 
 export type Button = {
 	frame: Frame,
@@ -135,6 +138,8 @@ export type Button = {
 	setText: (text: string) -> (),
 	setStyle: (style: ButtonStyle) -> (),
 	style: () -> ButtonStyle,
+	-- The edge colour while hovered (dim yellow unless changed).
+	setHoverEdge: (color: Color3) -> (),
 }
 
 local STYLES: { [ButtonStyle]: { border: Color3, fill: Color3, text: Color3 } } = {
@@ -142,6 +147,7 @@ local STYLES: { [ButtonStyle]: { border: Color3, fill: Color3, text: Color3 } } 
 	Gold = { border = Colors.Gold, fill = Colors.Header, text = Colors.GoldHi },
 	Primary = { border = Colors.GoldHi, fill = Colors.Gold, text = Colors.Ink },
 	Muted = { border = Colors.MutedEdge, fill = Colors.MutedFill, text = Colors.Disabled },
+	Danger = { border = Colors.Danger, fill = Colors.DangerFill, text = Colors.Text },
 }
 
 -- A bordered button. `star` adds the gold star cursor on its left.
@@ -176,13 +182,14 @@ function MenuKit.button(
 	press.TextTruncate = Enum.TextTruncate.None
 	local current: ButtonStyle = style or "Normal"
 	local hovered = false
+	local hoverEdge = MenuMotion.CONFIG.hoverEdge
 	local function setStyle(next: ButtonStyle)
 		current = next
 		local look = STYLES[next]
 		-- Hovered: a dim yellow edge. A chosen (Gold) or main (Primary)
 		-- button already has its brighter gold one.
 		local lit = hovered and (next == "Normal" or next == "Muted")
-		outer.BackgroundColor3 = if lit then MenuMotion.CONFIG.hoverEdge else look.border
+		outer.BackgroundColor3 = if lit then hoverEdge else look.border
 		fill.BackgroundColor3 = look.fill
 		press.TextColor3 = look.text
 		if starLabel then
@@ -207,6 +214,10 @@ function MenuKit.button(
 		setStyle = setStyle,
 		style = function()
 			return current
+		end,
+		setHoverEdge = function(color: Color3)
+			hoverEdge = color
+			setStyle(current)
 		end,
 	}
 end

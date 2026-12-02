@@ -110,7 +110,7 @@ TitleScreen.CONFIG = {
 		top = 40,
 		-- BIZARRE ADVENTURE (with its trails and the star) sits this many
 		-- canvas pixels higher than in the art, tucked closer under PIXEL'S.
-		bizarreLift = 8,
+		bizarreLift = 5,
 	},
 
 	-- BIZARRE ADVENTURE, the trails and the star stay off screen to the right

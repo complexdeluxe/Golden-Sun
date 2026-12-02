@@ -55,6 +55,8 @@ export type Store = {
 	save: (self: Store, index: number, character: Character) -> (boolean, string?),
 	-- Stub for the Robux purchase. Returns false and a message until it exists.
 	unlock: (self: Store, index: number) -> (boolean, string?),
+	-- Empties a slot's character. Returns false when there was nothing to wipe.
+	wipe: (self: Store, index: number) -> boolean,
 }
 
 -- Trims and checks a typed first name: letters, single spaces and . ' -
@@ -90,6 +92,15 @@ function SlotStore.new(): Store
 		end
 		slot.character = table.clone(character)
 		return true, nil
+	end
+
+	function store.wipe(_self: Store, index: number): boolean
+		local slot = slots[index]
+		if not slot or slot.character == nil then
+			return false
+		end
+		slot.character = nil
+		return true
 	end
 
 	function store.unlock(_self: Store, index: number): (boolean, string?)

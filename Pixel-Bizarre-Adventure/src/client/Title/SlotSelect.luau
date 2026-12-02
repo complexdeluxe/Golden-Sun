@@ -8,8 +8,14 @@
 -- the final card art can be dropped in behind them later.
 --
 -- Opening the page: the cards slide up one after another (all three in
--- 0.75 s), BACK and the arrows fade in. Cards, arrows and BACK grow while
--- hovered and get the yellow outline.
+-- 0.75 s), BACK, WIPE and the arrows fade in. Cards, arrows and the buttons
+-- grow while hovered and get the yellow outline. Cards rest a little small
+-- (CARD_REST) so hovered they are at full size.
+--
+-- WIPE turns red and switches the page to wiping: every slot with a
+-- character gets a red tint and "WIPE?", and picking one asks to confirm
+-- before the character is deleted. Empty and locked slots are left alone.
+-- Pressing WIPE again (or wiping a slot) switches back.
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignUi = require(script.Parent.Parent.Campaign.CampaignUi)
@@ -33,6 +39,8 @@ local PORTRAIT_W, PORTRAIT_H = 152, 150
 -- canvas pixels per second (the title background's dots drift up).
 local STAR_FALL_SPEED = 10
 local STAR_STEP = 28
+-- Cards rest at this scale and grow to full size while hovered.
+local CARD_REST = 1 / MenuMotion.CONFIG.hoverScale
 
 export type Callbacks = {
 	-- A filled slot was picked: play that character.
@@ -111,6 +119,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		press: TextButton,
 		rarity: Bloodlines.Rarity?,
 		hovered: boolean,
+		tint: Frame,
 	}
 	local cards: { Card } = {}
 
@@ -162,6 +171,12 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		local primary = MenuKit.label(frame, "Primary", 6, 228, CARD_W - 12, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 		local press = PixelUi.button(frame, "Press", 0, 0, CARD_W, CARD_H, "")
 		press.ZIndex = 5
+		-- Shown over slots with a character while wiping.
+		local tint = PixelUi.frame(frame, "WipeTint", 0, 0, CARD_W, CARD_H, Colors.Danger)
+		tint.BackgroundTransparency = 0.6
+		tint.ZIndex = 4
+		tint.Visible = false
+		MenuKit.label(tint, "Wipe", 0, 0, CARD_W, CARD_H, "WIPE?", 28, Colors.Text, Enum.TextXAlignment.Center).ZIndex = 4
 		local card: Card = {
 			header = header,
 			frame = frame,
@@ -178,12 +193,14 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			press = press,
 			rarity = nil,
 			hovered = false,
+			tint = tint,
 		}
 		table.insert(stops, MenuMotion.hover(frame, {
 			trigger = press :: GuiObject,
+			rest = CARD_REST,
 			changed = function(hovered: boolean)
 				card.hovered = hovered
-				frame.BackgroundColor3 = if hovered then Colors.Gold else Colors.Border
+				frame.BackgroundColor3 = if not hovered then Colors.Border elseif tint.Visible then Colors.Danger else Colors.Gold
 			end,
 		}))
 		cards[i] = card
@@ -214,6 +231,10 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 	local nextButton = arrow("Next", 640 - left + 10, "▶")
 	local back = MenuKit.button(root, "Back", 16, 326, 96, 24, "< BACK", nil, MenuKit.TEXT)
 	table.insert(stops, MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject }))
+	local wipe = MenuKit.button(root, "Wipe", 120, 326, 96, 24, "WIPE", nil, MenuKit.TEXT)
+	wipe.setHoverEdge(Colors.Danger)
+	table.insert(stops, MenuMotion.hover(wipe.frame, { trigger = wipe.button :: GuiObject }))
+	local wiping = false
 
 	-- Opening: cards slide up one after another; BACK and the arrows fade in.
 	do
@@ -227,18 +248,24 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			table.insert(headers, card.header)
 		end
 		MenuMotion.slideIn(headers, MenuMotion.CONFIG.slideDistance, 0.05)
-		for _, item in { back.frame, prev, nextButton, pageTitle } :: { GuiObject } do
+		for _, item in { back.frame, wipe.frame, prev, nextButton, pageTitle } :: { GuiObject } do
 			MenuMotion.fadeIn(item, nil, 0.15)
 		end
 	end
 
 	-- The portrait stars drift down and loop every two rows.
+	-- Only moves them when they reach a new whole pixel.
 	local fall = 0
+	local shown = -1
 	local falling = RunService.RenderStepped:Connect(function(dt: number)
 		fall = (fall + dt * STAR_FALL_SPEED) % (2 * STAR_STEP)
-		local y = math.floor(fall) - 2 * STAR_STEP
+		local y = math.floor(fall)
+		if y == shown then
+			return
+		end
+		shown = y
 		for _, card in cards do
-			card.pattern.Position = UDim2.fromOffset(0, y)
+			card.pattern.Position = UDim2.fromOffset(0, y - 2 * STAR_STEP)
 		end
 	end)
 	table.insert(stops, function()
@@ -292,8 +319,54 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 				end
 			end
 		end
+		for i, card in cards do
+			local slot = slotAt(i)
+			card.tint.Visible = wiping and slot ~= nil and slot.character ~= nil
+			if card.hovered then
+				card.frame.BackgroundColor3 = if card.tint.Visible then Colors.Danger else Colors.Gold
+			end
+		end
+		wipe.setStyle(if wiping then "Danger" else "Normal")
 		prev.Visible = pages > 1
 		nextButton.Visible = pages > 1
+	end
+
+	local function setWiping(on: boolean)
+		wiping = on
+		refresh()
+	end
+
+	-- "Are you sure?": a red-edged box over the page. Yes wipes the slot.
+	local function confirmWipe(slot: SlotStore.Slot)
+		local character = slot.character
+		if not character then
+			return
+		end
+		local layer = PixelUi.frame(root, "ConfirmWipe", 0, 0, 640, 360)
+		layer.ZIndex = 20
+		MenuKit.veil(layer, 0.4)
+		-- Swallows clicks so the cards behind can't be pressed.
+		local blocker = PixelUi.button(layer, "Blocker", -400, -400, 1440, 1160, "")
+		blocker.AutoButtonColor = false
+		local box = MenuKit.panel(layer, "Box", 180, 128, 280, 104, `WIPE SLOT {slot.index}?`, Colors.Danger).frame
+		MenuKit.label(box, "Who", 8, 28, 264, 16, string.upper(SlotSelect.fullName(character)), MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
+		MenuKit.label(box, "Warn", 8, 46, 264, 14, "ARE YOU SURE? THIS CAN'T BE UNDONE.", MenuKit.SMALL, Colors.Muted, Enum.TextXAlignment.Center)
+		local yes = MenuKit.button(box, "Yes", 36, 68, 96, 24, "WIPE", "Danger", MenuKit.TEXT)
+		local no = MenuKit.button(box, "No", 148, 68, 96, 24, "CANCEL", nil, MenuKit.TEXT)
+		local stopYes = MenuMotion.hover(yes.frame, { trigger = yes.button :: GuiObject })
+		local stopNo = MenuMotion.hover(no.frame, { trigger = no.button :: GuiObject })
+		MenuMotion.fadeIn(box, 0.15)
+		local function close()
+			stopYes()
+			stopNo()
+			layer:Destroy()
+		end
+		yes.button.Activated:Connect(function()
+			close()
+			store:wipe(slot.index)
+			setWiping(false)
+		end)
+		no.button.Activated:Connect(close)
 	end
 
 	for i, card in cards do
@@ -302,7 +375,11 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			if not slot then
 				return
 			end
-			if slot.locked then
+			if wiping then
+				if slot.character then
+					confirmWipe(slot)
+				end
+			elseif slot.locked then
 				local _, message = store:unlock(slot.index)
 				if message then
 					callbacks.toast(message)
@@ -324,6 +401,9 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		refresh()
 	end)
 	back.button.Activated:Connect(callbacks.back)
+	wipe.button.Activated:Connect(function()
+		setWiping(not wiping)
+	end)
 
 	refresh()
 

@@ -76,6 +76,8 @@ export type HoverOptions = {
 	-- What the mouse has to be over (defaults to `object`).
 	trigger: GuiObject?,
 	scale: number?,
+	-- The scale it rests at when not hovered (default 1).
+	rest: number?,
 	-- Called with true / false as the hover starts and ends (outlines).
 	changed: ((hovered: boolean) -> ())?,
 }
@@ -87,7 +89,9 @@ function MenuMotion.hover(object: GuiObject, options: HoverOptions?): () -> ()
 	local trigger = (options and options.trigger) or object
 	local target = (options and options.scale) or config.hoverScale
 	local changed = options and options.changed
+	local rest = (options and options.rest) or 1
 	local scale = MenuMotion.centre(object)
+	scale.Scale = rest
 	local info = TweenInfo.new(config.hoverSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	local enter = trigger.MouseEnter:Connect(function()
 		TweenService:Create(scale, info, { Scale = target }):Play()
@@ -96,7 +100,7 @@ function MenuMotion.hover(object: GuiObject, options: HoverOptions?): () -> ()
 		end
 	end)
 	local leave = trigger.MouseLeave:Connect(function()
-		TweenService:Create(scale, info, { Scale = 1 }):Play()
+		TweenService:Create(scale, info, { Scale = rest }):Play()
 		if changed then
 			changed(false)
 		end
