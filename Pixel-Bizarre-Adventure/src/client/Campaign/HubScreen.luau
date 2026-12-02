@@ -12,11 +12,13 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
+local CampaignParts = require(ReplicatedStorage.Shared.Data.CampaignPartsData)
 local InventoryTypes = require(ReplicatedStorage.Shared.Contracts.InventoryTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
 local OriginSelect = require(script.Parent.Parent.Battle.OriginSelect)
 local CampaignUi = require(script.Parent.CampaignUi)
+local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local Screen = require(script.Parent.Screen)
 local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local PublicHubView = require(script.Parent.PublicHubView)
@@ -25,6 +27,10 @@ local ClinicScreen = require(script.Parent.Parent.Phase4.ClinicScreen)
 local ParlorScreen = require(script.Parent.Parent.Phase4.ParlorScreen)
 local HallScreen = require(script.Parent.Parent.Lineage.HallScreen)
 local ActivitiesScreen = require(script.Parent.Parent.Activities.ActivitiesScreen)
+local WindowKit = require(script.Parent.Windows.WindowKit)
+local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
+local PartyWindow = require(script.Parent.Windows.PartyWindow)
+local PartSelect = require(script.Parent.Windows.PartSelect)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type ShopOffer = HubTypes.ShopOffer
@@ -47,6 +53,8 @@ type Station = "Shop" | "Bag" | "Party"
 type Phase4Station = "Smith" | "Clinic" | "Parlor"
 -- An open Phase 4 station overlay.
 type Overlay = { destroy: (self: any) -> () }
+-- An open Bag or Party window (Windows/), drawn over the town at 85% size.
+type Popup = { render: (snapshot: Snapshot) -> (), setBusy: (busy: boolean) -> (), destroy: () -> () }
 type Selection = { kind: "Entry", entryId: string } | { kind: "Gear", slot: InventoryTypes.GearSlot } | { kind: "Belt", index: number }
 
 local HubScreen = {}
@@ -85,8 +93,14 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	}
 	local setOut = CampaignUi.button(frame, "SetOut", 4, 165, 94, 13, "SET OUT >")
 	local townControls = PixelUi.frame(root, "TownControls", 0, 0, 320, 180)
-	local townBag = CampaignUi.button(townControls, "Bag", 4, 152, 58, 24, "BAG")
-	local townParty = CampaignUi.button(townControls, "Party", 66, 152, 58, 24, "PARTY")
+	-- Drawn on the window layer's 640x360 grid, so the buttons match the windows.
+	local townButtons = WindowKit.frame(townControls, "Buttons", 0, 0, WindowKit.W, WindowKit.H)
+	local townScale = Instance.new("UIScale")
+	townScale.Scale = 0.5
+	townScale.Parent = townButtons
+	local townBag = WindowKit.button(townButtons, "Bag", 10, 306, 112, 44, "BAG", "Normal", MenuKit.TITLE)
+	local townParty = WindowKit.button(townButtons, "Party", 130, 306, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
+	local windowLayer = WindowKit.layer(root)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
 	local function showTown(visible: boolean)
@@ -185,7 +199,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local partyHint = PixelUi.label(party, "Hint", 2, 116, 210, 9, "", Colors.TextDim)
 
 	local self = {} :: Screen.Screen
-	local station: Station = "Bag"
+	local station: Station = "Shop"
 	local snapshot: Snapshot? = nil
 	local busy = false
 	local quantities: { [string]: number } = {}
@@ -193,6 +207,8 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local bagPage = 1
 	local spriteKey: string? = nil
 	local overlay: Overlay? = nil
+	local popup: Popup? = nil
+	local picker: PartSelect.Picker? = nil
 	local openingStation = false
 
 	local function hubPayload(): (HubTypes.HubView?, Inventory?)
@@ -594,7 +610,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local key: string? = nil
 		if companion.state == "Locked" then
 			companionName.Text = "NO COMPANION YET"
-			companionState.Text = "Clear D1 on the Act Map."
+			companionState.Text = "Clear Dungeon 1 on the campaign map."
 			companionText.Text = "Someone you meet on the road may want to join you."
 			recruitButton.outline.Visible = false
 			partyHint.Text = ""
@@ -653,8 +669,45 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 	end
 
+	-- Bag and Party ------------------------------------------------------------
+
+	local function closePopup()
+		local open = popup
+		popup = nil
+		if open then open.destroy() end
+	end
+	local function closePicker()
+		local open = picker
+		picker = nil
+		if open then open.destroy() end
+	end
+	local function openPopup(kind: "Bag" | "Party")
+		if busy or overlay or openingStation or popup or picker then return end
+		local current = snapshot
+		if not current then return end
+		if kind == "Bag" then
+			popup = CharacterWindow.open(windowLayer, { actions = actions, identity = actions.identity, onClose = closePopup })
+		else
+			local identity = actions.identity
+			popup = PartyWindow.open(windowLayer, {
+				actions = actions,
+				playerName = if identity and identity.name then identity.name else "You",
+				onClose = closePopup,
+			})
+		end
+		local open = popup
+		if open then
+			open.render(current)
+			open.setBusy(busy)
+		end
+	end
+
 	for name, button in stationButtons do
 		button.button.Activated:Connect(function()
+			if name == "Bag" or name == "Party" then
+				openPopup(name)
+				return
+			end
 			station = name
 			selection = nil
 			rerender()
@@ -784,9 +837,18 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.toast("Activities are closed. Try again soon.")
 			return
 		end
+		local origin = if snapshot then snapshot.character.origin else nil
+		local route: { number }? = nil
+		if origin then
+			route = {}
+			for _, entry in CampaignParts.OriginRoutes[origin] do
+				table.insert(route, entry.storyPart)
+			end
+		end
 		overlay = ActivitiesScreen.open(frame, {
 			client = client,
 			toast = actions.toast,
+			route = route,
 			onClose = function()
 				overlay = nil
 				showTown(true)
@@ -810,12 +872,36 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.toast(CampaignUi.reason(hub.setOutLegality))
 			return
 		end
-		actions.submit({ kind = "Navigate", destination = "ActMap" })
+		local current = snapshot
+		if popup or picker then return end
+		if not current or not current.parts then
+			-- An older server without Parts: straight to the map.
+			actions.submit({ kind = "Navigate", destination = "ActMap" })
+			return
+		end
+		picker = PartSelect.open(windowLayer, {
+			parts = current.parts,
+			start = current.focusPart,
+			toast = actions.toast,
+			onClose = closePicker,
+			onPick = function(part: number)
+				actions.submit({ kind = "OpenPart", part = part })
+				-- Still here means the server said no: drop the flash.
+				if picker then
+					PartSelect.takeReveal()
+					closePicker()
+				end
+			end,
+		})
 	end
 	setOut.button.Activated:Connect(venture)
 
 	local function openTab(tab: Station)
-		if busy or overlay or openingStation then return end
+		if tab == "Bag" or tab == "Party" then
+			openPopup(tab)
+			return
+		end
+		if busy or overlay or openingStation or popup or picker then return end
 		station, selection = tab, nil
 		showTown(false)
 		rerender()
@@ -827,7 +913,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end)
 	if town and stationRemote and stationRemote:IsA("RemoteEvent") then
 		townConnection = stationRemote.OnClientEvent:Connect(function(stationId: HubTypes.PublicHubStation, label: string)
-			if not townControls.Visible or busy or overlay or openingStation then return end
+			if not townControls.Visible or busy or overlay or openingStation or popup or picker then return end
 			if stationId == "SetOut" then venture()
 			elseif stationId == "Closed" then actions.toast(label .. " is closed.")
 			elseif stationId == "Shop" then openTab("Shop")
@@ -864,15 +950,26 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		hallButton.setState(if busy or openingStation or actions.isMock then "Disabled" else "Normal")
 		activityButton.setState(if busy or openingStation or actions.isMock then "Disabled" else "Normal")
+		local offered = current.companion.state == "Offered"
+		townParty.setText(if offered then "PARTY  NEW!" else "PARTY")
+		townParty.setStyle(if offered then "Gold" else "Normal")
+		local open = popup
+		if open then open.render(current) end
+		local carousel = picker
+		if carousel and current.parts then carousel.setParts(current.parts) end
 	end
 
 	function self.setBusy(_self: Screen.Screen, value: boolean)
 		busy = value
 		rerender()
+		local open = popup
+		if open then open.setBusy(value) end
 	end
 
 	function self.destroy(_self: Screen.Screen)
 		if townConnection then townConnection:Disconnect() end
+		closePopup()
+		closePicker()
 		if town then town.close() end
 		local open = overlay
 		overlay = nil

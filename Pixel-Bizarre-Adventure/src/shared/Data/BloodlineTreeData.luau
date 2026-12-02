@@ -11,7 +11,7 @@ end
 local nodes: { [Succession.BloodlineNodeId]: Node } = {
 	family_purse = node("Family Purse", "Start with +50 / +120 / +220 Yen and +5 / +12 / +25 Salvage Shards.", { 20, 35, 55 }),
 	early_conditioning = node("Early Conditioning", "+2 / +4 / +6 early stats at level 1, with no increase to the level 50 cap.", { 25, 45, 75 }),
-	speedwagon_contacts = node("Speedwagon Contacts", "Rank 1 opens companion swapping and the Race Phial desk in Act 1. Rank 2 adds 15% to Hub Shop restock caps.", { 40, 75 }),
+	speedwagon_contacts = node("Speedwagon Contacts", "Rank 1 opens companion swapping and the Race Phial desk in your first Part. Rank 2 adds 15% to Hub Shop restock caps.", { 40, 75 }),
 	quartermaster_dispatch = node("Quartermaster Dispatch", "Store up to 3 Expedition Tickets instead of 2.", { 60 }),
 	bloodline_vault = node("Bloodline Vault Expansion", "Adds 4 / 8 / 14 permanent Vault item slots.", { 20, 40, 70 }),
 	resonance_attunement = node("Resonance Attunement", "+10% / +20% Resonance Shards from eligible story clears.", { 35, 70 }),

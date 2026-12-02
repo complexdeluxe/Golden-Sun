@@ -6,7 +6,7 @@ local Remote = require("../src/shared/Contracts/RemoteContract")
 local Economy = require("../src/shared/Data/Phase4EconomyData")
 
 local allowed: Combat.ActionLegality = { canUse = true }
-local locked: Combat.ActionLegality = { canUse = false, disabledReason = "Manually clear an Act first." }
+local locked: Combat.ActionLegality = { canUse = false, disabledReason = "Manually clear a Part first." }
 local occupied: Combat.ActionLegality = { canUse = false, disabledReason = "An activity is already running." }
 
 local startedAtUtc = 1700000000

@@ -147,7 +147,7 @@ local stands: { Stand } = {
 	stand("the_fool", 3, "The Fool", "Arrow Core", false, "B", "C", "D", "C", "C"),
 	stand("emperor", 3, "Emperor", "Bulk-Up Arrow / F4 Boss", true, "B", "B", "A", "D", "E", "EmperorSheet"),
 	stand("anubis", 3, "Anubis", "Arrow Core + Bulk-Up Boss", true, "B", "A", "E", "A", "C", "AnubisSheet"),
-	stand("star_platinum", 3, "Star Platinum", "High-Act / Boss Disc", false, "A+", "A+", "A", "A", "C", "StarPlatinumSheet"),
+	stand("star_platinum", 3, "Star Platinum", "Late-Part / Boss Disc", false, "A+", "A+", "A", "A", "C", "StarPlatinumSheet"),
 	stand("the_world", 3, "The World", "P3 Castle Boss / Disc", false, "A+", "A", "B", "A", "B", "TheWorldSheet"),
 	stand("shadow_the_world", 3, "Shadow The World", "Bulk-Up Secret Boss", true, "A", "A", "B", "B", "C"),
 	stand("cream", 3, "Cream", "D3 Boss / Boss Disc", true, "B", "B", "C", "C", "D"),

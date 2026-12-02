@@ -64,6 +64,8 @@ export type Options = {
 	-- The look picked in the title screen's Character Creator. Committed once
 	-- if the server asks for the Creator, so the player isn't asked twice.
 	appearance: AppearanceTypes.Appearance?,
+	-- The save slot's name, bloodline and gender, shown in the Bag.
+	identity: Screen.Identity?,
 }
 
 function CampaignController.run(playerGui: Instance, options: Options?)
@@ -343,6 +345,7 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		end,
 		toast = toast,
 		isMock = connection.isMock,
+		identity = if options then options.identity else nil,
 		resolveEncounter = connection.resolveEncounter,
 		phase4 = function(): Phase4Client.Client?
 			if phase4 or connection.isMock or phase4Connecting then

@@ -137,7 +137,7 @@ local function snapshot(record: Record, id: string, at: number, atHub: boolean):
 			pendingTicks = ticks, lastClaim = Lineage.copy(state.lastClaim) :: Contract.AutoBattleClaim?,
 			legality = {
 				start = legality(if run then "Auto-Battle is already running." elseif not atHub then "Return to the Safe Hub."
-					elseif #unlocked == 0 then "Manually clear an Act first." else nil),
+					elseif #unlocked == 0 then "Manually clear a Part first." else nil),
 				claim = legality(if ticks == 0 then "No Auto-Battle ticks are due." else nil),
 				stop = legality(if not run then "No Auto-Battle is running." else nil),
 			},
@@ -209,7 +209,7 @@ local function apply(
 	local run, mission = state.run, state.mission
 	if action.kind == "StartAutoBattle" then
 		if run then return nil, nil, failure("AutoBattleAlreadyRunning", "Stop the current Auto-Battle first.") end
-		if not cleared(record.lineage, action.act) then return nil, nil, failure("ActNotCleared", "Manually clear this Act first.") end
+		if not cleared(record.lineage, action.act) then return nil, nil, failure("ActNotCleared", "Manually clear this Part first.") end
 		if not atHub() then return nil, nil, failure("IllegalAction", "Start Auto-Battle from the Safe Hub.") end
 		local id = makeId()
 		if not Lineage.token(id) then return nil, nil, failure("SaveUnavailable", "Could not allocate an Auto-Battle ID.") end

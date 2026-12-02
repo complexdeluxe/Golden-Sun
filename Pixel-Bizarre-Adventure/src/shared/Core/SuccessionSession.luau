@@ -317,7 +317,7 @@ local function new(store: Store, options: Options)
 			local life, key = state.life, Profile.actKey(act)
 			if mode == "Replay" or life.awardedMilestones[key] then return false, nil, nil end
 			if life.ledgerSettled then return false, "AlreadySettled", "This life already settled." end
-			if act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "Record Acts in clear order." end
+			if act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "Record Parts in clear order." end
 			life.awardedMilestones = table.clone(life.awardedMilestones)
 			life.awardedMilestones[key] = true
 			if act == #Data.ActEchoes then life.act5Vested = true end
@@ -346,7 +346,7 @@ local function new(store: Store, options: Options)
 			if not wipe.fullPartyWipe or wipe.encounterKind ~= "Castle" or wipe.mode ~= "FirstClear"
 				or life.awardedMilestones[Profile.actKey(wipe.act)] or life.castleWipes[wipe.eventId] then return false, nil, nil end
 			if life.ledgerSettled then return false, "AlreadySettled", "This life already settled." end
-			if wipe.act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "This Castle is not the current Act." end
+			if wipe.act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "This Castle is not the current Part." end
 			life.castleWipes = table.clone(life.castleWipes)
 			life.castleWipes[wipe.eventId] = true
 			if life.recoveriesRemaining == 0 then

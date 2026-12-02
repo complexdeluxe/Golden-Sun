@@ -112,7 +112,7 @@ local function apply(
 		return Parlor.spin(state, yen, action.tierId, action.count, options.prizeFor, roll, makeId)
 	end
 	if action.kind == "InstallCyberware" or action.kind == "RemoveCyberware" or action.kind == "SetEquippedRoutines" then
-		if state.act < Data.Cyberware.UnlockAct then return nil, yen, "IllegalAction", "The Clinic unlocks in Act 2." end
+		if state.act < Data.Cyberware.UnlockAct then return nil, yen, "IllegalAction", "The Clinic opens when your second Part opens." end
 		if action.kind == "InstallCyberware" then
 			local code, reason = Clinic.checkInstall(state, yen, action.site, action.tier)
 			if code then return nil, yen, code, reason end

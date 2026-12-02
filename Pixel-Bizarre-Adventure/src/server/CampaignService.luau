@@ -217,7 +217,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 				valid = valid and type(payload.challengeId) == "string" and (index == 1 or index == 2 or index == 3)
 					and (input == "Confirm" or input == "Left" or input == "Center" or input == "Right")
 			end
-			if not valid then return { ok = false, code = "InvalidRequest", message = "Invalid Act battle input." } end
+			if not valid then return { ok = false, code = "InvalidRequest", message = "Invalid battle input." } end
 			return session.battle(userId, ({ kind = kind, request = payload } :: unknown) :: ActBattle.Command)
 		end)
 	end

@@ -51,7 +51,7 @@ function OriginSelect.new(parent: Instance, onChoose: (Origin) -> ()): OriginSel
 	modal.Visible = false
 
 	PixelUi.label(modal, "Title", 0, 4, 240, 10, "CHOOSE YOUR ORIGIN", Colors.Victory, Enum.TextXAlignment.Center)
-	PixelUi.label(modal, "Subtitle", 0, 15, 240, 9, "Your pick becomes Act 1.", Colors.TextDim, Enum.TextXAlignment.Center)
+	PixelUi.label(modal, "Subtitle", 0, 15, 240, 9, "Your pick becomes your first Part.", Colors.TextDim, Enum.TextXAlignment.Center)
 
 	local selected: Origin? = nil
 	local busy = false

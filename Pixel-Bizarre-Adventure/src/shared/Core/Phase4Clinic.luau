@@ -35,7 +35,7 @@ local function evaluate(state: Saved, installs: Installs)
 end
 
 local function checkInstall(state: Saved, yen: number, site: Site, tier: number): (Contract.ErrorCode?, string?)
-	if state.act < clinic.UnlockAct then return "IllegalAction", "The Clinic unlocks in Act 2." end
+	if state.act < clinic.UnlockAct then return "IllegalAction", "The Clinic opens when your second Part opens." end
 	local previous = state.installs[site]
 	if previous and previous.tier == tier then return "IllegalAction", "This implant is already installed." end
 	local proposed = table.clone(state.installs)
@@ -66,11 +66,11 @@ local function view(state: Saved, yen: number): Contract.ClinicView
 		end
 		table.insert(siteViews, {
 			site = site, installed = state.installs[site], offers = offers,
-			legality = if open then OK else blocked("The Clinic unlocks in Act 2."),
+			legality = if open then OK else blocked("The Clinic opens when your second Part opens."),
 		})
 	end
 	return {
-		legality = if open then OK else blocked("The Clinic unlocks in Act 2."),
+		legality = if open then OK else blocked("The Clinic opens when your second Part opens."),
 		sites = siteViews, activeRoutineLimit = clinic.MaxEquippedHighTierActives, equippedRoutines = state.equippedRoutines,
 		tolerance = {
 			maxTolerance = assessment.maxTolerance, usedTolerance = assessment.usedTolerance,
