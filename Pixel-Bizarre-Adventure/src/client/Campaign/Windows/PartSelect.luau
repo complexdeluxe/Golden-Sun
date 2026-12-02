@@ -5,8 +5,8 @@
 -- thumbnail sits front and centre with its neighbours smaller on each side,
 -- and the arrows move along Parts 1 to 5 (no wrap). A locked Part shows a
 -- padlock and what opens it. Pressing an open Part grows its thumbnail to
--- the window's size, flashes to white, and calls onPick; the campaign map
--- then fades in from white (see ActMapScreen and takeReveal).
+-- the window's size and calls onPick; the campaign map then opens with that
+-- picture over it, fading away (see ActMapScreen and takeReveal).
 
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -36,21 +36,28 @@ local SIDE_W, SIDE_H = 128, 72
 
 local PartSelect = {}
 
--- Set when a pick flashes to white, so the map that opens next fades in from it.
-local revealPending = false
-function PartSelect.takeReveal(): boolean
-	local pending = revealPending
-	revealPending = false
-	return pending
+-- The picked Part, set when a pick grows its picture, so the map that opens
+-- next starts under that picture and fades it away.
+local revealPart: number? = nil
+function PartSelect.takeReveal(): number?
+	local part = revealPart
+	revealPart = nil
+	return part
 end
 
--- A white sheet over `layer` that fades away. Used when the map opens.
-function PartSelect.revealFromWhite(layer: Frame)
-	local flash = PixelUi.frame(layer, "Reveal", -200, -200, WindowKit.W + 400, WindowKit.H + 400, Color3.new(1, 1, 1))
-	flash.ZIndex = 50
-	local tween = TweenService:Create(flash, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+-- The Part's picture over the window area of `layer`, fading away to show
+-- the map under it. Used when the map opens.
+function PartSelect.reveal(layer: Frame, part: number)
+	local cover = PixelUi.image(layer, "Reveal", WindowKit.WINDOW_X, WindowKit.WINDOW_Y + WindowKit.BODY_Y,
+		WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, PartArt.thumbnail(part) or "")
+	cover.ScaleType = Enum.ScaleType.Crop
+	cover.BackgroundColor3 = PartArt.style(part).color
+	cover.BackgroundTransparency = 0
+	cover.ZIndex = 50
+	local info = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local tween = TweenService:Create(cover, info, { ImageTransparency = 1, BackgroundTransparency = 1 })
 	tween.Completed:Once(function()
-		flash:Destroy()
+		cover:Destroy()
 	end)
 	tween:Play()
 end
@@ -81,7 +88,6 @@ end
 function PartSelect.open(layer: Frame, options: Options): Picker
 	local parts = options.parts
 	local window = WindowKit.window(layer, "PartSelect", "CHOOSE A PART", options.onClose)
-	local panel = window.panel
 	local body = window.body
 	body.ClipsDescendants = true
 
@@ -194,20 +200,14 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		status.Visible = false
 		go.frame.Visible = false
 		center.lock.Text = ""
-		-- Grow the thumbnail to the window, then flash white.
+		-- Grow the thumbnail to fill the window; the map fades in under it.
 		local grow = TweenService:Create(center.frame, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 			Size = UDim2.fromOffset(WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y),
 			Position = UDim2.fromOffset(WindowKit.WINDOW_W // 2, (WindowKit.WINDOW_H - WindowKit.BODY_Y) // 2),
 		})
 		grow:Play()
 		grow.Completed:Wait()
-		local flash = PixelUi.frame(panel, "Flash", -100, -100, WindowKit.WINDOW_W + 200, WindowKit.WINDOW_H + 200, Color3.new(1, 1, 1))
-		flash.BackgroundTransparency = 1
-		flash.ZIndex = 40
-		local white = TweenService:Create(flash, TweenInfo.new(0.2, Enum.EasingStyle.Linear), { BackgroundTransparency = 0 })
-		white:Play()
-		white.Completed:Wait()
-		revealPending = true
+		revealPart = part
 		options.onPick(part)
 	end
 

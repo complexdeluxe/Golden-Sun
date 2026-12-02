@@ -26,11 +26,25 @@ local PartArt = {}
 
 -- Uploaded art for the carousel and maps. Fill these in as images are uploaded.
 -- Each value is a rbxassetid string; "" means not uploaded yet.
+-- Source PNGs and the script that draws them: art/parts, art/tools/part_art.py.
 PartArt.Uploaded = {
-	Thumbnail = { "", "", "", "", "" } :: { string },
-	Map = { "", "", "", "", "" } :: { string },
+	Thumbnail = {
+		"rbxassetid://129627659029332", "rbxassetid://87155681750697", "rbxassetid://78073189662035",
+		"rbxassetid://124235147897404", "rbxassetid://103460759150839",
+	} :: { string },
+	Map = {
+		"rbxassetid://127432820240407", "rbxassetid://74590717870752", "rbxassetid://103519231774334",
+		"rbxassetid://117099614354855", "rbxassetid://100679055091374",
+	} :: { string },
 	-- Landmark icons, keyed "<part>:<nodeId>", for example "3:Castle".
-	Landmark = {} :: { [string]: string },
+	-- "<part>:D" covers every Dungeon of that Part.
+	Landmark = {
+		["1:D"] = "rbxassetid://139062116842992", ["1:Castle"] = "rbxassetid://97815651828399",
+		["2:D"] = "rbxassetid://114248261651321", ["2:Castle"] = "rbxassetid://104358379323964",
+		["3:D"] = "rbxassetid://79322635525878", ["3:Castle"] = "rbxassetid://117721055684796",
+		["4:D"] = "rbxassetid://137472420232634", ["4:Castle"] = "rbxassetid://91673927543585",
+		["5:D"] = "rbxassetid://96008178156191", ["5:Castle"] = "rbxassetid://132042335655343",
+	} :: { [string]: string },
 	Flag = "",
 	FlagCleared = "",
 }
@@ -70,7 +84,9 @@ function PartArt.map(part: number): string?
 end
 
 function PartArt.landmark(part: number, nodeId: string): string?
-	return uploaded(PartArt.Uploaded.Landmark[`{part}:{nodeId}`])
+	local landmarks = PartArt.Uploaded.Landmark
+	return uploaded(landmarks[`{part}:{nodeId}`])
+		or (if string.sub(nodeId, 1, 1) == "D" then uploaded(landmarks[`{part}:D`]) else nil)
 end
 
 -- The node the player is up to in a Part, given how many are cleared.
