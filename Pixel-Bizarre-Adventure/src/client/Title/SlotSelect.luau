@@ -9,18 +9,19 @@
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignUi = require(script.Parent.Parent.Campaign.CampaignUi)
-local TitleUi = require(script.Parent.TitleUi)
+local MenuKit = require(script.Parent.MenuKit)
 local Bloodlines = require(script.Parent.Bloodlines)
+local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
 
-local Colors = TitleUi.Colors
+local Colors = MenuKit.Colors
 
 local PER_PAGE = 3
-local CARD_W, CARD_H = 176, 262
-local CARD_GAP = 12
-local CARD_TOP = 48
-local PORTRAIT = 156
+local CARD_W, CARD_H = 172, 248
+local CARD_GAP = 16
+local CARD_TOP = 70
+local PORTRAIT_W, PORTRAIT_H = 152, 150
 
 export type Callbacks = {
 	-- A filled slot was picked: play that character.
@@ -49,20 +50,35 @@ end
 
 local function drawLock(parent: Frame)
 	local white = Color3.new(1, 1, 1)
-	local lock = PixelUi.frame(parent, "Lock", 34, 30, 88, 96)
-	PixelUi.frame(lock, "ShackleLeft", 16, 0, 12, 44, white)
-	PixelUi.frame(lock, "ShackleRight", 60, 0, 12, 44, white)
-	PixelUi.frame(lock, "ShackleTop", 16, 0, 56, 12, white)
-	PixelUi.frame(lock, "Body", 0, 40, 88, 56, white)
-	PixelUi.frame(lock, "Keyhole", 40, 56, 8, 22, Colors.Portrait)
+	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 72) // 2, 30, 72, 84)
+	lock.ZIndex = 3
+	for _, part in { { "ShackleLeft", 12, 0, 10, 40 }, { "ShackleRight", 50, 0, 10, 40 }, { "ShackleTop", 12, 0, 48, 10 }, { "Body", 0, 36, 72, 48 } } do
+		local piece = PixelUi.frame(lock, part[1] :: string, part[2] :: number, part[3] :: number, part[4] :: number, part[5] :: number, white)
+		piece.ZIndex = 3
+	end
+	local keyhole = PixelUi.frame(lock, "Keyhole", 32, 50, 8, 20, Colors.Input)
+	keyhole.ZIndex = 4
 	return lock
+end
+
+-- A label that sizes itself to its text, for the bloodline line.
+local function inline(parent: Instance, name: string, text: string, color: Color3, order: number): TextLabel
+	local label = MenuKit.label(parent, name, 0, 0, 0, 14, text, MenuKit.SMALL, color)
+	label.AutomaticSize = Enum.AutomaticSize.X
+	label.TextTruncate = Enum.TextTruncate.None
+	label.LayoutOrder = order
+	label.ZIndex = 2
+	return label
 end
 
 function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callbacks): Page
 	local root = PixelUi.frame(canvas, "SlotSelect", 0, 0, 640, 360)
 	root.ZIndex = 10
+	local stops: { () -> () } = {}
 
-	TitleUi.label(root, "Title", 0, 10, 640, 20, "CHARACTER SELECT", TitleUi.TITLE, Colors.Gold, Enum.TextXAlignment.Center)
+	MenuKit.veil(root, 0.45)
+	MenuKit.banner(root, "CHARACTER SELECT", "PICK A SAVE SLOT, OR AN EMPTY ONE TO CREATE A CHARACTER")
+	local pageTitle = MenuKit.label(root, "PageTitle", 0, 38, 640, 16, "", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center)
 
 	local page = 1
 	local pages = math.max(1, math.ceil(SlotStore.MAX_SLOTS / PER_PAGE))
@@ -71,74 +87,122 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 	type Card = {
 		header: TextLabel,
 		frame: Frame,
-		stroke: UIStroke,
 		name: TextLabel,
 		sub: TextLabel,
-		portrait: Frame,
 		preview: CampaignUi.Preview,
 		question: TextLabel,
 		lock: Frame,
-		bloodline: TextLabel,
+		pattern: Frame,
+		bloodlineName: TextLabel,
+		bloodlineRarity: TextLabel,
 		race: TextLabel,
 		primary: TextLabel,
 		press: TextButton,
+		rarity: Bloodlines.Rarity?,
+		hovered: boolean,
 	}
 	local cards: { Card } = {}
 
 	for i = 1, PER_PAGE do
 		local x = left + (i - 1) * (CARD_W + CARD_GAP)
-		local header = TitleUi.label(root, `Header{i}`, x, CARD_TOP - 18, CARD_W, 16, "", TitleUi.TEXT, Colors.Text, Enum.TextXAlignment.Center)
-		local frame = TitleUi.panel(root, `Card{i}`, x, CARD_TOP, CARD_W, CARD_H, Colors.Card, Colors.CardEdge)
-		local name = TitleUi.label(frame, "Name", 4, 6, CARD_W - 8, 18, "", TitleUi.TITLE, Colors.Text, Enum.TextXAlignment.Center)
-		local sub = TitleUi.label(frame, "Sub", 4, 24, CARD_W - 8, 14, "", TitleUi.SMALL, Colors.Dim, Enum.TextXAlignment.Center)
-		local portrait = TitleUi.panel(frame, "Portrait", (CARD_W - PORTRAIT) // 2, 42, PORTRAIT, PORTRAIT, Colors.Portrait, Colors.RowEdge)
+		local header = MenuKit.label(root, `Header{i}`, x, CARD_TOP - 16, CARD_W, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
+		local frame = MenuKit.panel(root, `Card{i}`, x, CARD_TOP, CARD_W, CARD_H).frame
+		local name = MenuKit.label(frame, "Name", 6, 6, CARD_W - 12, 18, "", MenuKit.TITLE, Colors.Text, Enum.TextXAlignment.Center)
+		local sub = MenuKit.label(frame, "Sub", 6, 24, CARD_W - 12, 12, "", MenuKit.SMALL, Colors.Muted, Enum.TextXAlignment.Center)
+		local portrait = PixelUi.frame(frame, "Portrait", (CARD_W - PORTRAIT_W) // 2, 40, PORTRAIT_W, PORTRAIT_H, Colors.Input)
 		portrait.ClipsDescendants = true
-		local holder = PixelUi.frame(portrait, "Figure", 6, 6, 96, 96)
+		local portraitStroke = Instance.new("UIStroke")
+		portraitStroke.Color = Colors.RowEdge
+		portraitStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		portraitStroke.Parent = portrait
+		-- Faint star pattern behind a locked slot's padlock.
+		local pattern = PixelUi.frame(portrait, "Pattern", 0, 0, PORTRAIT_W, PORTRAIT_H)
+		for row = 0, 5 do
+			for column = 0, 5 do
+				local star = PixelUi.label(pattern, "Star", column * 28 + (row % 2) * 14 - 4, row * 28 - 4, 20, 20, "★", Colors.PanelMid, Enum.TextXAlignment.Center)
+				star.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
+				star.TextSize = 16
+			end
+		end
+		local holder = PixelUi.frame(portrait, "Figure", (PORTRAIT_W - 144) // 2, PORTRAIT_H - 136, 96, 96)
+		holder.ZIndex = 2
 		local scale = Instance.new("UIScale")
 		scale.Scale = 1.5
 		scale.Parent = holder
 		local preview = CampaignUi.preview(holder, "Preview", 0, 0)
-		local question = TitleUi.label(portrait, "Question", 0, 0, PORTRAIT, PORTRAIT, "?", 96, Colors.Text, Enum.TextXAlignment.Center)
+		local question = MenuKit.label(portrait, "Question", 0, 0, PORTRAIT_W, PORTRAIT_H, "?", 80, Colors.Text, Enum.TextXAlignment.Center)
+		question.ZIndex = 3
 		local lock = drawLock(portrait)
-		local bloodline = TitleUi.label(frame, "Bloodline", 4, 204, CARD_W - 8, 16, "", TitleUi.TEXT, Colors.Text, Enum.TextXAlignment.Center)
-		local race = TitleUi.label(frame, "Race", 4, 222, CARD_W - 8, 14, "", TitleUi.SMALL, Colors.Text, Enum.TextXAlignment.Center)
-		local primary = TitleUi.label(frame, "Primary", 4, 240, CARD_W - 8, 14, "", TitleUi.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+
+		local line = PixelUi.frame(frame, "Bloodline", 4, 196, CARD_W - 8, 14)
+		line.ZIndex = 2
+		local layout = Instance.new("UIListLayout")
+		layout.FillDirection = Enum.FillDirection.Horizontal
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0, 4)
+		layout.Parent = line
+		inline(line, "Prefix", "BLOODLINE:", Colors.Text, 1)
+		local bloodlineName = inline(line, "Name", "", Colors.Text, 2)
+		local bloodlineRarity = inline(line, "Rarity", "", Colors.Muted, 3)
+		local race = MenuKit.label(frame, "Race", 6, 212, CARD_W - 12, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+		local primary = MenuKit.label(frame, "Primary", 6, 228, CARD_W - 12, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 		local press = PixelUi.button(frame, "Press", 0, 0, CARD_W, CARD_H, "")
-		press.ZIndex = 3
-		press.MouseEnter:Connect(function()
-			cards[i].stroke.Color = Colors.Gold
-		end)
-		press.MouseLeave:Connect(function()
-			cards[i].stroke.Color = Colors.CardEdge
-		end)
-		cards[i] = {
+		press.ZIndex = 5
+		local card: Card = {
 			header = header,
 			frame = frame,
-			stroke = frame:FindFirstChildOfClass("UIStroke") :: UIStroke,
 			name = name,
 			sub = sub,
-			portrait = portrait,
 			preview = preview,
 			question = question,
 			lock = lock,
-			bloodline = bloodline,
+			pattern = pattern,
+			bloodlineName = bloodlineName,
+			bloodlineRarity = bloodlineRarity,
 			race = race,
 			primary = primary,
 			press = press,
+			rarity = nil,
+			hovered = false,
 		}
+		press.MouseEnter:Connect(function()
+			card.hovered = true
+			frame.BackgroundColor3 = Colors.Gold
+		end)
+		press.MouseLeave:Connect(function()
+			card.hovered = false
+			frame.BackgroundColor3 = Colors.Border
+		end)
+		cards[i] = card
+		table.insert(stops, RarityFx.emit(bloodlineName, root, function()
+			return card.rarity == "Bizarre" and card.frame.Visible
+		end))
 	end
 
 	local arrowY = CARD_TOP + CARD_H // 2 - 24
-	local prev = TitleUi.button(root, "Prev", left - 40, arrowY, 30, 48, "<", TitleUi.TITLE)
-	local nextButton = TitleUi.button(root, "Next", 640 - left + 10, arrowY, 30, 48, ">", TitleUi.TITLE)
-	local pageLabel = TitleUi.label(root, "Page", 0, CARD_TOP + CARD_H + 8, 640, 14, "", TitleUi.SMALL, Colors.Dim, Enum.TextXAlignment.Center)
-	local back = TitleUi.button(root, "Back", 16, 326, 88, 24, "BACK", TitleUi.TEXT)
+	local function arrow(name: string, x: number, text: string): TextButton
+		local button = PixelUi.button(root, name, x, arrowY, 30, 48, text)
+		button.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
+		button.TextSize = 40
+		button.TextColor3 = Colors.Text
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Colors.Ink
+		stroke.Thickness = 2
+		stroke.Parent = button
+		return button
+	end
+	local prev = arrow("Prev", left - 40, "◀")
+	local nextButton = arrow("Next", 640 - left + 10, "▶")
+	local back = MenuKit.button(root, "Back", 16, 326, 96, 24, "< BACK", nil, MenuKit.TEXT)
 
 	local function slotAt(i: number): SlotStore.Slot?
 		return store:get((page - 1) * PER_PAGE + i)
 	end
 
 	local function refresh()
+		pageTitle.Text = `PAGE {page}`
 		for i, card in cards do
 			local slot = slotAt(i)
 			card.frame.Visible = slot ~= nil
@@ -146,36 +210,42 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			if slot then
 				card.header.Text = `SLOT {slot.index}`
 				local character = slot.character
-				card.question.Visible = not slot.locked and character == nil
+				card.question.Visible = false
 				card.lock.Visible = slot.locked
+				card.pattern.Visible = slot.locked or character == nil
 				card.preview.root.Visible = character ~= nil
-				TitleUi.paintRarity(card.bloodline, Colors.Text, nil)
+				card.rarity = nil
 				if character then
 					local line = Bloodlines.byId(character.bloodlineId)
-					card.name.Text = SlotSelect.fullName(character)
-					card.sub.Text = `LEVEL {character.level} || AGE {character.age}`
+					card.name.Text = string.upper(SlotSelect.fullName(character))
+					card.sub.Text = `LEVEL {character.level} || AGE: {character.age}`
 					card.preview.set(character.appearance, Looks.swatchHex(character.appearance.skinToneId), Looks.spritesFor(character.appearance))
 					if line then
-						local style = Bloodlines.RARITY[line.rarity]
-						card.bloodline.Text = `{string.upper(line.name)} ({style.label})`
-						TitleUi.paintRarity(card.bloodline, style.color, style.gradient)
+						card.rarity = line.rarity
+						card.bloodlineName.Text = Bloodlines.upper(line.name)
+						RarityFx.paintText(card.bloodlineName, line.rarity)
+						card.bloodlineRarity.Text = `({Bloodlines.RARITY[line.rarity].label})`
 					else
-						card.bloodline.Text = "NONE"
+						card.bloodlineName.Text = "NONE"
+						RarityFx.paintText(card.bloodlineName, nil, Colors.Text)
+						card.bloodlineRarity.Text = ""
 					end
 					card.race.Text = `RACE: {string.upper(character.race)}`
 					card.primary.Text = `PRIMARY: {string.upper(character.primary or "None")}`
 				else
+					card.question.Visible = not slot.locked
 					card.name.Text = if slot.locked then "LOCKED" else "??? ???"
-					card.sub.Text = if slot.locked then "BUY WITH ROBUX" else "LEVEL 0 || AGE 0"
-					card.bloodline.Text = "BLOODLINE: NONE"
+					card.sub.Text = if slot.locked then "UNLOCK WITH ROBUX" else "LEVEL 0 || AGE: 0"
+					card.bloodlineName.Text = "NONE"
+					RarityFx.paintText(card.bloodlineName, nil, Colors.Text)
+					card.bloodlineRarity.Text = ""
 					card.race.Text = "RACE: NONE"
 					card.primary.Text = "PRIMARY: NONE"
 				end
 			end
 		end
-		pageLabel.Text = `PAGE {page} / {pages}`
-		prev.setState(if pages > 1 then "Normal" else "Disabled")
-		nextButton.setState(if pages > 1 then "Normal" else "Disabled")
+		prev.Visible = pages > 1
+		nextButton.Visible = pages > 1
 	end
 
 	for i, card in cards do
@@ -197,11 +267,11 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			end
 		end)
 	end
-	prev.button.Activated:Connect(function()
+	prev.Activated:Connect(function()
 		page = if page <= 1 then pages else page - 1
 		refresh()
 	end)
-	nextButton.button.Activated:Connect(function()
+	nextButton.Activated:Connect(function()
 		page = if page >= pages then 1 else page + 1
 		refresh()
 	end)
@@ -213,6 +283,9 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		root = root,
 		refresh = refresh,
 		destroy = function()
+			for _, stop in stops do
+				stop()
+			end
 			root:Destroy()
 		end,
 	}

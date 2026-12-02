@@ -1,13 +1,15 @@
 --!strict
--- Test bloodlines (also called clans) for the Character Creator's free roll.
+-- Bloodlines for the Character Creator's roll: the family a new character
+-- is born into, shown as the surname ("Rike" + Kishibe = "Rike Kishibe").
+-- They are not the Hall of Ancestors' bloodline upgrade tree.
 --
--- These are the family a new character is born into, shown as the surname
--- ("Rike" + Kishibe = "Rike Kishibe"). They are not the Hall of Ancestors'
--- bloodline upgrade tree.
+-- A roll picks a tier by its chance, then one bloodline in that tier with
+-- equal odds. Joestar is the only Bizarre bloodline. Common bloodlines are
+-- ordinary surnames with no buffs, so the Creator's list doesn't show them
+-- one by one.
 --
--- Client-side and free while the game is in testing. The live roll belongs on
--- the server once the save-slot contract exists; until then nothing here is
--- saved.
+-- Client-side and free while the game is in testing. The live roll belongs
+-- on the server once the save-slot contract exists.
 
 export type Rarity = "Bizarre" | "Legendary" | "Epic" | "Rare" | "Common"
 
@@ -15,53 +17,148 @@ export type Bloodline = {
 	id: string,
 	name: string,
 	rarity: Rarity,
-	-- Roll weight. The percentages shown are weight / total weight.
-	weight: number,
 }
 
 export type RarityStyle = {
 	label: string,
-	-- What the tier is for, from the design notes.
-	blurb: string,
+	-- Chance in percent that a roll lands in this tier.
+	chance: number,
 	color: Color3,
-	-- Bizarre draws its name as a gradient between these two colors.
+	-- Bizarre draws as an animated gradient between these colors.
 	gradient: { Color3 }?,
+	-- Outline around Bizarre text and swatches.
+	stroke: Color3?,
+	-- Whether the Creator lists every bloodline in the tier.
+	listed: boolean,
 }
 
 local Bloodlines = {}
 
--- Highest rarity first, the order the list panel shows them.
-Bloodlines.LIST = table.freeze({
-	table.freeze({ id = "joestar", name = "Joestar", rarity = "Bizarre", weight = 1 }),
-	table.freeze({ id = "brando", name = "Brando", rarity = "Legendary", weight = 5 }),
-	table.freeze({ id = "kishibe", name = "Kishibe", rarity = "Epic", weight = 14 }),
-	table.freeze({ id = "monkey", name = "Monkey", rarity = "Rare", weight = 30 }),
-	table.freeze({ id = "smith", name = "Smith", rarity = "Common", weight = 50 }),
-} :: { Bloodline })
+Bloodlines.TIERS = table.freeze({ "Bizarre", "Legendary", "Epic", "Rare", "Common" } :: { Rarity })
 
 Bloodlines.RARITY = table.freeze({
-	Bizarre = { label = "BIZARRE", blurb = "Joestar", color = Color3.fromHex("#c46be8"), gradient = { Color3.fromHex("#ff9ee0"), Color3.fromHex("#9b4dff") } },
-	Legendary = { label = "LEGENDARY", blurb = "Villains & sub-Joestar", color = Color3.fromHex("#f2c94c") },
-	Epic = { label = "EPIC", blurb = "Notable side characters", color = Color3.fromHex("#e6d9ff") },
-	Rare = { label = "RARE", blurb = "Non-JoJo characters", color = Color3.fromHex("#4aa3ff") },
-	Common = { label = "COMMON", blurb = "Any random names", color = Color3.fromHex("#a3a6b4") },
+	Bizarre = {
+		label = "BIZARRE",
+		chance = 1,
+		color = Color3.fromHex("#e843c8"),
+		gradient = { Color3.fromHex("#ff6fd8"), Color3.fromHex("#9b4dff") },
+		stroke = Color3.fromHex("#2a0b45"),
+		listed = true,
+	},
+	Legendary = { label = "LEGENDARY", chance = 5, color = Color3.fromHex("#f4ca4c"), listed = true },
+	Epic = { label = "EPIC", chance = 14, color = Color3.fromHex("#b06cff"), listed = true },
+	Rare = { label = "RARE", chance = 30, color = Color3.fromHex("#38d4ff"), listed = true },
+	Common = { label = "COMMON", chance = 50, color = Color3.fromHex("#b6a6d6"), listed = false },
 } :: { [Rarity]: RarityStyle })
 
-local function totalWeight(): number
-	local total = 0
-	for _, line in Bloodlines.LIST do
-		total += line.weight
-	end
-	return total
+local NAMES: { [Rarity]: { string } } = {
+	Bizarre = { "Joestar" },
+	Legendary = { "Brando", "Kira", "Valentine", "Higashikata", "Kujo", "Giovanna" },
+	Epic = {
+		"Zeppeli",
+		"Speedwagon",
+		"Stroheim",
+		"Lisa",
+		"Steel",
+		"Polnareff",
+		"Hirose",
+		"Nijimura",
+		"Kishibe",
+		"Bucciarati",
+		"Mista",
+		"Fugo",
+		"Anasui",
+		"Ermes",
+		"Report",
+		"Alniño",
+	},
+	-- Well-known anime surnames, or the name a character is best known by.
+	Rare = {
+		"Monkey",
+		"Uzumaki",
+		"Uchiha",
+		"Hatake",
+		"Kurosaki",
+		"Gojo",
+		"Itadori",
+		"Kamado",
+		"Yeager",
+		"Ackerman",
+		"Elric",
+		"Zoldyck",
+		"Freecss",
+		"Yagami",
+		"Midoriya",
+		"Todoroki",
+		"Roronoa",
+		"Lamperouge",
+		"Saitama",
+		"Kaneki",
+	},
+	-- Ordinary surnames. No buffs.
+	Common = {
+		"Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis",
+		"Rodriguez", "Martinez", "Hernandez", "Lopez", "Gonzalez", "Wilson", "Anderson", "Thomas",
+		"Taylor", "Moore", "Jackson", "Martin", "Lee", "Perez", "Thompson", "White",
+		"Harris", "Sanchez", "Clark", "Ramirez", "Lewis", "Robinson", "Walker", "Young",
+		"Allen", "Wright", "Scott", "Torres", "Nguyen", "Hill", "Flores", "Green",
+		"Adams", "Nelson", "Baker", "Hall", "Rivera", "Campbell", "Mitchell", "Carter",
+		"Roberts", "Tanaka", "Suzuki", "Sato", "Takahashi", "Watanabe", "Ito", "Yamamoto",
+		"Nakamura", "Kobayashi", "Kato", "Muller", "Schmidt", "Schneider", "Fischer", "Weber",
+		"Rossi", "Russo", "Ferrari", "Esposito", "Bianchi", "Dubois", "Moreau", "Laurent",
+		"Kim", "Park", "Chen", "Wang", "Silva", "Santos", "Novak", "Kowalski",
+	},
+}
+
+local function idFor(name: string): string
+	local id = string.lower(name)
+	id = string.gsub(id, "ñ", "n")
+	return (string.gsub(id, "[^%a]", ""))
 end
 
--- Chance in percent, for example 14 for Kishibe.
+local list: { Bloodline } = {}
+local byTier: { [Rarity]: { Bloodline } } = {}
+for _, rarity in Bloodlines.TIERS do
+	byTier[rarity] = {}
+	for _, name in NAMES[rarity] do
+		local line = table.freeze({ id = idFor(name), name = name, rarity = rarity })
+		table.insert(list, line)
+		table.insert(byTier[rarity], line)
+	end
+	table.freeze(byTier[rarity])
+end
+
+-- Every bloodline, highest tier first.
+Bloodlines.LIST = table.freeze(list)
+
+-- The bloodlines of one tier, in list order.
+function Bloodlines.inTier(rarity: Rarity): { Bloodline }
+	return byTier[rarity]
+end
+
+-- Chance in percent for one bloodline, for example 0.875 for Kishibe.
 function Bloodlines.chance(bloodline: Bloodline): number
-	return bloodline.weight / totalWeight() * 100
+	return Bloodlines.RARITY[bloodline.rarity].chance / #byTier[bloodline.rarity]
+end
+
+-- "1%", "0.88%", "0.63%": whole numbers bare, others to two places at most.
+function Bloodlines.formatChance(percent: number): string
+	local whole = math.round(percent)
+	if math.abs(percent - whole) < 1e-6 then
+		return `{whole}%`
+	end
+	local text = string.format("%.2f", percent)
+	text = string.gsub(text, "0+$", "")
+	return `{text}%`
+end
+
+-- Upper case that also handles the ñ in Alniño.
+function Bloodlines.upper(text: string): string
+	return (string.gsub(string.upper(text), "ñ", "Ñ"))
 end
 
 function Bloodlines.byId(id: string?): Bloodline?
-	for _, line in Bloodlines.LIST do
+	for _, line in list do
 		if line.id == id then
 			return line
 		end
@@ -74,16 +171,26 @@ Bloodlines.rng = function(): number
 	return math.random()
 end
 
--- One weighted roll. `random` returns a number in [0, 1).
+-- One roll. `random` returns a number in [0, 1); it is called twice, once
+-- for the tier and once for the bloodline inside it.
 function Bloodlines.roll(random: (() -> number)?): Bloodline
-	local pick = (if random then random() else Bloodlines.rng()) * totalWeight()
-	for _, line in Bloodlines.LIST do
-		pick -= line.weight
+	local draw = random or Bloodlines.rng
+	local total = 0
+	for _, rarity in Bloodlines.TIERS do
+		total += Bloodlines.RARITY[rarity].chance
+	end
+	local pick = draw() * total
+	local tier: Rarity = Bloodlines.TIERS[#Bloodlines.TIERS]
+	for _, rarity in Bloodlines.TIERS do
+		pick -= Bloodlines.RARITY[rarity].chance
 		if pick < 0 then
-			return line
+			tier = rarity
+			break
 		end
 	end
-	return Bloodlines.LIST[#Bloodlines.LIST]
+	local lines = byTier[tier]
+	local index = math.clamp(math.floor(draw() * #lines) + 1, 1, #lines)
+	return lines[index]
 end
 
 return Bloodlines

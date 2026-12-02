@@ -21,9 +21,18 @@ ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Contracts")
 local SandboxController = require(script.Parent.Sandbox.SandboxController)
 local CampaignController = require(script.Parent.Campaign.CampaignController)
 local TitleScreen = require(script.Parent.Title.TitleScreen)
+local ClientSettings = require(script.Parent.Settings.ClientSettings)
+local Audio = require(script.Parent.Audio.Audio)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+
+-- Saved settings: volumes follow them everywhere; the title, the battle HUD
+-- and the Creator read them as they open.
+ClientSettings.watch(function(settings)
+	Audio.setVolumes(settings.masterVolume, settings.musicVolume, settings.sfxVolume)
+end)
+task.spawn(ClientSettings.load)
 
 if workspace:GetAttribute("PBA_StartInSandbox") == true then
 	local screenGui = Instance.new("ScreenGui")

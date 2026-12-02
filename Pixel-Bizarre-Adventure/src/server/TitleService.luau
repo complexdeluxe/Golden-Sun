@@ -1,0 +1,402 @@
+--!strict
+-- Title menu services: settings saved per player, the character name check,
+-- and Server Select (the live public server list, joining a server, Quick
+-- Join and private server codes).
+--
+-- Settings live in their own DataStore row per player, apart from the
+-- campaign profile. Public servers publish a heartbeat to a MemoryStore
+-- sorted map every HEARTBEAT_SECONDS; a record expires on its own when a
+-- server stops. Private server codes map to reserved-server access codes in
+-- a DataStore so they work for as long as the reserved server can.
+--
+-- In Studio, settings stay in server memory unless the place opts into the
+-- Studio DataStore (ServerScriptService attribute UseTutorialDataStore), and
+-- teleports are refused because Studio can't run them.
+
+local DataStoreService = game:GetService("DataStoreService")
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local TextService = game:GetService("TextService")
+
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Title = require("@game/ReplicatedStorage/Shared/Contracts/TitleTypes")
+local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract")
+local CharacterName = require("@game/ReplicatedStorage/Shared/Core/CharacterName")
+local Directory = require("@game/ReplicatedStorage/Shared/Core/ServerDirectory")
+
+local TELEPORT_COOLDOWN = 3
+local FRIEND_CACHE_SECONDS = 60
+local LIST_LIMIT = 100
+local CODE_ATTEMPTS = 5
+
+local function bind(useStudioDataStore: boolean)
+	local routes = Remote.Title
+	assert(not Shared:FindFirstChild(routes.FolderName), "Title remotes already exist")
+	local folder = Instance.new("Folder")
+	folder.Name = routes.FolderName
+
+	local isStudio = RunService:IsStudio()
+	local useDataStore = not isStudio or useStudioDataStore
+	local isPrivate = game.PrivateServerId ~= ""
+	local startedAt = os.time()
+
+	-- Settings ------------------------------------------------------------------
+	local settingsStore: GlobalDataStore? = nil
+	if useDataStore then
+		settingsStore = DataStoreService:GetDataStore(if isStudio then "PBA_PlayerSettings_Studio_v1" else "PBA_PlayerSettings_v1")
+	end
+	local settingsMemory: { [number]: Title.Settings } = {}
+
+	local function loadSettings(userId: number): Title.Settings
+		local cached = settingsMemory[userId]
+		if cached then
+			return cached
+		end
+		local store = settingsStore
+		local settings = Title.DEFAULT_SETTINGS :: Title.Settings
+		if store then
+			local ok, raw = pcall(function()
+				return store:GetAsync("player:" .. userId)
+			end)
+			if ok then
+				settings = Title.sanitizeSettings(raw)
+				settingsMemory[userId] = settings
+			else
+				warn("Settings load failed for user", userId)
+			end
+		else
+			settingsMemory[userId] = settings
+		end
+		return settings
+	end
+
+	local function saveSettings(userId: number, raw: unknown): Title.SaveSettingsResponse
+		local settings = Title.sanitizeSettings(raw)
+		local store = settingsStore
+		if store then
+			local ok = pcall(function()
+				store:SetAsync("player:" .. userId, settings, { userId })
+			end)
+			if not ok then
+				return { ok = false, message = "Couldn't save settings. Try again.", settings = loadSettings(userId) }
+			end
+		end
+		settingsMemory[userId] = settings
+		return { ok = true, settings = settings }
+	end
+
+	-- Names -----------------------------------------------------------------------
+	local function checkName(player: Player, raw: unknown): Title.CheckNameResponse
+		if type(raw) ~= "string" or #raw > 64 then
+			return { ok = false, message = "Enter a name." }
+		end
+		local name, problem = CharacterName.clean(raw)
+		if not name then
+			return { ok = false, message = problem or "Enter a name." }
+		end
+		local ok, filtered = pcall(function()
+			local result = TextService:FilterStringAsync(name, player.UserId, Enum.TextFilterContext.PublicChat)
+			return result:GetNonChatStringForBroadcastAsync()
+		end)
+		if not ok then
+			return { ok = false, message = "Couldn't check that name. Try again." }
+		end
+		if filtered ~= name then
+			return { ok = false, message = "That name isn't allowed." }
+		end
+		return { ok = true, name = name }
+	end
+
+	-- Server directory --------------------------------------------------------------
+	local servers: MemoryStoreSortedMap? = nil
+	local okMap, map = pcall(function()
+		return MemoryStoreService:GetSortedMap("PBA_PublicServers_v1")
+	end)
+	if okMap then
+		servers = map
+	end
+	local codes: GlobalDataStore? = nil
+	if not isStudio then
+		codes = DataStoreService:GetDataStore("PBA_PrivateServers_v1")
+	end
+
+	local function ownRecord(): Directory.Record
+		local userIds, names = {}, {}
+		for _, player in Players:GetPlayers() do
+			table.insert(userIds, player.UserId)
+			table.insert(names, player.DisplayName)
+		end
+		return {
+			jobId = if game.JobId ~= "" then game.JobId else "studio",
+			players = #userIds,
+			maxPlayers = Players.MaxPlayers,
+			startedAt = startedAt,
+			userIds = userIds,
+			displayNames = names,
+		}
+	end
+
+	local closing = false
+	local function heartbeat()
+		local map = servers
+		if not map or isPrivate or game.JobId == "" then
+			return
+		end
+		pcall(function()
+			map:SetAsync(game.JobId, ownRecord(), Directory.RECORD_SECONDS)
+		end)
+	end
+	task.spawn(function()
+		while not closing do
+			heartbeat()
+			task.wait(Directory.HEARTBEAT_SECONDS)
+		end
+	end)
+	game:BindToClose(function()
+		closing = true
+		local map = servers
+		if map and not isPrivate and game.JobId ~= "" then
+			pcall(function()
+				map:RemoveAsync(game.JobId)
+			end)
+		end
+	end)
+
+	local function readRecords(): { Directory.Record }
+		local list: { Directory.Record } = {}
+		local seen: { [string]: boolean } = {}
+		local map = servers
+		if map then
+			local ok, items = pcall(function()
+				return map:GetRangeAsync(Enum.SortDirection.Ascending, LIST_LIMIT)
+			end)
+			if ok and type(items) == "table" then
+				for _, item in items do
+					local value = item.value
+					if type(value) == "table" and type(value.jobId) == "string" and not seen[value.jobId] then
+						seen[value.jobId] = true
+						table.insert(list, value :: Directory.Record)
+					end
+				end
+			end
+		end
+		-- This server is always listed, even before its first heartbeat lands
+		-- and in private servers.
+		local own = ownRecord()
+		for i, record in list do
+			if record.jobId == own.jobId then
+				list[i] = own
+				return list
+			end
+		end
+		table.insert(list, own)
+		return list
+	end
+
+	local friendCache: { [number]: { at: number, ids: { [number]: boolean } } } = {}
+	local function friendsOf(userId: number): { [number]: boolean }
+		local cached = friendCache[userId]
+		if cached and os.clock() - cached.at < FRIEND_CACHE_SECONDS then
+			return cached.ids
+		end
+		local ids: { [number]: boolean } = {}
+		pcall(function()
+			local pages = Players:GetFriendsAsync(userId)
+			while true do
+				for _, friend in pages:GetCurrentPage() do
+					ids[friend.Id] = true
+				end
+				if pages.IsFinished then
+					break
+				end
+				pages:AdvanceToNextPageAsync()
+			end
+		end)
+		friendCache[userId] = { at = os.clock(), ids = ids }
+		return ids
+	end
+
+	local privateCode: string? = nil
+	if isPrivate and codes then
+		local store = codes
+		task.spawn(function()
+			local ok, code = pcall(function()
+				return store:GetAsync("server:" .. game.PrivateServerId)
+			end)
+			if ok and type(code) == "string" then
+				privateCode = code
+			end
+		end)
+	end
+
+	local function list(player: Player): Title.ListServersResponse
+		local entries = Directory.entries(readRecords(), friendsOf(player.UserId), ownRecord().jobId)
+		return { ok = true, servers = entries, privateCode = privateCode, canTeleport = not isStudio }
+	end
+
+	local lastTeleport: { [number]: number } = {}
+	local function teleport(player: Player, options: TeleportOptions): Title.JoinResponse
+		if isStudio then
+			return { ok = false, message = "Teleports only work in the published game." }
+		end
+		local now = os.clock()
+		if lastTeleport[player.UserId] and now - lastTeleport[player.UserId] < TELEPORT_COOLDOWN then
+			return { ok = false, message = "Already joining. One moment." }
+		end
+		lastTeleport[player.UserId] = now
+		local ok, err = pcall(function()
+			TeleportService:TeleportAsync(game.PlaceId, { player }, options)
+		end)
+		if not ok then
+			warn("Teleport failed", player.UserId, err)
+			lastTeleport[player.UserId] = nil
+			return { ok = false, message = "Couldn't join that server. Try another." }
+		end
+		return { ok = true, message = "Joining..." }
+	end
+
+	local function joinJob(player: Player, jobId: unknown): Title.JoinResponse
+		if type(jobId) ~= "string" or #jobId > 64 then
+			return { ok = false, message = "Pick a server first." }
+		end
+		if jobId == game.JobId then
+			return { ok = false, message = "You're already in this server." }
+		end
+		for _, record in readRecords() do
+			if record.jobId == jobId then
+				if record.players >= record.maxPlayers then
+					return { ok = false, message = "That server is full." }
+				end
+				local options = Instance.new("TeleportOptions")
+				options.ServerInstanceId = jobId
+				return teleport(player, options)
+			end
+		end
+		return { ok = false, message = "That server has closed. Refresh the list." }
+	end
+
+	local function quickJoin(player: Player): Title.JoinResponse
+		local entries = Directory.entries(readRecords(), friendsOf(player.UserId), ownRecord().jobId)
+		local target = Directory.quickJoin(entries)
+		if not target then
+			return { ok = false, message = "No other servers are open right now." }
+		end
+		local options = Instance.new("TeleportOptions")
+		options.ServerInstanceId = target.jobId
+		return teleport(player, options)
+	end
+
+	local function createPrivate(player: Player): Title.CreatePrivateResponse
+		local store = codes
+		if isStudio or not store then
+			return { ok = false, message = "Private servers only work in the published game." }
+		end
+		local okReserve, accessCode, privateServerId = pcall(function()
+			return TeleportService:ReserveServer(game.PlaceId)
+		end)
+		if not okReserve or type(accessCode) ~= "string" then
+			return { ok = false, message = "Couldn't make a private server. Try again." }
+		end
+		for _ = 1, CODE_ATTEMPTS do
+			local code = Directory.makeCode(function(n)
+				return math.random(n)
+			end)
+			local claimed = false
+			local okWrite = pcall(function()
+				store:UpdateAsync("code:" .. code, function(old)
+					if old ~= nil then
+						return nil
+					end
+					claimed = true
+					return { accessCode = accessCode, privateServerId = privateServerId, createdBy = player.UserId, createdAt = os.time() }
+				end)
+			end)
+			if okWrite and claimed then
+				pcall(function()
+					store:SetAsync("server:" .. tostring(privateServerId), code)
+				end)
+				return { ok = true, code = code }
+			end
+		end
+		return { ok = false, message = "Couldn't save a code. Try again." }
+	end
+
+	local function joinCode(player: Player, raw: unknown): Title.JoinResponse
+		local code = if type(raw) == "string" and #raw <= 32 then Directory.normalizeCode(raw) else nil
+		if not code then
+			return { ok = false, message = `Codes are {Directory.CODE_LENGTH} letters and numbers.` }
+		end
+		if code == privateCode then
+			return { ok = false, message = "You're already in that server." }
+		end
+		local store = codes
+		if isStudio or not store then
+			return { ok = false, message = "Private servers only work in the published game." }
+		end
+		local ok, record = pcall(function()
+			return store:GetAsync("code:" .. code)
+		end)
+		if not ok then
+			return { ok = false, message = "Couldn't look up that code. Try again." }
+		end
+		if type(record) ~= "table" or type(record.accessCode) ~= "string" then
+			return { ok = false, message = "No server has that code." }
+		end
+		local options = Instance.new("TeleportOptions")
+		options.ReservedServerAccessCode = record.accessCode
+		return teleport(player, options)
+	end
+
+	-- Remotes ---------------------------------------------------------------------------
+	local busy: { [number]: boolean } = {}
+	local function route(name: string, handler: (Player, unknown) -> any)
+		local remote = Instance.new("RemoteFunction")
+		remote.Name = name
+		remote.OnServerInvoke = function(player: Player, payload: unknown)
+			if busy[player.UserId] then
+				return { ok = false, message = "One moment." }
+			end
+			busy[player.UserId] = true
+			local ok, result = pcall(handler, player, payload)
+			busy[player.UserId] = nil
+			if not ok then
+				warn("Title route failed", name, result)
+				return { ok = false, message = "Something went wrong. Try again." }
+			end
+			return result
+		end
+		remote.Parent = folder
+	end
+
+	route(routes.GetSettings.name, function(player)
+		return { ok = true, settings = loadSettings(player.UserId) }
+	end)
+	route(routes.SaveSettings.name, function(player, payload)
+		return saveSettings(player.UserId, payload)
+	end)
+	route(routes.CheckName.name, checkName)
+	route(routes.ListServers.name, function(player)
+		return list(player)
+	end)
+	route(routes.JoinServer.name, joinJob)
+	route(routes.QuickJoin.name, function(player)
+		return quickJoin(player)
+	end)
+	route(routes.CreatePrivateServer.name, function(player)
+		return createPrivate(player)
+	end)
+	route(routes.JoinPrivateCode.name, joinCode)
+
+	Players.PlayerRemoving:Connect(function(player)
+		settingsMemory[player.UserId] = nil
+		friendCache[player.UserId] = nil
+		lastTeleport[player.UserId] = nil
+		busy[player.UserId] = nil
+	end)
+
+	folder.Parent = Shared
+end
+
+return table.freeze({ bind = bind })
