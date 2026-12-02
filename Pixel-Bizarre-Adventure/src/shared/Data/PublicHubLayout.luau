@@ -8,18 +8,10 @@ end
 
 -- Buildings are clicked on screen (MoriohHubScene), so the town has no
 -- prompts. Players walk the plaza below the street (y >= PlazaTop on the
--- 640x360 art) and are blocked by the base of each plaza building.
+-- 640x360 art) and pass freely through and behind the plaza buildings.
 local PLAZA_TOP = 222
 local footprints = table.freeze({
 	footprint(0, 0, 640, PLAZA_TOP), -- the street, the train and the back row
-	footprint(12, 244, 92, 264), -- clinic
-	footprint(140, 250, 214, 274), -- blacksmith
-	footprint(418, 260, 582, 284), -- bazaar
-	footprint(56, 331, 144, 352), -- expeditions
-	footprint(193, 332, 233, 356), -- raid_gem
-	footprint(306, 282, 348, 306), -- statue
-	footprint(424, 335, 490, 356), -- alchemist
-	footprint(528, 333, 610, 356), -- catacombs
 })
 
 return table.freeze({

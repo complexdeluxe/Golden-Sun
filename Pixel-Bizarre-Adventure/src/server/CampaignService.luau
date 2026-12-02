@@ -10,6 +10,7 @@ local Session = require("@game/ReplicatedStorage/Shared/Core/CampaignSession")
 local ActBattle = require("@game/ReplicatedStorage/Shared/Core/CampaignActBattle")
 local Progression = require("@game/ReplicatedStorage/Shared/Core/CampaignProgression")
 local PublicHubWorld = require("./PublicHubWorld")
+local HubMusicService = require("./HubMusicService")
 
 local onboardingSteps = table.freeze({
 	"Joined", "AppearanceCreated", "TutorialStarted", "TutorialCleared", "OriginChosen",
@@ -123,6 +124,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	station.Name = routes.OpenHubStation.name
 	station.Parent = folder
 	local hubWorld = PublicHubWorld.new(station, session.isSafeHub)
+	HubMusicService.bind(folder)
 
 	local timers: { [number]: { battleId: string, deadline: number } } = {}
 	local function scheduleCheck(player: Player)

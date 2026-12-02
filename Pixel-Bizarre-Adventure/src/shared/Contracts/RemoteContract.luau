@@ -183,6 +183,7 @@ return table.freeze({
 		SubmitCampaignAction = remoteFunction("SubmitCampaignAction"),
 		CampaignSnapshotChanged = remoteEvent("CampaignSnapshotChanged"),
 		OpenHubStation = remoteEvent("OpenHubStation"),
+		ClaimFirstHubDay = remoteFunction("ClaimFirstHubDay"),
 	}),
 	ActBattle = table.freeze({
 		FolderName = "ActBattleRemotes",

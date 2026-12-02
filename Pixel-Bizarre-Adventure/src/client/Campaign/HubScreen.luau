@@ -930,7 +930,11 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 	if town and stationRemote and stationRemote:IsA("RemoteEvent") then
 		townConnection = stationRemote.OnClientEvent:Connect(visitStation)
-		townScene = MoriohHubScene.new(townControls, visitStation)
+		local firstDay = campaignRemotes and campaignRemotes:FindFirstChild(Remote.Campaign.ClaimFirstHubDay.name)
+		local claimFirstDay = if firstDay and firstDay:IsA("RemoteFunction")
+			then function(): boolean return firstDay:InvokeServer() == true end
+			else nil
+		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay)
 	end
 
 	function self.render(_self: Screen.Screen, current: Snapshot)

@@ -27,12 +27,53 @@ return table.freeze({
 	Images = table.freeze({
 		BackgroundDay = "rbxassetid://137878973390110", -- hub_bg_day.png 640 x 360
 		BackgroundNight = "rbxassetid://112279348358425", -- hub_bg_night.png 640 x 360
-		SheetDay = "rbxassetid://110089649757653", -- hub_sprites_day.png 1024 x 214
-		SheetNight = "rbxassetid://101448564580183", -- hub_sprites_night.png 1024 x 214
+		SheetDay = "rbxassetid://122388755107998", -- hub_sprites_day_v2.png 1024 x 214
+		SheetNight = "rbxassetid://130919317007467", -- hub_sprites_night_v2.png 1024 x 214
+		-- Yellow hover outlines (hub_outline.png 1024 x 172): each is the
+		-- sprite's silhouette grown by OutlinePad on every side.
+		Outline = "rbxassetid://129008950306956",
 	}),
 	-- The back row sits behind the street; everything else is sorted by its base.
 	BackRow = table.freeze({ "hall", "guild_hall", "station", "darby", "black_market" }),
 	Plaza = table.freeze({ "clinic", "blacksmith", "bazaar", "expeditions", "raid_gem", "statue", "alchemist", "catacombs" }),
+	-- Under construction: drawn washed out in the sheets, with no hover or click.
+	Construction = table.freeze({ guild_hall = true, black_market = true, raid_gem = true, alchemist = true, catacombs = true }) :: { [string]: boolean },
+	-- Not open yet but not under construction: drawn as is, with no hover or click.
+	Inactive = table.freeze({ statue = true }) :: { [string]: boolean },
+	OutlinePad = 3,
+	Outlines = table.freeze({
+		station = table.freeze({ x = 0, y = 0 }),
+		darby = table.freeze({ x = 162, y = 0 }),
+		hall = table.freeze({ x = 272, y = 0 }),
+		bazaar = table.freeze({ x = 386, y = 0 }),
+		blacksmith = table.freeze({ x = 564, y = 0 }),
+		expeditions = table.freeze({ x = 652, y = 0 }),
+		clinic = table.freeze({ x = 754, y = 0 }),
+	}) :: { [string]: { x: number, y: number } },
+	-- Name boxes, centred on these map points (marked by Complex).
+	NameBoxes = table.freeze({
+		hall = table.freeze({ x = 84, y = 118 }),
+		darby = table.freeze({ x = 480, y = 116 }),
+		station = table.freeze({ x = 328, y = 186 }),
+		clinic = table.freeze({ x = 52, y = 216 }),
+		blacksmith = table.freeze({ x = 177, y = 214 }),
+		bazaar = table.freeze({ x = 500, y = 224 }),
+		expeditions = table.freeze({ x = 100, y = 302 }),
+	}) :: { [string]: { x: number, y: number } },
+	-- Hub music. Day and night each rotate their three tracks; a player's
+	-- first daytime ever always opens with Morioh Cho Radio (Day[1]).
+	Music = table.freeze({
+		Day = table.freeze({
+			"rbxassetid://83983360552979", -- Morioh Cho Radio
+			"rbxassetid://98421906111429", -- The Stardust Man Appears
+			"rbxassetid://105260397580707", -- Peaceful Street Corner
+		}),
+		Night = table.freeze({
+			"rbxassetid://138620765175753", -- The Hand
+			"rbxassetid://137858601124217", -- Diamond is Unbreakable (Stand Activated)
+			"rbxassetid://118287454745660", -- Diamond is Unbreakable ~Main Theme~
+		}),
+	}),
 	CarColors = table.freeze({ "purple", "yellow", "green", "blue", "red" }),
 	-- Street lane (y of a car sprite's top) and the plaza edge players stay below.
 	StreetTop = 190,
