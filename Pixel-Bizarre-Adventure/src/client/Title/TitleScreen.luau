@@ -120,7 +120,7 @@ TitleScreen.CONFIG = {
 	-- and easing down into place without stopping at the top. In place 3 s
 	-- after the title shows.
 	intro = {
-		delaySeconds = 1.5,
+		delaySeconds = 0.2,
 		flySeconds = 1,
 		settleSeconds = 0.5,
 		fromOffsetX = 560,
