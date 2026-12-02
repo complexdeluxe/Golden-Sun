@@ -10,6 +10,10 @@ local ActBattle = require("./CampaignActBattle")
 local Starter = require("../Data/CampaignStarter")
 local Map = require("../Contracts/MapTypes")
 local Progression = require("./CampaignProgression")
+local Stats = require("./CharacterStats")
+local Campaign = require("../Data/CampaignPartsData")
+local Companions = require("../Data/CompanionCatalog")
+local Battle = require("./BlackSabbathBattle")
 
 export type Store = {
 	load: (number) -> (unknown, boolean),
@@ -28,6 +32,8 @@ type State = {
 	finishedBattles: { [string]: Remote.ActBattleResponse },
 	settleAfter: number,
 	fullRoute: boolean,
+	-- The Act picked in the Part carousel for this session.
+	selectedAct: number?,
 }
 
 local LEASE_SECONDS = 180
@@ -60,25 +66,33 @@ local function currentFight(state: State): ActBattle.Fight?
 end
 
 local function clearsFor(profile: Profile.Profile, act: number): { [Map.NodeId]: boolean }
-	return if act == 1 then profile.actOne.clears else profile.progression.clears[tostring(act)] or {}
+	return Progression.clears(profile.progression, profile.actOne.clears, act)
 end
 
-local function routeMap(profile: Profile.Profile, origin: Save.Origin): Hub.Scene
-	local act = Progression.currentAct(profile.progression, profile.actOne.clears)
+local function partFinished(profile: Profile.Profile, act: number): boolean
+	return clearsFor(profile, act).Castle == true
+end
+
+-- The Act the map opens on: the Part picked this session while it is still
+-- open and unfinished, otherwise the earliest unfinished open Part.
+local function chooseAct(profile: Profile.Profile, selected: number?): number
+	local first = profile.actOne.clears
+	if selected and Progression.unlocked(profile.progression, first, selected) and not partFinished(profile, selected) then
+		return selected
+	end
+	local current = Progression.currentAct(profile.progression, first)
+	for act = 1, current do
+		if not partFinished(profile, act) then return act end
+	end
+	return if selected and Progression.unlocked(profile.progression, first, selected) then selected else current
+end
+
+local function routeMap(profile: Profile.Profile, origin: Save.Origin, act: number): Hub.Scene
 	local part = Progression.part(origin, act)
 	local clears = clearsFor(profile, act)
-	local nextNode = #part.nodes
-	for i, node in part.nodes do
-		if not clears[node.id] then
-			nextNode = i
-			break
-		end
-	end
-	-- Keep each section small enough for the existing map layout.
-	local first = math.floor((nextNode - 1) / 3) * 3 + 1
 	local nodes: { Map.NodeView } = {}
-	for i = first, math.min(first + 2, #part.nodes) do
-		local node, previous = part.nodes[i], part.nodes[i - 1]
+	for i, node in part.nodes do
+		local previous = part.nodes[i - 1]
 		local cleared = clears[node.id] == true
 		local allowed = previous == nil or clears[previous.id] == true
 		local stage = if act == 1 and (node.id == "F1" or node.id == "F2" or node.id == "D1")
@@ -87,7 +101,7 @@ local function routeMap(profile: Profile.Profile, origin: Save.Origin): Hub.Scen
 			id = node.id, label = if stage then stage.label else node.location,
 			stageTag = if stage then stage.tag else node.stageTag or "Neutral",
 			stageAssetKey = if stage then stage.assetKey else node.stageAssetKey,
-			prerequisites = if i > first and previous then { previous.id } else {},
+			prerequisites = if previous then { previous.id } else {},
 			state = if cleared then "Cleared" else if allowed then "Available" else "Locked",
 			playOptions = if allowed then { ActBattle.option(node.id, cleared, act) } else {},
 		}
@@ -96,12 +110,125 @@ local function routeMap(profile: Profile.Profile, origin: Save.Origin): Hub.Scen
 	return { kind = "ActMap", map = { act = act, part = part.storyPart, nodes = nodes } }
 end
 
+-- The Part carousel, in story order (Part 1 to Part 5).
+local function partsView(profile: Profile.Profile, origin: Save.Origin?, fullRoute: boolean): { Hub.PartView }
+	local views: { Hub.PartView } = {}
+	for _, part in Campaign.Parts do
+		local act = if origin then Progression.actForPart(origin, part.storyPart) else nil
+		local open = act ~= nil and Progression.unlocked(profile.progression, profile.actOne.clears, act)
+			and (fullRoute or act == 1)
+		local clears = if act then clearsFor(profile, act) else {}
+		local cleared = 0
+		for _, node in part.nodes do if clears[node.id] then cleared += 1 end end
+		local castleNode = part.nodes[#part.nodes]
+		local view: Hub.PartView = {
+			part = part.storyPart, act = act or 0, title = part.title,
+			state = if not open then "Locked" elseif clears.Castle then "Cleared" else "Available",
+			requirement = if open or not origin or not act then (if origin then nil else "Finish the tutorial")
+				elseif not fullRoute then "Coming soon" else Progression.requirement(origin, act),
+			clearedNodes = cleared, totalNodes = #part.nodes, castleCleared = clears.Castle == true,
+			stageAssetKey = castleNode.stageAssetKey,
+		}
+		table.insert(views, view)
+	end
+	return views
+end
+
+-- The Part furthest along among the unfinished open ones; ties go to the last played.
+local function focusPart(profile: Profile.Profile, origin: Save.Origin?): number?
+	if not origin then return nil end
+	local first = profile.actOne.clears
+	local best, bestCount = nil :: number?, -1
+	local last = profile.progression.lastAct
+	for act = 1, Progression.currentAct(profile.progression, first) do
+		if partFinished(profile, act) then continue end
+		local count = 0
+		for _ in clearsFor(profile, act) do count += 1 end
+		if count > bestCount or (count == bestCount and act == last) then
+			best, bestCount = act, count
+		end
+	end
+	local act = best or Progression.currentAct(profile.progression, first)
+	return Progression.part(origin, act).storyPart
+end
+
+local function partyView(record: Record): Hub.PartyView
+	local profile, tutorial = record.profile, record.tutorial
+	local level = Profile.level(profile)
+	local act = Progression.currentAct(profile.progression, profile.actOne.clears)
+	local roster: { Hub.CompanionCardView } = {}
+	for _, id in Profile.ownedCompanions(profile, tutorial) do
+		local entry = Companions.ById[id]
+		local abilities: { Hub.CompanionAbilityView } = {}
+		for _, ability in entry.abilities do
+			table.insert(abilities, { name = ability.name, detail = ability.detail, target = ability.target })
+		end
+		local offense = 2 * level + 4 * act
+		table.insert(roster, {
+			companionId = id, label = entry.label, rarity = entry.rarity, storyPart = entry.storyPart,
+			description = entry.description, spriteKey = entry.spriteKey, abilities = abilities,
+			stats = {
+				maxHp = math.floor((42 + 3 * level) * entry.hpScale),
+				power = math.max(1, math.floor(offense * entry.powerScale)),
+				speed = entry.speed,
+			},
+		})
+	end
+	local rank: { [string]: number } = {}
+	local rarityOrder: { Companions.Rarity } = Companions.RarityOrder
+	for index, rarity in rarityOrder do rank[rarity] = index end
+	table.sort(roster, function(a: Hub.CompanionCardView, b: Hub.CompanionCardView): boolean
+		if rank[a.rarity] ~= rank[b.rarity] then return rank[a.rarity] < rank[b.rarity] end
+		return a.label < b.label
+	end)
+	return {
+		roster = roster, members = Profile.partyMembers(profile, tutorial), maxMembers = Companions.PartySlots,
+		fightingMembers = 1, legality = if tutorial.tutorialCompleted then { canUse = true }
+			else { canUse = false, disabledReason = "Finish the tutorial first." },
+	}
+end
+
+local function physicalBonus(profile: Profile.Profile): number
+	return if profile.gear.Weapon == "training-wraps" then 2 else 0
+end
+local function focusBonus(profile: Profile.Profile): number
+	return if profile.gear.Head == "brimmed-cap" then 2 else 0
+end
+
+local function statsView(profile: Profile.Profile): Hub.StatsView
+	local level = Profile.level(profile)
+	local unspent = Stats.unspent(level, profile.stats)
+	local bonus = Stats.bonus(profile.stats)
+	local act = Progression.currentAct(profile.progression, profile.actOne.clears)
+	return {
+		level = level, pointsPerLevel = Stats.PointsPerLevel, cap = Stats.Cap, unspent = unspent,
+		spent = table.clone(profile.stats), bonus = bonus,
+		fight = Stats.fight(level, act, physicalBonus(profile), focusBonus(profile), bonus),
+		spendLegality = if unspent > 0 then { canUse = true } else { canUse = false, disabledReason = "No points left. Each level gives 3." },
+		resetLegality = if Stats.total(profile.stats) > 0 then { canUse = true } else { canUse = false, disabledReason = "No points spent yet." },
+	}
+end
+
+-- The companion fighting in slot 1, with its party scaling.
+local function partner(record: Record): Battle.ActCompanion?
+	local members = Profile.partyMembers(record.profile, record.tutorial)
+	local entry = if members[1] then Companions.ById[members[1]] else nil
+	if not entry then return nil end
+	return {
+		label = entry.label, spriteKey = entry.spriteKey or "CompanionIdle",
+		hpScale = entry.hpScale, powerScale = entry.powerScale, speed = entry.speed,
+	}
+end
+
 local function scene(state: State): Hub.Scene
 	local fight = currentFight(state)
 	if fight then return { kind = "ActEncounter", encounter = ActBattle.encounter(fight) } end
 	local record = state.record
 	local base = Profile.scene(record.profile, record.tutorial, state.destination)
-	if state.fullRoute and base.kind == "ActMap" then return routeMap(record.profile, assert(record.tutorial.origin)) end
+	if state.fullRoute and base.kind == "ActMap" then
+		local origin = assert(record.tutorial.origin)
+		return routeMap(record.profile, origin, chooseAct(record.profile, state.selectedAct))
+	end
 	return base
 end
 
@@ -118,6 +245,10 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		},
 		scene = scene(state),
 		companion = ActBattle.companion(record.tutorial.origin, record.profile.actOne),
+		parts = partsView(record.profile, record.tutorial.origin, state.fullRoute),
+		focusPart = focusPart(record.profile, record.tutorial.origin),
+		party = partyView(record),
+		stats = statsView(record.profile),
 	}
 end
 
@@ -179,6 +310,8 @@ local function new(
 				campaign.belt = profile.belt
 				campaign.actOne = profile.actOne
 				campaign.progression = profile.progression
+				campaign.party = profile.party
+				campaign.stats = profile.stats
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
 				raw.campaign = record.profile
@@ -337,11 +470,11 @@ local function new(
 		end
 		if state.revision ~= request.expectedRevision then return reject("StaleRevision", "Refresh the committed progression.", state) end
 		local entryScene = scene(state)
-		local enteringMap = request.kind == "Navigate" and request.destination == "ActMap"
+		local enteringMap = (request.kind == "Navigate" and request.destination == "ActMap") or request.kind == "OpenPart"
 			and (entryScene.kind == "Hub" or entryScene.kind == "ActResults" or entryScene.kind == "ActMap")
 		local life: Progression.Life? = nil
 		if bridge and (enteringMap or (request.kind == "StartNode" and entryScene.kind == "ActMap")) then
-			life = bridge.life(userId, request.kind == "Navigate")
+			life = bridge.life(userId, request.kind == "Navigate" or request.kind == "OpenPart")
 			if not life then return reject("SaveUnavailable", "Could not open the lineage ledger.", state) end
 			if life.settled then return reject("IllegalAction", "This life has ended. Begin the next life at the Hub.", state) end
 			local old = state.record.profile
@@ -364,11 +497,25 @@ local function new(
 		end
 		local currentScene = scene(state)
 		local updated: Profile.Profile? = nil
-		if request.kind == "Navigate" then
+		if request.kind == "Navigate" or request.kind == "OpenPart" then
 			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" and currentScene.kind ~= "ActResults" then
 				return reject("IllegalAction", "Finish the current scene first.", state)
 			end
-			state.destination = request.destination
+			local destination: Profile.Destination = "ActMap"
+			if request.kind == "OpenPart" then
+				local origin = state.record.tutorial.origin
+				local part = request.part
+				local act = if origin and type(part) == "number" then Progression.actForPart(origin, part) else nil
+				local profile = state.record.profile
+				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act)
+					or (not state.fullRoute and act ~= 1) then
+					return reject("NodeLocked", "That Part is still locked.", state)
+				end
+				state.selectedAct = act
+			else
+				destination = request.destination
+			end
+			state.destination = destination
 			if currentScene.kind ~= "ActResults" then
 				state.revision += 1
 				return { ok = true, snapshot = snapshot(state) }
@@ -417,16 +564,17 @@ local function new(
 					kitId = if bridge then (if origin == "Part1_Hamon" then "hamon" else "stand_origin") else nil,
 				}
 				fight = ActBattle.new(attempt, assert(state.record.tutorial.origin), Profile.level(profile), stock,
-					if profile.gear.Weapon == "training-wraps" then 2 else 0,
-					if profile.gear.Head == "brimmed-cap" then 2 else 0, profile.actOne.recruited, roll, battleNow)
+					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats))
 				state.fight = fight
 			end
 			updated = table.clone(profile)
 			updated.actOne = table.clone(profile.actOne)
 			updated.actOne.pending = assert(fight).attempt
-			if profile.progression.starterPurseRank ~= nil then
+			local playedAct = currentScene.map.act
+			if profile.progression.starterPurseRank ~= nil or (bridge and profile.progression.lastAct ~= playedAct) then
 				updated.progression = table.clone(profile.progression)
 				updated.progression.starterPurseRank = nil
+				if bridge then updated.progression.lastAct = playedAct end
 			end
 		elseif request.kind == "RecruitCompanion" then
 			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActResults" then
@@ -440,13 +588,24 @@ local function new(
 			updated = table.clone(profile)
 			updated.actOne = table.clone(profile.actOne)
 			updated.actOne.recruited = true
+			local party = profile.party
+			if party and #party < Companions.PartySlots and not table.find(party, offer.companionId) then
+				local grown = table.clone(party)
+				table.insert(grown, offer.companionId)
+				updated.party = grown
+			end
 		else
+			local menuAction = request.kind == "SetParty" or request.kind == "SpendStatPoints" or request.kind == "ResetStatPoints"
 			if request.kind == "CommitAppearance" then
 				if currentScene.kind ~= "Creator" then return reject("IllegalAction", "Appearance has already been set.", state) end
+			elseif menuAction then
+				if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" then
+					return reject("IllegalAction", "Change the party and stats from the Hub or the campaign map.", state)
+				end
 			elseif currentScene.kind ~= "Hub" then
 				return reject("IllegalAction", "Return to the Hub to change the loadout or shop.", state)
 			end
-			local profile, code, message = Profile.update(state.record.profile, request)
+			local profile, code, message = Profile.update(state.record.profile, request, state.record.tutorial)
 			if not profile then return reject(code or "IllegalAction", message or "Action is unavailable.", state) end
 			updated = profile
 		end

@@ -44,7 +44,7 @@ local CATALOG: AppearanceTypes.Catalog = {
 		{ id = "spiky", label = "Spiky", legality = OK },
 		{ id = "cap", label = "Cap", legality = OK },
 		{ id = "bald", label = "Bald", legality = OK },
-		{ id = "crown", label = "Crown Braid", legality = blocked("Unlocks in a later Act.") },
+		{ id = "crown", label = "Crown Braid", legality = blocked("Unlocks in a later Part.") },
 	},
 }
 
@@ -462,7 +462,7 @@ function MockCampaignServer.SubmitCampaignAction(request: RemoteContract.Campaig
 		return commit()
 	elseif action.kind == "StartNode" then
 		if kind ~= "ActMap" then
-			return reject("IllegalAction", "Open the Act Map first.")
+			return reject("IllegalAction", "Open the campaign map first.")
 		end
 		for _, node in mapView().nodes do
 			if node.id == action.nodeId then

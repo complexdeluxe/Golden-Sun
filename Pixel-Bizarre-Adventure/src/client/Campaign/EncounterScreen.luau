@@ -58,7 +58,7 @@ function EncounterScreen.new(root: Frame, actions: Screen.Actions): Screen.Scree
 		topBar.set("ENCOUNTER", current.character.level, current.character.yen, nil)
 		title.Text = `{encounter.nodeId} - {string.upper(encounter.stageTag)}`
 		info.Text = if encounter.mode == "Replay" then "REPLAY RUN" else "FIRST CLEAR RUN"
-		note.Text = "The Act battle screen connects after the Act combat contract review. Waiting for the fight result."
+		note.Text = "Waiting for the fight result."
 		local mock = actions.resolveEncounter ~= nil
 		mockLabel.Visible = mock
 		for _, entry in outcomes do

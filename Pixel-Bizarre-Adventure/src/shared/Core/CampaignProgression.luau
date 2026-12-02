@@ -19,6 +19,8 @@ export type Saved = {
 	pending: Event?,
 	-- Present until the heir starts an encounter. Rank 0 means no bonus has been paid.
 	starterPurseRank: number?,
+	-- The route position (Act) of the last encounter started. Breaks ties for the Bag backdrop.
+	lastAct: number?,
 }
 
 local Progression = {}
@@ -41,6 +43,8 @@ function Progression.decode(value: unknown): Saved?
 			if not Progression.nodeId(id) or cleared ~= true then return nil end
 		end
 	end
+	local last = raw.lastAct
+	if last ~= nil and (type(last) ~= "number" or not (last >= 1 and last <= 5 and last % 1 == 0)) then return nil end
 	if raw.pending ~= nil then
 		if type(raw.pending) ~= "table" then return nil end
 		local event = raw.pending :: { [string]: unknown }
@@ -56,13 +60,40 @@ function Progression.decode(value: unknown): Saved?
 	return raw :: Saved
 end
 
+-- A Part opens once the Part before it on the route has cleared this node.
+Progression.UnlockNode = "D3" :: Map.NodeId
+Progression.Acts = 5
+
+function Progression.clears(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): { [Map.NodeId]: boolean }
+	return if act == 1 then first else progression.clears[tostring(act)] or {}
+end
+
+function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): boolean
+	if act <= 1 then return true end
+	if act > Progression.Acts then return false end
+	return Progression.clears(progression, first, act - 1)[Progression.UnlockNode] == true
+end
+
+-- The furthest Part opened on the route.
 function Progression.currentAct(progression: Saved, first: { [Map.NodeId]: boolean }): number
-	if not first.Castle then return 1 end
-	for act = 2, 4 do
-		local clears = progression.clears[tostring(act)]
-		if not clears or not clears.Castle then return act end
+	local act = 1
+	while act < Progression.Acts and Progression.unlocked(progression, first, act + 1) do act += 1 end
+	return act
+end
+
+-- The Act that plays a story Part on this origin's route.
+function Progression.actForPart(origin: Save.Origin, storyPart: number): number?
+	for act, entry in Campaign.OriginRoutes[origin] do
+		if entry.storyPart == storyPart then return act end
 	end
-	return 5
+	return nil
+end
+
+-- What a locked Act asks for, in player words.
+function Progression.requirement(origin: Save.Origin, act: number): string
+	local previous = Progression.part(origin, act - 1)
+	local node = string.gsub(Progression.UnlockNode, "^D", "Dungeon ")
+	return `Complete Part {previous.storyPart} {node}`
 end
 
 function Progression.part(origin: Save.Origin, act: number): Campaign.Part

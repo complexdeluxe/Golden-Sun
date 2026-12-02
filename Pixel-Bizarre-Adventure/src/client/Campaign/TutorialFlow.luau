@@ -38,19 +38,28 @@ local function waitFor(start: (finish: (Origin?) -> ()) -> ()): Origin?
 	return coroutine.yield()
 end
 
--- The full Raining Carriage Crash tutorial, then the Origin picker.
+-- Seconds the victory banner shows before an Origin picked in the Creator
+-- is saved for the player.
+local AUTO_ORIGIN_PAUSE = 1
+
+-- The full Raining Carriage Crash tutorial, then the Origin picker. When the
+-- player already picked an Origin in the title's Character Creator
+-- (`preferred`), the victory saves that one instead of asking again.
 local function runTutorial(
 	screenGui: ScreenGui,
 	connection: TutorialConnection.Connection,
 	appearance: AppearanceTypes.Appearance?,
 	sprites: AppearanceTypes.AppearanceSprites?,
+	preferred: Origin?,
 	finish: (Origin?) -> ()
 )
 	local snapshot: CombatTypes.CombatSnapshot? = nil
 	local profile: SaveTypes.Profile? = nil
 	local busy = false
 	local done = false
+	local autoChosen = false
 	local view: BattleViewport.BattleViewport
+	local chooseOrigin: (origin: Origin) -> ()
 
 	local function close(origin: Origin?)
 		if done then
@@ -71,6 +80,13 @@ local function runTutorial(
 		if response.ok == true then
 			snapshot = response.snapshot
 			profile = response.profile
+			local wanted: Origin? = preferred
+			if wanted and not autoChosen and response.snapshot.outcome == "Victory" and response.profile.origin == nil then
+				autoChosen = true
+				task.delay(AUTO_ORIGIN_PAUSE, function()
+					chooseOrigin(wanted :: Origin)
+				end)
+			end
 		else
 			local rejected = response :: RemoteContract.Rejected
 			view:toast(rejected.message)
@@ -119,27 +135,31 @@ local function runTutorial(
 			end)
 		end,
 		onChooseOrigin = function(origin)
-			request(function()
-				local response = connection.chooseOrigin(origin)
-				if response.ok == true then
-					profile = response.profile
-					redraw()
-					view:toast(`Origin saved: {OriginSelect.displayName(origin)}. Heading to the Hub...`)
-					task.wait(SAVED_PAUSE_SECONDS)
-					close(origin)
-				elseif (response :: any).code == "OriginAlreadyChosen" then
-					close(nil)
-				else
-					view:toast((response :: RemoteContract.Rejected).message)
-					redraw()
-				end
-			end)
+			chooseOrigin(origin)
 		end,
 		onOpenSandbox = nil,
 		playerAppearance = appearance,
 		playerSprites = sprites,
 	})
 	view:setMock(connection.isMock)
+
+	function chooseOrigin(origin: Origin)
+		request(function()
+			local response = connection.chooseOrigin(origin)
+			if response.ok == true then
+				profile = response.profile
+				redraw()
+				view:toast(`Origin saved: {OriginSelect.displayName(origin)}. Heading to the Hub...`)
+				task.wait(SAVED_PAUSE_SECONDS)
+				close(origin)
+			elseif (response :: any).code == "OriginAlreadyChosen" then
+				close(nil)
+			else
+				view:toast((response :: RemoteContract.Rejected).message)
+				redraw()
+			end
+		end)
+	end
 
 	request(function()
 		for attempt = 1, START_ATTEMPTS do
@@ -162,7 +182,18 @@ end
 
 -- Only the Origin picker, for a session that resumes between the tutorial
 -- clear and the Origin choice.
-local function runOriginSelect(screenGui: ScreenGui, connection: TutorialConnection.Connection, finish: (Origin?) -> ())
+local function runOriginSelect(screenGui: ScreenGui, connection: TutorialConnection.Connection, preferred: Origin?, finish: (Origin?) -> ())
+	-- Picked in the Creator already: save it without asking again.
+	if preferred then
+		local response = connection.chooseOrigin(preferred)
+		if response.ok == true then
+			finish(preferred)
+			return
+		elseif (response :: any).code == "OriginAlreadyChosen" then
+			finish(nil)
+			return
+		end
+	end
 	local root = PixelUi.integerScaledRoot(screenGui)
 	local status = PixelUi.label(root, "Status", 0, 156, 320, 10, "", PixelUi.Colors.TextDim, Enum.TextXAlignment.Center)
 	local picker: OriginSelect.OriginSelect
@@ -187,18 +218,21 @@ end
 
 -- `appearance` is the look committed in the Creator, drawn on the player.
 -- `sprites` is the snapshot's appearanceSprites for the layered player sprite.
+-- `preferred` is the Origin picked in the title's Creator: it is saved for the
+-- player instead of showing the picker a second time.
 function TutorialFlow.run(
 	screenGui: ScreenGui,
 	mode: "Tutorial" | "OriginSelect",
 	appearance: AppearanceTypes.Appearance?,
-	sprites: AppearanceTypes.AppearanceSprites?
+	sprites: AppearanceTypes.AppearanceSprites?,
+	preferred: Origin?
 ): Origin?
 	local connection = TutorialConnection.connect()
 	return waitFor(function(finish)
 		if mode == "OriginSelect" then
-			runOriginSelect(screenGui, connection, finish)
+			runOriginSelect(screenGui, connection, preferred, finish)
 		else
-			runTutorial(screenGui, connection, appearance, sprites, finish)
+			runTutorial(screenGui, connection, appearance, sprites, preferred, finish)
 		end
 	end)
 end

@@ -25,6 +25,7 @@ local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
 local TitleConnection = require(script.Parent.TitleConnection)
+local MenuMotion = require(script.Parent.MenuMotion)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
 
 local Colors = MenuKit.Colors
@@ -212,6 +213,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local hint = MenuKit.label(root, "Hint", 216, 301, 208, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Center)
 	local back = MenuKit.button(root, "Back", 226, 316, 88, 30, "< BACK", nil, MenuKit.TEXT)
 	local create = MenuKit.button(root, "Create", 324, 316, 90, 30, "CREATE", "Primary", MenuKit.TEXT)
+	table.insert(stops, MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject }))
 
 	-- Right: origin, model and appearance ---------------------------------------------------
 	local right = MenuKit.panel(root, "Appearance", 428, 46, 200, 302, "ORIGIN & APPEARANCE").frame

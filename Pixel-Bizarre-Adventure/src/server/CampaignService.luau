@@ -32,6 +32,23 @@ local function validAction(payload: Payload): boolean
 	local kind = payload.kind
 	if kind == "CommitAppearance" then return type(payload.appearance) == "table" end
 	if kind == "Navigate" then return payload.destination == "Hub" or payload.destination == "ActMap" end
+	if kind == "OpenPart" then
+		local part = payload.part
+		return type(part) == "number" and part >= 1 and part <= 5 and part % 1 == 0
+	end
+	if kind == "SetParty" then
+		local ids = payload.companionIds
+		if type(ids) ~= "table" or #ids > 2 then return false end
+		for key, id in ids do
+			if type(key) ~= "number" or type(id) ~= "string" or #id > 64 then return false end
+		end
+		return true
+	end
+	if kind == "SpendStatPoints" then
+		local amount = payload.amount
+		return type(payload.stat) == "string" and type(amount) == "number" and amount >= 1 and amount <= 50 and amount % 1 == 0
+	end
+	if kind == "ResetStatPoints" then return true end
 	if kind == "StartNode" then
 		local nodeId = payload.nodeId
 		return Progression.nodeId(nodeId) and type(payload.playOptionId) == "string"
@@ -200,7 +217,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 				valid = valid and type(payload.challengeId) == "string" and (index == 1 or index == 2 or index == 3)
 					and (input == "Confirm" or input == "Left" or input == "Center" or input == "Right")
 			end
-			if not valid then return { ok = false, code = "InvalidRequest", message = "Invalid Act battle input." } end
+			if not valid then return { ok = false, code = "InvalidRequest", message = "Invalid battle input." } end
 			return session.battle(userId, ({ kind = kind, request = payload } :: unknown) :: ActBattle.Command)
 		end)
 	end

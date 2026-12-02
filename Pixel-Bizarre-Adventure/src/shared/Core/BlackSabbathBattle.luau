@@ -31,6 +31,10 @@ export type ActOpponent = {
 export type ActCompanion = {
 	label: string,
 	spriteKey: Assets.AssetKey?,
+	-- Party companions scale the base companion. Nil keeps the base numbers.
+	hpScale: number?,
+	powerScale: number?,
+	speed: number?,
 }
 
 type Actor = {
@@ -743,6 +747,8 @@ export type ActSetup = {
 	physicalBonus: number,
 	focus: number,
 	companion: ActCompanion?,
+	-- Stat point bonuses (CharacterStats.bonus). Nil adds nothing.
+	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
 }
 
 local function actEnemy(opponent: ActOpponent, level: number, act: number): Actor
@@ -757,6 +763,15 @@ end
 function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> number, clock: () -> number): State
 		local act = setup.act or 1
 	local player = newActor(PLAYER, "You", setup.level, act)
+	local bonus = setup.bonus
+	if bonus then
+		player.physical += bonus.power
+		player.special += bonus.power
+		player.view.maxHp += bonus.maxHp
+		player.view.hp = player.view.maxHp
+		player.defense += bonus.defense
+		player.view.speed += bonus.speed
+	end
 	player.physical += setup.physicalBonus
 	player.view.power = math.max(player.physical, player.special)
 	player.focus = setup.focus
@@ -774,6 +789,19 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 	if setup.companion then
 		local companion = newActor(COMPANION, setup.companion.label, setup.level, act)
 		companion.view.spriteKey = setup.companion.spriteKey
+		local hpScale, powerScale = setup.companion.hpScale, setup.companion.powerScale
+		if hpScale then
+			companion.view.maxHp = math.max(1, math.floor(companion.view.maxHp * hpScale))
+			companion.view.hp = companion.view.maxHp
+		end
+		if powerScale then
+			-- The base companion already fights at 0.55 of the player's offense.
+			local offense = 2 * setup.level + 4 * act
+			companion.physical = math.max(1, math.floor(offense * powerScale))
+			companion.special = companion.physical
+			companion.view.power = companion.physical
+		end
+		companion.view.speed = setup.companion.speed or companion.view.speed
 		state.actors[COMPANION] = companion
 		table.insert(state.roster, 2, COMPANION)
 		state.tieOrder[COMPANION] = 3

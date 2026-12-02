@@ -5,8 +5,9 @@
 --   * text fills with a pink and purple gradient that slowly drifts,
 --   * a dark purple stroke goes around the letters,
 --   * its colour swatch uses the same drifting gradient and stroke,
---   * menacing ゴ glyphs rise off the word: the ゴ shape with a dark purple
---     outline and pink / purple streaks inside that drift, fading as they go.
+--   * menacing ゴ glyphs come off the word itself (anywhere along it) and
+--     drift a short way: the ゴ shape with a dark purple outline and pink /
+--     purple streaks inside that drift, fading as they go.
 -- Glyphs follow the player's Menacing FX setting.
 --
 -- One RenderStepped connection drives every gradient on screen; entries
@@ -27,10 +28,19 @@ local STROKE = Color3.fromHex("#2a0b45")
 
 -- Seconds for one full drift of the Bizarre gradient.
 RarityFx.DRIFT_SECONDS = 4
--- Seconds between menacing glyphs from one word, and how long each lives.
-RarityFx.GLYPH_EVERY = 0.55
+-- Seconds between menacing glyphs from one word, how long each lives, and
+-- how many one word shows at once.
+RarityFx.GLYPH_EVERY = 1.1
 RarityFx.GLYPH_SECONDS = 1.8
-RarityFx.GLYPH_MAX = 4
+RarityFx.GLYPH_MAX = 3
+-- Glyph height as a share of the word's line height (15% smaller than the
+-- last build's 0.65), and how far one drifts over its life in canvas pixels
+-- (a quarter of the last build's travel, over the same time, so it is slower).
+RarityFx.GLYPH_HEIGHT = 0.55
+RarityFx.GLYPH_DRIFT_X = { 2, 4 }
+RarityFx.GLYPH_DRIFT_Y = { 3, 6 }
+-- The dark outline around Bizarre text, in screen pixels.
+RarityFx.TEXT_STROKE = 2.5
 
 type Driven = { gradient: UIGradient, kind: "Drift" | "Streak", phase: number }
 local driven: { Driven } = {}
@@ -103,6 +113,13 @@ local function addStroke(object: GuiObject, color: Color3, thickness: number, bo
 	stroke.LineJoinMode = Enum.LineJoinMode.Miter
 	if border then
 		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	else
+		-- Its own solid gradient, so the text's pink and purple drift never
+		-- paints over the outline.
+		local solid = Instance.new("UIGradient")
+		solid.Color = ColorSequence.new(color)
+		solid.Parent = stroke
+		stroke.Color = Color3.new(1, 1, 1)
 	end
 	stroke.Parent = object
 end
@@ -120,7 +137,7 @@ function RarityFx.paintText(label: TextLabel, rarity: Bloodlines.Rarity?, fallba
 		gradient.Color = driftSequence()
 		gradient.Parent = label
 		drive(gradient, "Drift")
-		addStroke(label, STROKE, 1.5, false)
+		addStroke(label, STROKE, RarityFx.TEXT_STROKE, false)
 		return
 	end
 	if existing then
@@ -215,22 +232,21 @@ function RarityFx.emit(label: TextLabel, layer: GuiObject, isBizarre: () -> bool
 			if enabled and isBizarre() and count < RarityFx.GLYPH_MAX then
 				local at = anchorIn(layer, label, clip)
 				if at then
-					local textEnd = math.min(label.TextBounds.X / math.max(0.001, layer.AbsoluteSize.X / math.max(1, layer.Size.X.Offset)), label.Size.X.Offset)
-					local startX = at.X - label.Size.X.Offset
+					-- The word itself gives them off: anywhere along it, from just
+					-- under its top to just below it.
+					local textWidth = math.min(label.TextBounds.X / math.max(0.001, layer.AbsoluteSize.X / math.max(1, layer.Size.X.Offset)), label.Size.X.Offset)
+					local textLeft = at.X - label.Size.X.Offset
 					if label.TextXAlignment == Enum.TextXAlignment.Center then
-						startX += (label.Size.X.Offset + textEnd) / 2
+						textLeft += (label.Size.X.Offset - textWidth) / 2
 					elseif label.TextXAlignment == Enum.TextXAlignment.Right then
-						startX = at.X
-					else
-						startX += textEnd
+						textLeft = at.X - textWidth
 					end
 					count += 1
 					local height = label.Size.Y.Offset
-					-- About 43% smaller than the first test build's 16 px glyph.
-					local size = math.clamp(math.round(height * 0.65), 8, 16)
+					local size = math.clamp(math.round(height * RarityFx.GLYPH_HEIGHT), 7, 14)
 					local glyph = RarityFx.glyph(layer, size)
-					local x = startX + size / 2 + math.random(0, 6)
-					local y = at.Y + height / 2 + math.random(-2, 2)
+					local x = textLeft + math.random() * math.max(1, textWidth)
+					local y = at.Y + height * (0.2 + math.random() * 0.8)
 					glyph.Position = UDim2.fromOffset(x, y)
 					glyph.Rotation = math.random(-14, 4)
 					glyph.TextTransparency = 1
@@ -239,7 +255,10 @@ function RarityFx.emit(label: TextLabel, layer: GuiObject, isBizarre: () -> bool
 					local life = RarityFx.GLYPH_SECONDS
 					local rise = TweenInfo.new(life, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 					TweenService:Create(glyph, rise, {
-						Position = UDim2.fromOffset(x + math.random(8, 16), y - math.random(14, 22)),
+						Position = UDim2.fromOffset(
+							x + math.random(RarityFx.GLYPH_DRIFT_X[1], RarityFx.GLYPH_DRIFT_X[2]),
+							y - math.random(RarityFx.GLYPH_DRIFT_Y[1], RarityFx.GLYPH_DRIFT_Y[2])
+						),
 						Rotation = glyph.Rotation + math.random(-6, 6),
 					}):Play()
 					local appear = TweenInfo.new(life * 0.25)

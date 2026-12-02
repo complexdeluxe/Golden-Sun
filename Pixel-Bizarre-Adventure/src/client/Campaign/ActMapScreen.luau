@@ -1,97 +1,141 @@
 --!strict
--- Node-path Act Map for the Act 1 slice: F1 -> F2 -> D1.
+-- The campaign map for one story Part, in an 85% window over that Part's art.
 --
--- The client places the nodes (keyed by NodeId). The server decides links,
--- locks, play options and rewards. Pick a node, pick one of its advertised
--- options, then START. The HUB button goes back to change the loadout.
+-- Every stop shows from the start: Flags as little banners, Dungeons as
+-- landmarks, all joined by a dotted trail. Locked stops are faded. The
+-- Castle stays hidden until Dungeon 3 is cleared, then appears at the end
+-- of the trail. Pick a stop, then START. PARTS opens the Part carousel and
+-- HUB goes back to town.
+--
+-- The client places the stops (PartLayouts). The server decides links,
+-- locks, play options and rewards.
 --
 -- Final attempt: when the lineage snapshot says this life is on its final
 -- attempt, the map shows a warning, and START on an uncleared Castle asks for a
 -- confirmation first. Confirming sends the Castle play option with the
 -- server's `:confirm` suffix, which is what commits the player to the attempt.
 
+local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local MapTypes = require(ReplicatedStorage.Shared.Contracts.MapTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
+local WindowKit = require(script.Parent.Windows.WindowKit)
+local PartArt = require(script.Parent.Windows.PartArt)
+local PartSelect = require(script.Parent.Windows.PartSelect)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
 type PlayOption = MapTypes.PlayOption
 
-local Colors = PixelUi.Colors
-local Palette = CampaignUi.Colors
+local Colors = WindowKit.Colors
 
-local NODE_SIZE = 24
-local LABEL_W = 96
-local OPTION_ROWS = 3
--- Top-left corner of each node on the map, in native px.
-local NODE_POSITIONS: { [string]: Vector2 } = {
-	F1 = Vector2.new(44, 68),
-	F2 = Vector2.new(146, 30),
-	D1 = Vector2.new(250, 62),
-}
-local FALLBACK_X = 20
+-- The map well inside the window.
+local MAP_X, MAP_Y, MAP_W, MAP_H = 6, 26, 532, 196
+local FLAG = 28
+local LANDMARK = 48
 
-local STAGE_COLORS: { [string]: Color3 } = {
-	Neutral = Color3.fromHex("#6d6f80"),
-	Night = Color3.fromHex("#7a4fd6"),
-	WaterRain = Color3.fromHex("#59a7e6"),
-	Sunlit = Color3.fromHex("#f2c94c"),
+-- Where each stop sits on the map (its centre), per Part. Same trail order:
+-- F1 F2 D1 F3 F4 D2 F5 F6 F7 D3 Castle.
+local ORDER = { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3", "Castle" }
+local LAYOUTS: { [number]: { Vector2 } } = {
+	[1] = {
+		Vector2.new(40, 160), Vector2.new(92, 118), Vector2.new(150, 150), Vector2.new(198, 92), Vector2.new(250, 132),
+		Vector2.new(304, 86), Vector2.new(352, 150), Vector2.new(402, 112), Vector2.new(446, 154), Vector2.new(488, 92), Vector2.new(442, 38),
+	},
+	[2] = {
+		Vector2.new(40, 60), Vector2.new(96, 96), Vector2.new(150, 52), Vector2.new(204, 112), Vector2.new(250, 160),
+		Vector2.new(306, 120), Vector2.new(352, 64), Vector2.new(400, 104), Vector2.new(444, 156), Vector2.new(492, 108), Vector2.new(470, 38),
+	},
+	[3] = {
+		Vector2.new(42, 150), Vector2.new(90, 100), Vector2.new(146, 62), Vector2.new(204, 106), Vector2.new(250, 158),
+		Vector2.new(306, 120), Vector2.new(356, 70), Vector2.new(406, 122), Vector2.new(450, 164), Vector2.new(494, 116), Vector2.new(470, 44),
+	},
+	[4] = {
+		Vector2.new(46, 104), Vector2.new(96, 150), Vector2.new(152, 106), Vector2.new(200, 56), Vector2.new(254, 92),
+		Vector2.new(306, 146), Vector2.new(356, 104), Vector2.new(400, 56), Vector2.new(448, 100), Vector2.new(494, 150), Vector2.new(486, 46),
+	},
+	[5] = {
+		Vector2.new(40, 158), Vector2.new(84, 108), Vector2.new(140, 66), Vector2.new(196, 104), Vector2.new(244, 150),
+		Vector2.new(300, 110), Vector2.new(346, 60), Vector2.new(398, 96), Vector2.new(442, 146), Vector2.new(492, 104), Vector2.new(452, 40),
+	},
 }
+
+local KIND_TEXT: { [string]: string } = { F = "FLAG", D = "DUNGEON", C = "CASTLE" }
+local function stopName(id: string): string
+	if id == "Castle" then return "CASTLE" end
+	return `{KIND_TEXT[string.sub(id, 1, 1)]} {string.sub(id, 2)}`
+end
 
 local ActMapScreen = {}
 
 function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
-	local frame = PixelUi.frame(root, "ActMap", 0, 0, 320, 180, Palette.Backdrop)
-	local topBar = CampaignUi.topBar(frame)
+	local frame = PixelUi.frame(root, "ActMap", 0, 0, 320, 180, CampaignUi.Colors.Backdrop)
+	local layer = WindowKit.frame(frame, "Layer", 0, 0, WindowKit.W, WindowKit.H)
+	local layerScale = Instance.new("UIScale")
+	layerScale.Scale = 0.5
+	layerScale.Parent = layer
 
-	local map = PixelUi.frame(frame, "Map", 0, 14, 320, 112, Color3.fromHex("#1d2a2a"))
-	PixelUi.frame(map, "Ground", 0, 70, 320, 42, Color3.fromHex("#243326"))
-	local paths = PixelUi.frame(map, "Paths", 0, 0, 320, 112)
-	local nodesLayer = PixelUi.frame(map, "Nodes", 0, 0, 320, 112)
-	local hubButton = CampaignUi.button(frame, "HubButton", 4, 18, 40, 12, "< HUB")
+	-- The Part's art behind the window, dimmed.
+	local backdrop = WindowKit.image(layer, "Backdrop", -200, -100, WindowKit.W + 400, WindowKit.H + 200, "")
+	backdrop.ScaleType = Enum.ScaleType.Crop
+	backdrop.ImageColor3 = Color3.fromRGB(120, 112, 136)
+	local veil = WindowKit.frame(layer, "Veil", -200, -100, WindowKit.W + 400, WindowKit.H + 200, Colors.Veil)
+	veil.BackgroundTransparency = 0.4
 
-	local panel = PixelUi.frame(frame, "Panel", 0, 126, 320, 54, Palette.PurpleDark)
-	PixelUi.frame(panel, "Edge", 0, 0, 320, 1, Palette.Purple)
-	local nodeTitle = PixelUi.label(panel, "NodeTitle", 4, 3, 200, 10, "", Palette.Gold)
-	local nodeInfo = PixelUi.label(panel, "NodeInfo", 204, 3, 112, 10, "", Colors.TextDim, Enum.TextXAlignment.Right)
-	type OptionRow = { button: CampaignUi.Button, tier: TextLabel, reward: TextLabel }
-	local optionRows: { OptionRow } = {}
-	for i = 1, OPTION_ROWS do
-		local y = 14 + (i - 1) * 12
-		local button = CampaignUi.button(panel, `Option{i}`, 4, y, 120, 11, "")
-		optionRows[i] = {
-			button = button,
-			tier = PixelUi.label(panel, `Tier{i}`, 128, y + 1, 24, 9, "", Colors.Text),
-			reward = PixelUi.label(panel, `Reward{i}`, 152, y + 1, 92, 9, "", Colors.Active),
-		}
-	end
-	local reasonLabel = PixelUi.label(panel, "Reason", 128, 42, 120, 9, "", Colors.Hp)
-	local startButton = CampaignUi.button(panel, "Start", 252, 16, 64, 34, "START")
+	local panel = MenuKit.panel(layer, "Window", WindowKit.WINDOW_X, WindowKit.WINDOW_Y, WindowKit.WINDOW_W, WindowKit.WINDOW_H, "")
+	local win = panel.frame
+	local title = assert(panel.title)
+	title.TextSize = MenuKit.TEXT
+	local levelLabel = WindowKit.label(win, "Level", 300, 2, 150, 18, "", MenuKit.SMALL, Colors.Emerald, Enum.TextXAlignment.Right)
+	local partsButton = WindowKit.button(win, "Parts", WindowKit.WINDOW_W - 128, 3, 60, 16, "PARTS", "Normal", MenuKit.TINY)
+	local hubButton = WindowKit.button(win, "Hub", WindowKit.WINDOW_W - 64, 3, 58, 16, "< HUB", "Normal", MenuKit.TINY)
 
-	local finalBanner = PixelUi.label(frame, "FinalAttempt", 48, 18, 268, 12, "FINAL ATTEMPT: A CASTLE DEFEAT ENDS THIS GENERATION",
-		Colors.Hp, Enum.TextXAlignment.Right)
+	-- Map well.
+	local map = WindowKit.inset(win, "Map", MAP_X, MAP_Y, MAP_W, MAP_H, Color3.fromRGB(196, 162, 112), Colors.Ink)
+	map.ClipsDescendants = true
+	local mapArt = WindowKit.image(map, "Art", 0, 0, MAP_W, MAP_H, "")
+	local paper = WindowKit.frame(map, "Paper", 0, 0, MAP_W, MAP_H)
+	local trail = WindowKit.frame(map, "Trail", 0, 0, MAP_W, MAP_H)
+	local stops = WindowKit.frame(map, "Stops", 0, 0, MAP_W, MAP_H)
+	local tip = WindowKit.label(map, "Tip", 0, 0, 160, 14, "", MenuKit.TINY, Colors.Text, Enum.TextXAlignment.Center)
+	tip.BackgroundColor3 = Colors.Ink
+	tip.BackgroundTransparency = 0.2
+	tip.ZIndex = 8
+	tip.Visible = false
+	local finalBanner = WindowKit.label(map, "FinalAttempt", 6, 4, MAP_W - 12, 14,
+		"FINAL ATTEMPT: A CASTLE DEFEAT ENDS THIS GENERATION", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
+	finalBanner.ZIndex = 8
 	finalBanner.Visible = false
 
-	-- Final-attempt confirmation, over the whole map.
-	local confirm = PixelUi.frame(frame, "FinalConfirm", 0, 0, 320, 180, Palette.Backdrop)
-	confirm.Active = true
-	confirm.ZIndex = 5
-	confirm.Visible = false
-	local confirmBox = PixelUi.box(confirm, "Box", 40, 40, 240, 100, Palette.PurpleDark)
-	PixelUi.label(confirmBox, "Title", 0, 6, 238, 10, "FINAL ATTEMPT", Colors.Hp, Enum.TextXAlignment.Center)
-	local confirmText = PixelUi.label(confirmBox, "Text", 8, 20, 222, 48, "", Colors.Text, Enum.TextXAlignment.Center)
-	confirmText.TextWrapped = true
-	confirmText.TextYAlignment = Enum.TextYAlignment.Top
-	local enterButton = CampaignUi.button(confirmBox, "Enter", 8, 74, 108, 18, "ENTER THE CASTLE")
-	local notYetButton = CampaignUi.button(confirmBox, "NotYet", 122, 74, 108, 18, "NOT YET")
+	-- Info panel under the map.
+	local info = WindowKit.inset(win, "Info", 6, 226, WindowKit.WINDOW_W - 12, 74, Colors.Row, Colors.RowEdge)
+	local stopTitle = WindowKit.label(info, "Title", 8, 4, 380, 16, "", MenuKit.TEXT, Colors.GoldHi)
+	local stopPlace = WindowKit.label(info, "Place", 8, 22, 380, 12, "", MenuKit.TINY, Colors.Muted)
+	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 380, 12, "", MenuKit.TINY, Colors.Text)
+	local stopReward = WindowKit.label(info, "Reward", 8, 52, 380, 12, "", MenuKit.TINY, Colors.Emerald)
+	local reasonLabel = WindowKit.label(info, "Reason", 200, 52, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
+	local startButton = WindowKit.button(info, "Start", WindowKit.WINDOW_W - 12 - 132, 10, 124, 52, "START", "Primary", MenuKit.TITLE)
 
-	type NodeWidget = { outline: Frame, fill: Frame, mark: TextLabel, label: TextLabel, button: TextButton }
-	local widgets: { [string]: NodeWidget } = {}
-	local drawnLinks = ""
+	-- Final-attempt confirmation, over the window.
+	local confirm = WindowKit.frame(layer, "FinalConfirm", 0, 0, WindowKit.W, WindowKit.H, Colors.Veil)
+	confirm.BackgroundTransparency = 0.25
+	confirm.Active = true
+	confirm.ZIndex = 30
+	confirm.Visible = false
+	local confirmBox = MenuKit.panel(confirm, "Box", 140, 110, 360, 140, "FINAL ATTEMPT", Colors.Crimson)
+	local confirmText = WindowKit.paragraph(confirmBox.frame, "Text", 14, 28, 332, 60, "", MenuKit.SMALL, Colors.Text)
+	confirmText.TextXAlignment = Enum.TextXAlignment.Center
+	local enterButton = WindowKit.button(confirmBox.frame, "Enter", 14, 100, 160, 26, "ENTER THE CASTLE", "Primary", MenuKit.SMALL)
+	local notYetButton = WindowKit.button(confirmBox.frame, "NotYet", 186, 100, 160, 26, "NOT YET", "Normal", MenuKit.SMALL)
+
+	type Stop = { holder: Frame, ring: Frame, art: Frame, press: TextButton, pulse: Tween? }
+	local widgets: { [string]: Stop } = {}
+	local drawnKey = ""
+	local drawnPart = 0
 
 	local self = {} :: Screen.Screen
 	local snapshot: Snapshot? = nil
@@ -101,7 +145,12 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	-- From the lineage snapshot. Nil until it loads (or without the server).
 	local finalAttempt: { generation: number }? = nil
 	local pendingCastle: { nodeId: string, optionId: string }? = nil
+	local picker: PartSelect.Picker? = nil
 	local alive = true
+
+	if PartSelect.takeReveal() then
+		PartSelect.revealFromWhite(layer)
+	end
 
 	-- Reads the lineage ledger. Returns nil when it can't be reached.
 	local function readFinalAttempt(): boolean?
@@ -135,8 +184,14 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		return nil
 	end
 
-	local function position(id: string, index: number): Vector2
-		return NODE_POSITIONS[id] or Vector2.new(FALLBACK_X + (index - 1) * 60, 50)
+	local function spot(part: number, id: string): Vector2
+		local layout = LAYOUTS[part] or LAYOUTS[1]
+		local index = table.find(ORDER, id) or 1
+		return layout[index]
+	end
+
+	local function revealed(view: MapTypes.ActMapView, node: NodeView): boolean
+		return node.id ~= "Castle" or node.state ~= "Locked"
 	end
 
 	local function optionById(node: NodeView, id: string?): PlayOption?
@@ -148,69 +203,131 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		return nil
 	end
 
-	-- Dotted path between two node centres; gold once the earlier node is cleared.
-	local function drawLinks(view: MapTypes.ActMapView)
-		local key = ""
+	-- The dotted trail; gold where the earlier stop is cleared.
+	local function drawTrail(view: MapTypes.ActMapView)
+		trail:ClearAllChildren()
 		for _, node in view.nodes do
-			key ..= `{node.id}:{node.state};`
-		end
-		if key == drawnLinks then
-			return
-		end
-		drawnLinks = key
-		paths:ClearAllChildren()
-		for index, node in view.nodes do
-			local to = position(node.id, index) + Vector2.new(NODE_SIZE / 2, NODE_SIZE / 2)
+			if not revealed(view, node) then continue end
 			for _, prereqId in node.prerequisites do
-				local prereqIndex = 1
-				for i, candidate in view.nodes do
-					if candidate.id == prereqId then
-						prereqIndex = i
-					end
-				end
 				local prereq = nodeById(view, prereqId)
-				local from = position(prereqId, prereqIndex) + Vector2.new(NODE_SIZE / 2, NODE_SIZE / 2)
-				local color = if prereq and prereq.state == "Cleared" then Palette.Gold else Palette.Locked
+				local from, to = spot(view.part, prereqId), spot(view.part, node.id)
+				local color = if prereq and prereq.state == "Cleared" then Colors.Gold else Color3.fromRGB(92, 64, 40)
 				local distance = (to - from).Magnitude
-				local steps = math.floor(distance / 5)
-				for step = 1, steps - 1 do
+				local steps = math.floor(distance / 10)
+				for step = 2, steps - 2 do
 					local point = from:Lerp(to, step / steps)
-					PixelUi.frame(paths, `Dot{node.id}{step}`, math.floor(point.X) - 1, math.floor(point.Y) - 1, 2, 2, color)
+					local dot = WindowKit.frame(trail, "Dot", math.floor(point.X) - 2, math.floor(point.Y) - 2, 4, 4, color)
+					dot.BackgroundTransparency = if prereq and prereq.state == "Cleared" then 0 else 0.25
 				end
 			end
 		end
 	end
 
-	local function ensureWidget(node: NodeView, index: number): NodeWidget
-		local existing = widgets[node.id]
-		if existing then
-			return existing
+	-- A banner on a pole, drawn in frames.
+	local function drawFlag(parent: Frame, color: Color3, cleared: boolean)
+		WindowKit.frame(parent, "Pole", 8, 2, 3, FLAG - 4, Colors.Ink)
+		WindowKit.frame(parent, "Cloth", 11, 3, 14, 12, color)
+		WindowKit.frame(parent, "Notch", 21, 7, 4, 4, Color3.new(0, 0, 0)).BackgroundTransparency = 1
+		WindowKit.frame(parent, "Base", 3, FLAG - 4, 14, 3, Colors.Ink)
+		if cleared then
+			local star = WindowKit.label(parent, "Star", 10, 1, 16, 14, "★", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
+			star.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
 		end
-		local at = position(node.id, index)
-		local outline, fill = PixelUi.box(nodesLayer, node.id, at.X, at.Y, NODE_SIZE, NODE_SIZE, Palette.Locked)
-		local mark = PixelUi.label(fill, "Mark", 0, 0, NODE_SIZE - 2, NODE_SIZE - 2, node.id, Colors.Text, Enum.TextXAlignment.Center)
-		-- Long names ("OGRE STREET HIDEOUT - CLEAR") wrap to a second line and
-		-- the label stays inside the map instead of running off its edge.
-		local labelX = math.clamp(at.X + NODE_SIZE / 2 - LABEL_W / 2, 2, 318 - LABEL_W)
-		local label = PixelUi.label(nodesLayer, `{node.id}Label`, labelX, at.Y + NODE_SIZE + 1, LABEL_W, 18, "", Colors.Text, Enum.TextXAlignment.Center)
-		label.TextWrapped = true
-		label.TextYAlignment = Enum.TextYAlignment.Top
-		local button = PixelUi.button(fill, "Press", 0, 0, NODE_SIZE - 2, NODE_SIZE - 2, "")
-		button.ZIndex = 2
-		local widget = { outline = outline, fill = fill, mark = mark, label = label, button = button }
-		widgets[node.id] = widget
-		button.Activated:Connect(function()
-			if busy then
-				return
+	end
+
+	local function drawLandmark(parent: Frame, part: number, node: NodeView, color: Color3)
+		local id = PartArt.landmark(part, node.id)
+		if id then
+			WindowKit.image(parent, "Landmark", 0, 0, LANDMARK, LANDMARK, id)
+			return
+		end
+		-- Until the landmark art is uploaded: a little tower in the Part's colour.
+		local w = if node.id == "Castle" then 36 else 30
+		local x = (LANDMARK - w) // 2
+		WindowKit.frame(parent, "Body", x, 14, w, LANDMARK - 18, color)
+		for i = 0, (w // 8) - 1 do
+			WindowKit.frame(parent, `Crenel{i}`, x + 2 + i * 8, 8, 5, 6, color)
+		end
+		WindowKit.frame(parent, "Door", LANDMARK // 2 - 4, LANDMARK - 14, 8, 10, Colors.Ink)
+		local outline = Instance.new("UIStroke")
+		outline.Color = Colors.Ink
+		outline.Thickness = 2
+		outline.Parent = parent:FindFirstChild("Body") :: Frame
+		WindowKit.label(parent, "Mark", 0, 18, LANDMARK, 14, if node.id == "Castle" then "C" else node.id, MenuKit.TINY, Colors.Text, Enum.TextXAlignment.Center)
+	end
+
+	local function redrawStops(view: MapTypes.ActMapView)
+		local key = `{view.part}|`
+		for _, node in view.nodes do
+			key ..= `{node.id}:{node.state};`
+		end
+		if key == drawnKey then return end
+		drawnKey = key
+		stops:ClearAllChildren()
+		widgets = {}
+		drawTrail(view)
+		local style = PartArt.style(view.part)
+		for _, node in view.nodes do
+			if not revealed(view, node) then continue end
+			local isFlag = string.sub(node.id, 1, 1) == "F"
+			local size = if isFlag then FLAG else LANDMARK
+			local at = spot(view.part, node.id)
+			local holder = WindowKit.frame(stops, node.id, at.X - size // 2, at.Y - size // 2, size, size)
+			local ring = WindowKit.frame(holder, "Ring", -4, -4, size + 8, size + 8)
+			local ringStroke = Instance.new("UIStroke")
+			ringStroke.Color = Colors.GoldHi
+			ringStroke.Thickness = 2
+			ringStroke.Parent = ring
+			ring.Visible = false
+			local art = WindowKit.frame(holder, "Art", 0, 0, size, size)
+			local cleared = node.state == "Cleared"
+			local locked = node.state == "Locked"
+			local color = if cleared then Colors.Gold elseif locked then Color3.fromRGB(150, 128, 98) else style.color
+			if isFlag then
+				drawFlag(art, color, cleared)
+			else
+				drawLandmark(art, view.part, node, color)
+				if cleared then
+					local stars = WindowKit.label(holder, "Stars", 0, size - 10, size, 14, "★★★", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
+					stars.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
+					stars.ZIndex = 3
+				end
 			end
-			selectedNode = node.id
-			selectedOption = nil
-			local current = snapshot
-			if current then
-				self:render(current)
+			if locked then
+				for _, child in art:GetDescendants() do
+					if child:IsA("Frame") then child.BackgroundTransparency = math.max(child.BackgroundTransparency, 0.55) end
+					if child:IsA("ImageLabel") then child.ImageTransparency = 0.55 end
+					if child:IsA("TextLabel") then child.TextTransparency = 0.55 end
+				end
 			end
-		end)
-		return widget
+			local press = PixelUi.button(holder, "Press", -6, -6, size + 12, size + 12, "")
+			press.ZIndex = 5
+			local stop: Stop = { holder = holder, ring = ring, art = art, press = press, pulse = nil }
+			if node.state == "Available" then
+				local scale = Instance.new("UIScale")
+				scale.Parent = art
+				local pulse = TweenService:Create(scale, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.12 })
+				pulse:Play()
+				stop.pulse = pulse
+			end
+			widgets[node.id] = stop
+			press.MouseEnter:Connect(function()
+				tip.Text = `{stopName(node.id)}  ·  {string.upper(node.label)}`
+				tip.Size = UDim2.fromOffset(math.max(120, #tip.Text * 7), 14)
+				tip.Position = UDim2.fromOffset(math.clamp(at.X - tip.Size.X.Offset // 2, 2, MAP_W - tip.Size.X.Offset - 2), math.max(2, at.Y - size // 2 - 18))
+				tip.Visible = true
+			end)
+			press.MouseLeave:Connect(function()
+				tip.Visible = false
+			end)
+			press.Activated:Connect(function()
+				if busy then return end
+				selectedNode = node.id
+				selectedOption = nil
+				local current = snapshot
+				if current then self:render(current) end
+			end)
+		end
 	end
 
 	local function defaultNode(view: MapTypes.ActMapView): string?
@@ -219,8 +336,11 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				return node.id
 			end
 		end
-		local last = view.nodes[#view.nodes]
-		return if last then last.id else nil
+		local last: string? = nil
+		for _, node in view.nodes do
+			if revealed(view, node) then last = node.id end
+		end
+		return last
 	end
 
 	local function defaultOption(node: NodeView): string?
@@ -233,53 +353,40 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		return if first then first.id else nil
 	end
 
-	local function renderPanel(view: MapTypes.ActMapView)
+	local function renderInfo(view: MapTypes.ActMapView)
 		local node = nodeById(view, selectedNode)
+		for id, widget in widgets do
+			widget.ring.Visible = id == selectedNode
+		end
 		if not node then
-			nodeTitle.Text = "PICK A NODE"
-			nodeInfo.Text = ""
-			for _, row in optionRows do
-				row.button.outline.Visible = false
-				row.tier.Text = ""
-				row.reward.Text = ""
-			end
-			reasonLabel.Text = ""
-			startButton.setState("Disabled")
+			stopTitle.Text = "PICK A STOP"
+			stopPlace.Text, stopFoe.Text, stopReward.Text, reasonLabel.Text = "", "", "", ""
+			startButton.setStyle("Muted")
 			return
 		end
 		if not optionById(node, selectedOption) then
 			selectedOption = defaultOption(node)
 		end
-		nodeTitle.Text = `{node.id}  {string.upper(node.label)}`
-		nodeInfo.Text = `{string.upper(node.stageTag)}  {string.upper(node.state)}`
-		nodeInfo.TextColor3 = STAGE_COLORS[node.stageTag] or Colors.TextDim
-		for i, row in optionRows do
-			local option = node.playOptions[i]
-			row.button.outline.Visible = option ~= nil
-			if option then
-				local text = string.upper(option.label)
-				if option.variantLabel then
-					text ..= ` - {string.upper(option.variantLabel)}`
-				end
-				row.button.setText(text)
-				row.button.setState(if not option.legality.canUse then "Disabled" elseif option.id == selectedOption then "Selected" else "Normal")
-				row.tier.Text = `T{option.tier}`
-				if option.levelsOnClear > 0 then
-					row.reward.Text = `+{option.levelsOnClear} LV FIRST CLEAR`
-					row.reward.TextColor3 = Colors.Active
-				else
-					row.reward.Text = if option.mode == "Replay" then "REPLAY - NO LV" else "NO LV"
-					row.reward.TextColor3 = Colors.TextDim
-				end
-			else
-				row.tier.Text = ""
-				row.reward.Text = ""
-			end
+		local data = PartArt.data(view.part)
+		local foe: string? = nil
+		for _, entry in data.nodes do
+			if entry.id == node.id then foe = entry.opponent end
 		end
+		stopTitle.Text = `{stopName(node.id)}  ·  {string.upper(node.label)}`
+		stopPlace.Text = if node.state == "Cleared" then "CLEARED  ·  REPLAY FOR YEN" elseif node.state == "Locked" then "LOCKED" else "UP NEXT"
+		stopPlace.TextColor3 = if node.state == "Cleared" then Colors.Emerald elseif node.state == "Locked" then Colors.Disabled else Colors.GoldHi
+		stopFoe.Text = if foe and node.state ~= "Locked" then `FOE: {string.upper(foe)}` else "FOE: ???"
 		local option = optionById(node, selectedOption)
-		reasonLabel.Text = if option then CampaignUi.reason(option.legality) else "No way in yet."
+		if option then
+			stopReward.Text = if option.levelsOnClear > 0 then `FIRST CLEAR: +{option.levelsOnClear} LEVEL AND YEN` else "YEN ONLY"
+			stopReward.TextColor3 = if option.levelsOnClear > 0 then Colors.Emerald else Colors.Muted
+			reasonLabel.Text = CampaignUi.reason(option.legality)
+		else
+			stopReward.Text = ""
+			reasonLabel.Text = "Clear the stop before this one first."
+		end
 		local ready = option ~= nil and option.legality.canUse and not busy
-		startButton.setState(if ready then "Primary" else "Disabled")
+		startButton.setStyle(if ready then "Primary" else "Muted")
 	end
 
 	local function render(current: Snapshot)
@@ -287,39 +394,37 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if not view then
 			return
 		end
-		drawLinks(view)
+		if view.part ~= drawnPart then
+			drawnPart = view.part
+			selectedNode = nil
+			local style = PartArt.style(view.part)
+			title.Text = `PART {view.part}  ·  {string.upper(style.title)}`
+			backdrop.Image = PartArt.thumbnail(view.part) or ""
+			local art = PartArt.map(view.part)
+			mapArt.Image = art or ""
+			mapArt.Visible = art ~= nil
+			paper.Visible = art == nil
+		end
+		redrawStops(view)
 		if nodeById(view, selectedNode) == nil then
 			selectedNode = defaultNode(view)
 		end
-		for index, node in view.nodes do
-			local widget = ensureWidget(node, index)
-			local color = if node.state == "Cleared" then Palette.Cleared elseif node.state == "Available" then Palette.GoldDark else Palette.Locked
-			widget.fill.BackgroundColor3 = color
-			widget.mark.Text = if node.state == "Locked" then "?" else node.id
-			widget.mark.TextColor3 = if node.state == "Locked" then Colors.TextDim else Colors.Text
-			widget.outline.BackgroundColor3 = if node.id == selectedNode then Palette.Gold else Colors.Ink
-			widget.label.Text = if node.state == "Cleared" then `{string.upper(node.label)} - CLEAR` else string.upper(node.label)
-			widget.label.TextColor3 = if node.state == "Locked" then Colors.TextDim else Colors.Text
-		end
-		renderPanel(view)
-		local character = current.character
-		topBar.set(`ACT {view.act} - PART {view.part}`, character.level, character.yen, nil)
+		renderInfo(view)
+		levelLabel.Text = `LV {current.character.level}   {current.character.yen} YEN`
+		partsButton.setEnabled(not busy)
+		hubButton.setEnabled(not busy)
 	end
 
-	for i, row in optionRows do
-		row.button.button.Activated:Connect(function()
-			local view = mapPayload()
-			local node = if view then nodeById(view, selectedNode) else nil
-			local option = if node then node.playOptions[i] else nil
-			if busy or not view or not option then
-				return
-			end
-			if not option.legality.canUse then
-				actions.toast(CampaignUi.reason(option.legality))
-			end
-			selectedOption = option.id
-			renderPanel(view)
-		end)
+	-- Plain parchment for Parts whose map art isn't uploaded yet: a few
+	-- darker patches so it doesn't read as an empty box.
+	do
+		local blots = {
+			{ 20, 20, 140, 50 }, { 300, 10, 180, 40 }, { 60, 120, 120, 60 }, { 360, 140, 150, 50 }, { 200, 70, 90, 40 },
+		}
+		for i, blot in blots do
+			local patch = WindowKit.frame(paper, `Patch{i}`, blot[1], blot[2], blot[3], blot[4], Color3.fromRGB(176, 140, 92))
+			patch.BackgroundTransparency = 0.35
+		end
 	end
 
 	startButton.button.Activated:Connect(function()
@@ -345,12 +450,10 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			finalBanner.Visible = finalAttempt ~= nil
 			if final then
 				local generation = if finalAttempt then finalAttempt.generation else 0
-				pendingCastle = { nodeId = node.id, optionId = option.id }
+				pendingCastle = { nodeId = node.id :: string, optionId = option.id }
 				confirmText.Text = `NO RECOVERIES LEFT. IF THE PARTY FALLS IN THIS CASTLE, GENERATION {generation} ENDS `
-					.. "AND YOUR HEIR STARTS OVER AT ACT 1."
+					.. "AND YOUR HEIR STARTS OVER FROM THE BEGINNING."
 				confirm.Visible = true
-				enterButton.setState("Primary")
-				notYetButton.setState("Normal")
 				return
 			end
 		end
@@ -386,12 +489,49 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		actions.submit({ kind = "Navigate", destination = "Hub" })
 	end)
 
+	local function closePicker()
+		local open = picker
+		picker = nil
+		if open then open.destroy() end
+	end
+	partsButton.button.Activated:Connect(function()
+		local current = snapshot
+		if busy or picker or not current or not current.parts then
+			return
+		end
+		local view = mapPayload()
+		picker = PartSelect.open(layer, {
+			parts = current.parts,
+			start = if view then view.part else current.focusPart,
+			toast = actions.toast,
+			onClose = closePicker,
+			onPick = function(part: number)
+				local view = mapPayload()
+				if view and view.part == part then
+					closePicker()
+					PartSelect.takeReveal()
+					PartSelect.revealFromWhite(layer)
+					return
+				end
+				actions.submit({ kind = "OpenPart", part = part })
+				closePicker()
+				if PartSelect.takeReveal() and alive then
+					PartSelect.revealFromWhite(layer)
+				end
+			end,
+		})
+		local frameOf = layer:FindFirstChild("PartSelect")
+		if frameOf and frameOf:IsA("Frame") then frameOf.ZIndex = 20 end
+	end)
+
 	function self.render(_self: Screen.Screen, current: Snapshot)
 		if current.scene.kind ~= "ActMap" then
 			return
 		end
 		snapshot = current
 		render(current)
+		local open = picker
+		if open and current.parts then open.setParts(current.parts) end
 	end
 
 	function self.setBusy(_self: Screen.Screen, value: boolean)
@@ -404,6 +544,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 	function self.destroy(_self: Screen.Screen)
 		alive = false
+		closePicker()
 		frame:Destroy()
 	end
 

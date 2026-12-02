@@ -8,6 +8,9 @@ local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local Phase4Client = require(script.Parent.Parent.Phase4.Phase4Client)
 local ActionClient = require(script.Parent.Parent.Net.ActionClient)
 
+-- Who the player is, from the save slot (the server doesn't know the name).
+export type Identity = { name: string?, bloodline: string?, gender: string? }
+
 export type Actions = {
 	-- The action fields without sessionId / expectedRevision, for example
 	-- { kind = "Navigate", destination = "Hub" }.
@@ -28,6 +31,7 @@ export type Actions = {
 	-- Fetch the Campaign snapshot again, for example after leaving a station
 	-- that spent Yen.
 	refreshCampaign: () -> (),
+	identity: Identity?,
 }
 
 export type Screen = {

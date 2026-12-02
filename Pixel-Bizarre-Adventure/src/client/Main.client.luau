@@ -28,6 +28,8 @@ ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Contracts")
 local SandboxController = require(script.Parent.Sandbox.SandboxController)
 local CampaignController = require(script.Parent.Campaign.CampaignController)
 local TitleScreen = require(script.Parent.Title.TitleScreen)
+local SlotSelect = require(script.Parent.Title.SlotSelect)
+local Bloodlines = require(script.Parent.Title.Bloodlines)
 local Opening = require(ReplicatedFirst:WaitForChild("First"):WaitForChild("Opening"))
 local ClientSettings = require(script.Parent.Settings.ClientSettings)
 local Audio = require(script.Parent.Audio.Audio)
@@ -66,6 +68,13 @@ if not skipTitle then
 	local character = slot.character
 	if character then
 		options.appearance = character.appearance
+		local line = Bloodlines.byId(character.bloodlineId)
+		options.identity = {
+			name = SlotSelect.fullName(character),
+			bloodline = if line then line.name else nil,
+			gender = character.gender :: string,
+		}
+		options.origin = character.origin
 	end
 else
 	opening.stopTheme()

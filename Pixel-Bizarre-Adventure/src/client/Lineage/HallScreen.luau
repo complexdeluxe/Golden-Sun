@@ -421,7 +421,7 @@ function HallScreen.open(parent: Instance, deps: Deps): Hall
 		local done = passed
 		if done then
 			torchText.Text = `GENERATION {done.retiredGeneration} RETIRED. +{done.echoesAwarded} ECHOES TO THE BLOODLINE.\n\n`
-				.. `GENERATION {snapshot.generation} BEGINS. YOUR HEIR STARTS AT ACT 1, LEVEL 1, `
+				.. `GENERATION {snapshot.generation} BEGINS. YOUR HEIR STARTS AT THE FIRST PART, LEVEL 1, `
 				.. "WITH THE STARTER KIT."
 			torchText.TextColor3 = Colors.Active
 			heirButton.outline.Visible = true
@@ -429,7 +429,7 @@ function HallScreen.open(parent: Instance, deps: Deps): Hall
 		elseif confirmingTorch then
 			torchText.Text = `RETIRE GENERATION {snapshot.generation} AT AGE {age.currentAge}?\n`
 				.. `+{ledger.retireNowEchoes} ECHOES TO THE BLOODLINE.\n\n`
-				.. `GENERATION {snapshot.generation + 1} STARTS OVER AT ACT 1, LEVEL 1. `
+				.. `GENERATION {snapshot.generation + 1} STARTS OVER AT THE FIRST PART, LEVEL 1. `
 				.. "ECHOES, THE TREE, HEIRLOOMS AND MASTERY CARRY ON."
 			torchText.TextColor3 = Colors.Text
 			confirmButton.outline.Visible = true
@@ -441,9 +441,9 @@ function HallScreen.open(parent: Instance, deps: Deps): Hall
 			if ledger.ledgerSettled then
 				lines ..= "THIS LIFE HAS ENDED."
 			elseif ledger.canRetireNow then
-				lines ..= "YOUR HEIR TAKES OVER AT ACT 1."
+				lines ..= "YOUR HEIR TAKES OVER AT THE FIRST PART."
 			else
-				lines ..= "RETIRING NEEDS AN ACT 3 CLEAR AND THE SAFE HUB."
+				lines ..= "RETIRING NEEDS THREE PARTS CLEARED AND THE SAFE HUB."
 			end
 			torchText.Text = lines
 			torchText.TextColor3 = Colors.Text
@@ -680,7 +680,7 @@ function HallScreen.open(parent: Instance, deps: Deps): Hall
 		end
 		if not snapshot.recoveryLedger.canRetireNow then
 			deps.toast(if snapshot.recoveryLedger.ledgerSettled then "This life has ended."
-				else "Retiring needs an Act 3 clear and the Safe Hub.")
+				else "Retiring needs three Parts cleared and the Safe Hub.")
 			return
 		end
 		confirmingTorch = true

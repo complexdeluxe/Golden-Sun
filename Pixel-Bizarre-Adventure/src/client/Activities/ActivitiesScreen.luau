@@ -63,6 +63,8 @@ export type Deps = {
 	clock: (() -> number)?,
 	-- Tests drive the countdown by hand. Defaults to a one-second loop.
 	autoTick: boolean?,
+	-- The story Part at each route position, so "act 2" shows as its Part.
+	route: { number }?,
 }
 
 export type Activities = {
@@ -91,6 +93,7 @@ end
 
 function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 	local client = deps.client
+	Format.setRoute(deps.route)
 	local clock = deps.clock or os.clock
 	local frame = PixelUi.frame(parent, "Activities", 0, 0, 320, 180, Palette.Backdrop)
 	frame.Active = true
@@ -135,9 +138,9 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 
 	-- AUTO-BATTLE ----------------------------------------------------------------
 	local auto = PixelUi.frame(body, "Auto", 0, 0, 320, BODY_H)
-	PixelUi.label(auto, "ActsTitle", 4, 0, 152, 9, "ACTS", Palette.Gold)
+	PixelUi.label(auto, "ActsTitle", 4, 0, 152, 9, "PARTS", Palette.Gold)
 	local autoRows = actRows(auto, 10, function(act)
-		return `ACT {act}`
+		return Format.part(act)
 	end)
 	local autoHint = wrapped(PixelUi.label(auto, "Hint", 4, 72, 152, 18, "", Colors.TextDim))
 	wrapped(PixelUi.label(auto, "Rules", 4, 96, 152, 28, "EARNS YEN, SHARDS AND MATERIALS ONLY. NO XP, MARKS OR ECHOES.", Colors.TextDim))
@@ -163,7 +166,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 	end
 	PixelUi.label(expedition, "MissionsTitle", 4, 11, 152, 9, "MISSIONS", Palette.Gold)
 	local missionRows = actRows(expedition, 21, function(act)
-		return `ACT {act} EXPEDITION`
+		return `{Format.part(act)} EXPEDITION`
 	end)
 	local missionHint = wrapped(PixelUi.label(expedition, "Hint", 4, 83, 152, 18, "", Colors.TextDim))
 	wrapped(PixelUi.label(expedition, "Rules", 4, 103, 152, 22, "ONE MISSION AT A TIME. NO XP, MARKS, ECHOES OR GEAR.", Colors.TextDim))
@@ -400,11 +403,11 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 				if running == i then "RUNNING" elseif open then "" else "LOCKED",
 				if running == i then Colors.Active else Colors.TextDim)
 		end
-		autoHint.Text = if #view.unlockedActs == 0 then "CLEAR AN ACT BY HAND TO UNLOCK AUTO-BATTLE."
+		autoHint.Text = if #view.unlockedActs == 0 then "CLEAR A PART BY HAND TO UNLOCK AUTO-BATTLE."
 			elseif #view.unlockedActs < ACTS then "CLEAR MORE ACTS BY HAND TO UNLOCK THEM."
 			else ""
 
-		autoTitle.Text = `ACT {act} AUTO-BATTLE`
+		autoTitle.Text = `{Format.part(act)} AUTO-BATTLE`
 		local isRunning = running == act and view.runId ~= nil
 		autoState.Text = if isRunning then "RUNNING" elseif unlocked then "NOT RUNNING" else "LOCKED"
 		autoState.TextColor3 = if isRunning then Colors.Active elseif unlocked then Colors.Text else Colors.TextDim
@@ -415,7 +418,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 			gearLine.Text = if drops > 0 then `UP TO {drops} GEAR DROP{if drops == 1 then "" else "S"}` else "NO GEAR DROPS"
 		else
 			perTickTitle.Text = ""
-			perTick.Text = `CLEAR ACT {act} BY HAND FIRST.`
+			perTick.Text = `CLEAR {Format.part(act)} BY HAND FIRST.`
 			gearLine.Text = ""
 		end
 		if isRunning then
@@ -430,7 +433,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 		end
 		local last = view.lastClaim
 		lastClaim.Text = if last
-			then `LAST PAYOUT, ACT {last.act}: {last.ticksClaimed} TICK{if last.ticksClaimed == 1 then "" else "S"}  {Format.bundle(last.rewards)}`
+			then `LAST PAYOUT, {Format.part(last.act)}: {last.ticksClaimed} TICK{if last.ticksClaimed == 1 then "" else "S"}  {Format.bundle(last.rewards)}`
 			else "NO PAYOUTS YET."
 
 		startButton.outline.Visible = not isRunning
@@ -483,10 +486,10 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 				if active == i and view.claimable then Palette.Gold elseif active == i then Colors.Active else Colors.TextDim)
 		end
 		missionHint.Text = if view.tickets == 0 and not active then "NO TICKETS. CLEARS BY HAND EARN THEM."
-			elseif #snapshot.autoBattle.unlockedActs == 0 then "CLEAR AN ACT BY HAND TO UNLOCK MISSIONS."
+			elseif #snapshot.autoBattle.unlockedActs == 0 then "CLEAR A PART BY HAND TO UNLOCK MISSIONS."
 			else ""
 
-		missionTitle.Text = `ACT {act} EXPEDITION`
+		missionTitle.Text = `{Format.part(act)} EXPEDITION`
 		missionCost.Text = `TAKES {Format.duration(view.durationSeconds)}. COSTS 1 TICKET.`
 		local isActive = active == act and view.missionId ~= nil
 		if isActive then
@@ -496,13 +499,13 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 			rewardLine.Text = if reward then Format.bundle(reward) else "SHOWN BY THE SERVER."
 			rewardLine.TextColor3 = Colors.Text
 		else
-			missionState.Text = if active then `ACT {active} MISSION IS OUT.`
+			missionState.Text = if active then `{Format.part(active)} MISSION IS OUT.`
 				elseif not unlocked then "LOCKED"
 				elseif view.tickets == 0 then "NO TICKET"
 				else "READY TO DISPATCH"
 			missionState.TextColor3 = if unlocked and view.tickets > 0 and not active then Colors.Text else Colors.TextDim
 			rewardLine.Text = if unlocked then "ONE BUNDLE OF YEN, SHARDS AND MATERIALS. THE SERVER SETS IT ON DISPATCH."
-				else `CLEAR ACT {act} BY HAND FIRST.`
+				else `CLEAR {Format.part(act)} BY HAND FIRST.`
 			rewardLine.TextColor3 = Colors.TextDim
 		end
 		barBack.Visible = isActive
@@ -614,7 +617,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 				return
 			end
 			if snapshot.autoBattle.act then
-				deps.toast("Stop the current Auto-Battle to pick another Act.")
+				deps.toast("Stop the current Auto-Battle to pick another Part.")
 				return
 			end
 			selectedAuto = act
@@ -644,7 +647,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 		end
 		if not client:pendingAction() then
 			if not actView(snapshot, act) then
-				deps.toast(`Clear Act {act} by hand first.`)
+				deps.toast(`Clear Part {string.sub(Format.part(act), 6)} by hand first.`)
 				return
 			end
 			if explain(snapshot.autoBattle.legality.start) then
@@ -683,7 +686,7 @@ function ActivitiesScreen.open(parent: Instance, deps: Deps): Activities
 		end
 		if not client:pendingAction() then
 			if not actView(snapshot, act) then
-				deps.toast(`Clear Act {act} by hand first.`)
+				deps.toast(`Clear Part {string.sub(Format.part(act), 6)} by hand first.`)
 				return
 			end
 			if explain(snapshot.expedition.legality.dispatch) then
