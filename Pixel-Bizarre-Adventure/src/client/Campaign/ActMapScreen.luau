@@ -148,8 +148,9 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local picker: PartSelect.Picker? = nil
 	local alive = true
 
-	if PartSelect.takeReveal() then
-		PartSelect.revealFromWhite(layer)
+	local revealPart = PartSelect.takeReveal()
+	if revealPart then
+		PartSelect.reveal(layer, revealPart)
 	end
 
 	-- Reads the lineage ledger. Returns nil when it can't be reached.
@@ -510,13 +511,14 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				if view and view.part == part then
 					closePicker()
 					PartSelect.takeReveal()
-					PartSelect.revealFromWhite(layer)
+					PartSelect.reveal(layer, part)
 					return
 				end
 				actions.submit({ kind = "OpenPart", part = part })
 				closePicker()
-				if PartSelect.takeReveal() and alive then
-					PartSelect.revealFromWhite(layer)
+				local picked = PartSelect.takeReveal()
+				if picked and alive then
+					PartSelect.reveal(layer, picked)
 				end
 			end,
 		})
