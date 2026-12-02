@@ -21,8 +21,9 @@
 --   DioPart3  TimeStop: Za Warudo; spheres of five colours spread out one
 --             after another, colours invert, and when time resumes the
 --             screen is gone and the spheres close back into the middle
---   Diavolo   TimeErase: pink and purple flashes in random patterns, then
---             the moment is erased and the title is there
+--   Diavolo   TimeErase: broken magenta streaks shoot sideways across the
+--             screen in random patterns, then flood it; the moment is erased
+--             under them and they rush off, showing the title
 --   Kira      Explosion: the detonator clicks before his quote, then a pixel
 --             fireball blows the screen apart
 -- Everything drawn in a transition sits on a pixel grid (Pixels below): one
@@ -299,14 +300,17 @@ Opening.CONFIG = {
 	},
 
 	timeErase = {
-		-- Pink and purple flashes before time is erased: how many, how long
-		-- each shows, and the pause between them. Each flash is one of the
-		-- patterns in ERASE_PATTERNS, picked at random without repeats.
-		flashes = 5,
-		flashSeconds = 0.13,
-		gapSeconds = 0.05,
-		-- The last flash over the revealed title fades out over this long.
-		revealSeconds = 0.4,
+		-- King Crimson's flashes are broken magenta streaks that shoot across
+		-- the screen sideways. `flashes` quick bursts come first (each one of
+		-- the patterns in ERASE_PATTERNS, random, no repeats); then a last
+		-- burst floods the screen, the moment is erased under it, and its
+		-- streaks rush off the far edge over `revealSeconds`, showing the title.
+		flashes = 3,
+		-- How long a streak takes to shoot across, and how long it hangs.
+		shootSeconds = 0.12,
+		holdSeconds = 0.08,
+		gapSeconds = 0.06,
+		revealSeconds = 0.35,
 	},
 
 	-- How the pieces of a broken screen fly: each starts at a random tilt
@@ -1206,117 +1210,154 @@ Transitions.TimeStop = function(ctx: Context)
 	end
 end
 
--- Diavolo: King Crimson erases time. The screen flashes pink and purple a
--- few times, each flash a different pattern (ERASE_PATTERNS, random order,
--- no repeats), then the moment is gone and the title is there under one last
--- flash that fades out (CONFIG.timeErase).
+-- Diavolo: King Crimson erases time. Broken streaks of magenta, hot pink
+-- and purple shoot sideways across the screen in a few quick bursts, each a
+-- different pattern (ERASE_PATTERNS, random order, no repeats). A last burst
+-- floods the screen, the moment is erased under it, and its streaks rush off
+-- the far edge to show the title (CONFIG.timeErase).
 local ERASE_COLORS = {
-	Color3.fromRGB(255, 110, 220),
-	Color3.fromRGB(215, 60, 205),
-	Color3.fromRGB(150, 40, 200),
-	Color3.fromRGB(95, 20, 150),
-	Color3.fromRGB(255, 180, 240),
+	Color3.fromRGB(255, 60, 220), -- magenta
+	Color3.fromRGB(255, 130, 235), -- hot pink
+	Color3.fromRGB(190, 40, 200), -- deep magenta
+	Color3.fromRGB(110, 30, 170), -- purple
 }
+local ERASE_CORE = Color3.fromRGB(255, 230, 250)
 
--- Each pattern fills `layer` (a full-screen frame) with blocks on the
--- pixel grid, in ERASE_COLORS. They use few frames so a flash costs nothing.
-local ERASE_PATTERNS: { (layer: Frame, ctx: Context) -> () } = {
-	-- Rays bursting from the middle over a purple wash.
-	function(layer, ctx)
-		local rng = ctx.random
-		fill(layer, "Wash", ERASE_COLORS[4], 0.25, 1)
-		local chunky = newPixels(ctx.size, ctx.pixels.size * 3)
-		local centre = ctx.size / 2
-		local count = 16
-		local turn = rng:NextNumber(0, math.pi * 2)
-		for i = 1, count do
-			local angle = turn + i / count * math.pi * 2
-			local to = centre + Vector2.new(math.cos(angle), math.sin(angle)) * ctx.size.Magnitude
-			chunky.line(layer, centre, to, ERASE_COLORS[if i % 2 == 0 then 1 else 3], 0, 2)
+-- One streak: a band `h` blocks tall at row `y` (blocks), running in from
+-- the left (dir 1) or the right (dir -1). `from`/`to` are fractions of the
+-- screen width it spans; `delay` is when it starts within the burst; `core`
+-- gives it a bright line through the middle.
+type Streak = { y: number, h: number, dir: number, from: number, to: number, delay: number, color: number, core: boolean }
+
+-- Each pattern returns the streaks of one burst. Rows are in blocks.
+local ERASE_PATTERNS: { (rows: number, rng: Random) -> { Streak } } = {
+	-- Thin scattered streaks, all from the left.
+	function(rows, rng)
+		local list: { Streak } = {}
+		for _ = 1, rng:NextInteger(9, 14) do
+			table.insert(list, {
+				y = rng:NextInteger(0, rows - 1), h = rng:NextInteger(1, 3), dir = 1,
+				from = rng:NextNumber(-0.2, 0.3), to = rng:NextNumber(0.6, 1.2),
+				delay = rng:NextNumber(0, 0.08), color = rng:NextInteger(1, 3), core = rng:NextNumber() < 0.3,
+			})
 		end
+		return list
 	end,
-	-- Rings of squares closing in on the middle, alternating colours.
-	function(layer, ctx)
-		local size = ctx.pixels.size
-		local step = size * 6
-		local rings = math.ceil(math.max(ctx.size.X, ctx.size.Y) / 2 / step)
-		local centre = ctx.size / 2
-		for i = rings, 1, -1 do
-			local half = i * step
-			local x, y = ctx.pixels.snap(centre.X - half), ctx.pixels.snap(centre.Y - half)
-			block(layer, "Ring", x, y, half * 2, half * 2, ERASE_COLORS[(i % 4) + 1], 0.1, rings - i + 1)
+	-- A few thick smears with bright cores, from the right.
+	function(rows, rng)
+		local list: { Streak } = {}
+		for _ = 1, rng:NextInteger(4, 6) do
+			table.insert(list, {
+				y = rng:NextInteger(0, rows - 1), h = rng:NextInteger(5, 14), dir = -1,
+				from = rng:NextNumber(-0.2, 0.2), to = rng:NextNumber(0.7, 1.2),
+				delay = rng:NextNumber(0, 0.06), color = rng:NextInteger(1, 4), core = true,
+			})
 		end
+		return list
 	end,
-	-- Torn horizontal bands, each slid sideways a little.
-	function(layer, ctx)
-		local rng = ctx.random
-		local size = ctx.pixels.size
-		local y = 0
-		while y < ctx.size.Y do
-			local h = size * rng:NextInteger(2, 9)
-			local shift = size * rng:NextInteger(-12, 12)
-			block(layer, "Band", shift, y, ctx.size.X, h, ERASE_COLORS[rng:NextInteger(1, #ERASE_COLORS)], rng:NextNumber(0, 0.35), 1)
-			y += h
-		end
-	end,
-	-- Tall bars, like the frame of a film strip skipping.
-	function(layer, ctx)
-		local rng = ctx.random
-		local size = ctx.pixels.size
-		fill(layer, "Wash", ERASE_COLORS[2], 0.3, 1)
-		local x = 0
-		local dark = false
-		while x < ctx.size.X do
-			local w = size * rng:NextInteger(3, 14)
-			if dark then
-				block(layer, "Bar", x, 0, w, ctx.size.Y, ERASE_COLORS[4], 0.05, 2)
+	-- Torn: each row of streak broken into two or three pieces with gaps.
+	function(rows, rng)
+		local list: { Streak } = {}
+		for _ = 1, rng:NextInteger(5, 8) do
+			local y, h = rng:NextInteger(0, rows - 1), rng:NextInteger(2, 6)
+			local x = rng:NextNumber(-0.2, 0.1)
+			local delay = rng:NextNumber(0, 0.05)
+			while x < 1 do
+				local length = rng:NextNumber(0.15, 0.45)
+				table.insert(list, { y = y, h = h, dir = 1, from = x, to = x + length, delay = delay, color = rng:NextInteger(1, 4), core = rng:NextNumber() < 0.4 })
+				x += length + rng:NextNumber(0.05, 0.2)
+				delay += 0.02
 			end
-			dark = not dark
-			x += w
 		end
+		return list
 	end,
-	-- Shattered panes of pink scattered over a deep purple wash.
-	function(layer, ctx)
-		local rng = ctx.random
-		local size = ctx.pixels.size
-		fill(layer, "Wash", ERASE_COLORS[4], 0.15, 1)
-		for _ = 1, 26 do
-			local w = size * rng:NextInteger(8, 40)
-			local h = size * rng:NextInteger(6, 26)
-			local x = ctx.pixels.snap(rng:NextNumber(-w / 2, ctx.size.X - w / 2))
-			local y = ctx.pixels.snap(rng:NextNumber(-h / 2, ctx.size.Y - h / 2))
-			block(layer, "Pane", x, y, w, h, ERASE_COLORS[rng:NextInteger(1, 3)], rng:NextNumber(0, 0.4), 2)
+	-- Crossing: streaks from both sides, alternating.
+	function(rows, rng)
+		local list: { Streak } = {}
+		for i = 1, rng:NextInteger(8, 12) do
+			table.insert(list, {
+				y = rng:NextInteger(0, rows - 1), h = rng:NextInteger(1, 6), dir = if i % 2 == 0 then 1 else -1,
+				from = rng:NextNumber(-0.2, 0.2), to = rng:NextNumber(0.5, 1.2),
+				delay = rng:NextNumber(0, 0.08), color = rng:NextInteger(1, 4), core = rng:NextNumber() < 0.35,
+			})
 		end
+		return list
 	end,
 }
 Opening.ERASE_PATTERNS = ERASE_PATTERNS
 
--- One flash: a pattern drawn into a CanvasGroup on `parent`, shown at once
--- and faded out over `seconds`. Yields until it is gone.
-local function eraseFlash(ctx: Context, parent: Instance, z: number, pattern: number, seconds: number)
-	local group = Instance.new("CanvasGroup")
-	group.Name = "EraseFlash"
-	group.BackgroundTransparency = 1
-	group.BorderSizePixel = 0
-	group.Size = UDim2.fromScale(1, 1)
-	group.ZIndex = z
-	local layer = Instance.new("Frame")
-	layer.Name = "Pattern"
-	layer.BackgroundTransparency = 1
-	layer.Size = UDim2.fromScale(1, 1)
-	layer.Parent = group
-	ERASE_PATTERNS[pattern](layer, ctx)
-	group.Parent = parent
-	local fade = tween(group, seconds, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	fade.Completed:Wait()
-	group:Destroy()
+-- The flood that ends it: bands down the whole screen, thick and thin, so
+-- almost nothing shows through.
+local function eraseFlood(rows: number, rng: Random): { Streak }
+	local list: { Streak } = {}
+	local y = 0
+	while y < rows do
+		local h = rng:NextInteger(2, 12)
+		table.insert(list, {
+			y = y, h = h, dir = 1,
+			from = rng:NextNumber(-0.3, 0), to = rng:NextNumber(1, 1.3),
+			delay = rng:NextNumber(0, 0.1), color = rng:NextInteger(1, 4), core = rng:NextNumber() < 0.35,
+		})
+		y += h + (if rng:NextNumber() < 0.25 then 1 else 0)
+	end
+	return list
+end
+
+-- Draws a burst into `parent` and shoots every streak across. Returns the
+-- frames and how long the burst takes to finish drawing.
+local function eraseBurst(ctx: Context, parent: Instance, z: number, streaks: { Streak }): ({ Frame }, number)
+	local config = Opening.CONFIG.timeErase
+	local size = ctx.pixels.size
+	local width = ctx.size.X
+	local frames: { Frame } = {}
+	local longest = 0
+	for _, streak in streaks do
+		local left = streak.from * width
+		local length = (streak.to - streak.from) * width
+		local band = block(parent, "Streak", 0, streak.y * size, 0, streak.h * size, ERASE_COLORS[streak.color], ctx.random:NextNumber(0, 0.25), z)
+		-- Anchored on the side it comes from, so it grows across the screen.
+		if streak.dir > 0 then
+			band.Position = UDim2.fromOffset(left, streak.y * size)
+		else
+			band.AnchorPoint = Vector2.new(1, 0)
+			band.Position = UDim2.fromOffset(width - left, streak.y * size)
+		end
+		if streak.core and streak.h >= 3 then
+			local core = block(band, "Core", 0, 0, 0, size, ERASE_CORE, 0, z + 1)
+			core.Size = UDim2.new(0.8, 0, 0, size)
+			core.Position = UDim2.new(if streak.dir > 0 then 0.15 else 0.05, 0, 0, math.floor(streak.h / 2) * size)
+		end
+		local seconds = config.shootSeconds * ctx.random:NextNumber(0.7, 1.3)
+		task.delay(streak.delay, function()
+			if band.Parent then
+				tween(band, seconds, { Size = UDim2.fromOffset(length, streak.h * size) }, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+			end
+		end)
+		longest = math.max(longest, streak.delay + seconds)
+		table.insert(frames, band)
+	end
+	return frames, longest
+end
+
+-- Sends a burst's streaks off the far edge they were heading for, fading.
+local function eraseExit(ctx: Context, frames: { Frame }, seconds: number)
+	for _, band in frames do
+		local goingRight = band.AnchorPoint.X == 0
+		local shift = ctx.size.X * (if goingRight then 1.2 else -1.2)
+		local delay = ctx.random:NextNumber(0, seconds * 0.3)
+		task.delay(delay, function()
+			if band.Parent then
+				tween(band, seconds - delay, { Position = band.Position + UDim2.fromOffset(shift, 0), BackgroundTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			end
+		end)
+	end
 end
 
 Transitions.TimeErase = function(ctx: Context)
 	local rng = ctx.random
 	local config = Opening.CONFIG.timeErase
+	local rows = ctx.pixels.rows
 	ctx.sfx("TimeErase")
-	-- A random order with no pattern twice in a row.
 	local last = 0
 	local function nextPattern(): number
 		local pick = rng:NextInteger(1, #ERASE_PATTERNS)
@@ -1326,18 +1367,22 @@ Transitions.TimeErase = function(ctx: Context)
 		last = pick
 		return pick
 	end
-	-- A faint pink cast creeps over the card between flashes.
-	local cast = fill(ctx.fx, "Cast", ERASE_COLORS[2], 1, 1)
-	local total = config.flashes * (config.flashSeconds + config.gapSeconds)
-	tween(cast, total, { BackgroundTransparency = 0.6 }, Enum.EasingStyle.Sine)
+	-- Quick bursts over the card: shoot in, hang, rush out.
 	for _ = 1, config.flashes do
-		eraseFlash(ctx, ctx.fx, 3, nextPattern(), config.flashSeconds)
-		task.wait(config.gapSeconds * rng:NextNumber(0.6, 1.4))
+		local frames, drawing = eraseBurst(ctx, ctx.fx, 3, ERASE_PATTERNS[nextPattern()](rows, rng))
+		task.wait(drawing + config.holdSeconds)
+		eraseExit(ctx, frames, config.shootSeconds * 1.5)
+		task.wait(config.gapSeconds)
 	end
+	-- The flood: over everything, so the title can appear under it.
+	local frames, drawing = eraseBurst(ctx, ctx.gui, 80, eraseFlood(rows, rng))
+	task.wait(drawing + config.holdSeconds)
 	-- Erased: the moment is skipped and the title is simply there.
 	ctx.card.Visible = false
 	ctx.impact()
-	eraseFlash(ctx, ctx.gui, 80, nextPattern(), config.revealSeconds)
+	eraseExit(ctx, frames, config.revealSeconds)
+	task.wait(config.revealSeconds)
+	cleanup(frames :: { any })
 end
 
 -- Kira: the screen shakes, then a pixel fireball and the explosion sound blow

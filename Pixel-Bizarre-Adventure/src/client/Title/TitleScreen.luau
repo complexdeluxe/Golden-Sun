@@ -12,8 +12,8 @@
 --   5. BIZARRE ADVENTURE, its purple trails and the star: held off screen,
 --      then flies in from the right a little low, overshoots upward and
 --      settles into place (CONFIG.intro). Once it lands only the star moves,
---      rocking slowly side to side (CONFIG.rock). Hovering the logo grows
---      the whole logo (CONFIG.logo.hoverScale).
+--      rocking slowly side to side (CONFIG.rock). It rests a little higher
+--      than in the art, closer under PIXEL'S (CONFIG.logo.bizarreLift).
 --   6. menu         CHARACTER SELECT / SERVER SELECT / SETTINGS image buttons,
 --                   growing while hovered
 --   7. version text (bottom right, empty until there is one to show)
@@ -108,9 +108,9 @@ TitleScreen.CONFIG = {
 		scale = 1.5,
 		centerX = 320,
 		top = 40,
-		-- The whole logo grows to this while the mouse is over it.
-		hoverScale = 1.15,
-		hoverSeconds = 0.18,
+		-- BIZARRE ADVENTURE (with its trails and the star) sits this many
+		-- canvas pixels higher than in the art, tucked closer under PIXEL'S.
+		bizarreLift = 8,
 	},
 
 	-- BIZARRE ADVENTURE, the trails and the star stay off screen to the right
@@ -122,8 +122,8 @@ TitleScreen.CONFIG = {
 		flySeconds = 1,
 		settleSeconds = 0.5,
 		fromOffsetX = 560,
-		lowY = 50,
-		overshootY = -20,
+		lowY = 25,
+		overshootY = -10,
 	},
 
 	-- Once landed, the star rocks between +degrees and -degrees; one swing
@@ -344,7 +344,8 @@ export type Logo = { holder: Frame, scale: UIScale, pixels: GuiObject, bizarre: 
 
 -- PIXEL'S and the flying group share one rectangle so they line up exactly
 -- when the group is at rest. Both sit in `holder`, which is anchored at the
--- logo's middle so its UIScale grows the whole logo in place on hover.
+-- logo's middle. `top` is where the flying group rests (lifted by
+-- CONFIG.logo.bizarreLift).
 local function buildLogo(parent: Frame): Logo
 	local logo = TitleScreen.CONFIG.logo
 	local width, height = LOGO_WIDTH * logo.scale, LOGO_HEIGHT * logo.scale
@@ -356,14 +357,14 @@ local function buildLogo(parent: Frame): Logo
 	holderScale.Parent = holder
 	parent = holder
 	local left = 0
-	local top = 0
+	local top = -logo.bizarreLift
 
 	local pixelsId = TitleScreen.imageFor("logoPixels")
 	local pixels: GuiObject
 	if pixelsId then
-		pixels = PixelUi.image(parent, "LogoPixels", left, top, width, height, pixelsId)
+		pixels = PixelUi.image(parent, "LogoPixels", left, 0, width, height, pixelsId)
 	else
-		pixels = outlined(parent, "LogoPixels", left, top, width, math.floor(height * 0.36), "PIXEL'S", 40, Color3.fromHex("#f7a8e0"))
+		pixels = outlined(parent, "LogoPixels", left, 0, width, math.floor(height * 0.36), "PIXEL'S", 40, Color3.fromHex("#f7a8e0"))
 	end
 	pixels.ZIndex = 4
 
@@ -533,16 +534,6 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	logo.bizarre.Visible = false
 	local menuButtons = buildMenu(menuLayer)
 	local hoverStops: { () -> () } = {}
-	-- The whole logo grows while hovered.
-	do
-		local info = TweenInfo.new(config.logo.hoverSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		logo.holder.MouseEnter:Connect(function()
-			TweenService:Create(logo.scale, info, { Scale = config.logo.hoverScale }):Play()
-		end)
-		logo.holder.MouseLeave:Connect(function()
-			TweenService:Create(logo.scale, info, { Scale = 1 }):Play()
-		end)
-	end
 	-- Menu buttons grow while hovered (the highlight swap is below).
 	for _, button in menuButtons do
 		table.insert(hoverStops, MenuMotion.hover(button.image))
