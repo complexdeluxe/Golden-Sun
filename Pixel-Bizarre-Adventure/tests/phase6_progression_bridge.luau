@@ -127,7 +127,7 @@ local hamon = { 1, 2, 3, 4, 5 }
 for act, part in hamon do
 	for index = 1, 11 do
 		assert(view.scene.kind == "ActMap" and view.scene.map.act == act and view.scene.map.part == part)
-		assert(#view.scene.map.nodes <= 3)
+		assert(#view.scene.map.nodes == 11)
 		local result, node = fight(MAIN, view, false)
 		if index == 11 then assert(node == "Castle") end
 		if act == 1 and node == "D1" then

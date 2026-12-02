@@ -10,6 +10,9 @@ local Save = require("../Contracts/SaveTypes")
 local Starter = require("../Data/CampaignStarter")
 local ActBattle = require("./CampaignActBattle")
 local Progression = require("./CampaignProgression")
+local Stats = require("./CharacterStats")
+local Companions = require("../Data/CompanionCatalog")
+local Encounters = require("../Data/ActOneEncounters")
 
 export type Profile = {
 	version: number,
@@ -20,6 +23,11 @@ export type Profile = {
 	belt: { [string]: string },
 	actOne: ActBattle.Progress,
 	progression: Progression.Saved,
+	-- Companion ids in party slot order (at most Companions.PartySlots). Nil
+	-- until the player first sets the party: the story recruit then fights.
+	party: { string }?,
+	-- Stat points spent (CharacterStats).
+	stats: Stats.Spent,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -82,6 +90,7 @@ function Profile.decode(value: unknown): Profile?
 		return {
 			version = 1, yen = Starter.StartingYen, stock = { ["training-wraps"] = 1, ["tonio-water"] = 2, ["med-kit"] = 1 },
 			gear = {}, belt = {}, actOne = { clears = {}, recruited = false }, progression = { clears = {} },
+			party = nil, stats = Stats.empty(),
 		}
 	end
 	if type(value) ~= "table" then return nil end
@@ -120,7 +129,53 @@ function Profile.decode(value: unknown): Profile?
 		equipped[id] = true
 	end
 
-	return { version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne, progression = progression }
+	local party: { string }? = nil
+	if raw.party ~= nil then
+		party = {}
+		if type(raw.party) ~= "table" then return nil end
+		for index, id in raw.party :: { [unknown]: unknown } do
+			if type(index) ~= "number" or type(id) ~= "string" or not Companions.ById[id] or table.find(party :: { string }, id) then return nil end
+			(party :: { string })[index] = id
+		end
+		local count = #(party :: { string })
+		if count > Companions.PartySlots then return nil end
+		for index in party :: { string } do if index > count then return nil end end
+	end
+	local stats = Stats.decode(raw.stats)
+	if not stats then return nil end
+
+	return {
+		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
+		progression = progression, party = party, stats = stats,
+	}
+end
+
+-- Companion ids this profile owns, in catalog order.
+function Profile.ownedCompanions(profile: Profile, tutorial: Save.Profile): { string }
+	local owned: { string } = {}
+	local recruit = if tutorial.origin then Encounters.Routes[tutorial.origin].recruit.companionId else nil
+	for _, companion in Companions.List do
+		local has = (companion.source == "Test" and Companions.GrantTestCompanions)
+			or (companion.source == "Tutorial" and tutorial.tutorialCompleted)
+			or (companion.source == "Story" and profile.actOne.recruited and companion.id == recruit)
+		if has then table.insert(owned, companion.id) end
+	end
+	return owned
+end
+
+-- The party in slot order, keeping only companions the profile still owns.
+function Profile.partyMembers(profile: Profile, tutorial: Save.Profile): { string }
+	local owned = Profile.ownedCompanions(profile, tutorial)
+	local members: { string } = {}
+	local chosen = profile.party
+	if chosen == nil then
+		local recruit = if tutorial.origin and profile.actOne.recruited then Encounters.Routes[tutorial.origin].recruit.companionId else nil
+		chosen = if recruit then { recruit } else {}
+	end
+	for _, id in chosen :: { string } do
+		if table.find(owned, id) then table.insert(members, id) end
+	end
+	return members
 end
 
 function Profile.level(profile: Profile): number
@@ -208,7 +263,7 @@ function Profile.scene(profile: Profile, tutorial: Save.Profile, destination: De
 end
 
 function Profile.update(
-	profile: Profile, request: Remote.CampaignActionRequest
+	profile: Profile, request: Remote.CampaignActionRequest, tutorial: Save.Profile?
 ): (Profile?, Remote.CampaignErrorCode?, string?)
 	local updated = table.clone(profile)
 	if request.kind == "CommitAppearance" then
@@ -252,6 +307,29 @@ function Profile.update(
 		end
 		updated.belt = table.clone(profile.belt)
 		updated.belt[slot] = id
+	elseif request.kind == "SetParty" then
+		local ids = request.companionIds
+		if type(ids) ~= "table" or #ids > Companions.PartySlots then
+			return nil, "InvalidRequest", `Pick up to {Companions.PartySlots} companions.`
+		end
+		local owned = if tutorial then Profile.ownedCompanions(profile, tutorial) else {}
+		local party: { string } = {}
+		for _, id in ids do
+			if type(id) ~= "string" or not table.find(owned, id) then return nil, "IllegalAction", "Pick companions you have." end
+			if table.find(party, id) then return nil, "IllegalAction", "A companion can only take one slot." end
+			table.insert(party, id)
+		end
+		updated.party = party
+	elseif request.kind == "SpendStatPoints" then
+		local stat, amount = request.stat, request.amount
+		if not Stats.isStat(stat) or not integer(amount, 1, Stats.Cap) then return nil, "InvalidRequest", "Pick a stat and an amount." end
+		if amount > Stats.unspent(Profile.level(profile), profile.stats) then return nil, "IllegalAction", "Not enough stat points." end
+		if (profile.stats[stat] or 0) + amount > Stats.Cap then return nil, "IllegalAction", `{stat} is capped at {Stats.Cap}.` end
+		updated.stats = table.clone(profile.stats)
+		updated.stats[stat] = (profile.stats[stat] or 0) + amount
+	elseif request.kind == "ResetStatPoints" then
+		if Stats.total(profile.stats) == 0 then return nil, "IllegalAction", "No points to take back." end
+		updated.stats = Stats.empty()
 	else
 		return nil, "IllegalAction", "This action does not update the profile."
 	end

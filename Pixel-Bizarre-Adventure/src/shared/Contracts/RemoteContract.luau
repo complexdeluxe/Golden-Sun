@@ -101,11 +101,16 @@ export type CampaignActionRequest = {
 } & (
 	{ read kind: "CommitAppearance", read appearance: Appearance.Appearance }
 	| { read kind: "Navigate", read destination: "Hub" | "ActMap" }
+	-- Opens the campaign map on a story Part picked in the Part carousel.
+	| { read kind: "OpenPart", read part: number }
 	| { read kind: "PurchaseOffer", read offerId: Hub.ShopOfferId, read quantity: number }
 	| { read kind: "SetGearSlot", read slot: Inventory.GearSlot, read entryId: Inventory.EntryId? }
 	| { read kind: "SetBeltSlot", read index: number, read entryId: Inventory.EntryId? }
 	| { read kind: "StartNode", read nodeId: Map.NodeId, read playOptionId: Map.PlayOptionId }
 	| { read kind: "RecruitCompanion", read offerId: string }
+	| { read kind: "SetParty", read companionIds: { string } }
+	| { read kind: "SpendStatPoints", read stat: Hub.StatId, read amount: number }
+	| { read kind: "ResetStatPoints" }
 )
 
 export type CampaignErrorCode = "InvalidRequest" | "NotReady" | "SaveUnavailable" | "ProfileLocked"
