@@ -11,6 +11,7 @@
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.MenuKit)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
+local MenuMotion = require(script.Parent.MenuMotion)
 
 local Colors = MenuKit.Colors
 
@@ -99,7 +100,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	toggle("Menacing", 103, "menacingFx")
 
 	-- Title layers.
-	rowTitle("Title", 140, "TITLE BG SCROLL & STAR SPIN")
+	rowTitle("Title", 140, "TITLE BG SCROLL & STAR SPIN", "Off: the logo star rocks gently")
 	local scroll = MenuKit.button(card, "Scroll", 280, 137, 70, 21, "", nil, MenuKit.TINY)
 	local spin = MenuKit.button(card, "Spin", 354, 137, 70, 21, "", nil, MenuKit.TINY)
 	MenuKit.divider(card, 14, 170, 410)
@@ -122,6 +123,13 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	local status = MenuKit.label(root, "Status", 120, 322, 250, 26, "", MenuKit.TINY, Colors.Muted, Enum.TextXAlignment.Center)
 	local reset = MenuKit.button(root, "Reset", 376, 322, 120, 26, "RESET DEFAULTS")
 	local apply = MenuKit.button(root, "Apply", 506, 322, 118, 26, "APPLY & SAVE", "Primary", MenuKit.TEXT)
+	local stopBackHover = MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject })
+
+	-- Opening: both panels rise from the bottom; BACK, RESET and APPLY fade in.
+	MenuMotion.slideIn({ categories, card }, MenuMotion.CONFIG.slideDistance, 0.05, 0.1)
+	for _, item in { back.frame, reset.frame, apply.frame, status } :: { GuiObject } do
+		MenuMotion.fadeIn(item, nil, 0.15)
+	end
 
 	local function differs(): boolean
 		for key, value in draft :: any do
@@ -221,6 +229,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		root = root,
 		destroy = function()
 			closed = true
+			stopBackHover()
 			for _, connection in connections do
 				connection:Disconnect()
 			end

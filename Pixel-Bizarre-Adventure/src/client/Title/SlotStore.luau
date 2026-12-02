@@ -46,7 +46,7 @@ local SlotStore = {}
 SlotStore.OPEN_SLOTS = 3
 SlotStore.MAX_SLOTS = 6
 SlotStore.MIN_AGE = 15
-SlotStore.MAX_AGE = 20
+SlotStore.MAX_AGE = 25
 SlotStore.NAME_MAX = CharacterName.MAX
 
 export type Store = {

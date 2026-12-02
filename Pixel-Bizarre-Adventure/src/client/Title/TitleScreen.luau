@@ -9,16 +9,22 @@
 --   2. dots         dot_tile.png 96 x 96, always scrolling upward
 --   3. characters   characters.png lineup, full screen
 --   4. PIXEL'S      top half of the logo, shown at once
---   5. BIZARRE ADVENTURE, its purple trails and the star: slides in from the
---      right CONFIG.intro.delaySeconds later, then sways left/right and bobs
---   6. menu         CHARACTER SELECT / SERVER SELECT / SETTINGS image buttons
+--   5. BIZARRE ADVENTURE, its purple trails and the star: held off screen,
+--      then flies in from the right a little low, overshoots upward and
+--      settles into place (CONFIG.intro). Once it lands only the star moves,
+--      rocking slowly side to side (CONFIG.rock). Hovering the logo grows
+--      the whole logo (CONFIG.logo.hoverScale).
+--   6. menu         CHARACTER SELECT / SERVER SELECT / SETTINGS image buttons,
+--                   growing while hovered
 --   7. version text (bottom right, empty until there is one to show)
--- The logo and menu are the full mockup scaled by CONFIG.menuScale (0.75).
+-- The logo is the full mockup scaled by CONFIG.menuScale (0.75); the menu
+-- buttons are CONFIG.buttonScale.
 --
 -- CHARACTER SELECT opens the save slots (SlotSelect); an empty slot opens the
 -- Creator (CharacterCreator). SERVER SELECT opens ServerSelect and SETTINGS
--- opens SettingsScreen. The dot scroll and star spin follow the player's
--- Title BG Scroll & Star Spin settings. TitleScreen.show(playerGui) yields until a
+-- opens SettingsScreen. Each page darkens the screen and slides in (see
+-- MenuMotion). The dot scroll follows the player's Title BG Scroll setting;
+-- Star Spin turns the star's rocking into a full spin. TitleScreen.show(playerGui) yields until a
 -- character is picked or created, fades out, removes everything it made and
 -- returns that slot.
 --
@@ -39,6 +45,7 @@ local CharacterCreator = require(script.Parent.CharacterCreator)
 local ServerSelect = require(script.Parent.ServerSelect)
 local SettingsScreen = require(script.Parent.SettingsScreen)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
+local MenuMotion = require(script.Parent.MenuMotion)
 
 local TitleScreen = {}
 
@@ -67,7 +74,9 @@ TitleScreen.CONFIG = {
 	-- UNSET to fall back to the AssetManifest key or the local fallback.
 	images = {
 		background = "rbxassetid://79611232855164", -- bg_gradient.png 640 x 360
-		dots = "rbxassetid://94222642932335", -- dot_tile.png 96 x 96
+		-- dot_tile_v2.png 96 x 96: the star cut in half at the tile's left edge
+		-- now wraps round to the right edge, so the tiling has no half stars.
+		dots = "rbxassetid://71056378606108",
 		characters = "rbxassetid://88367291269890", -- characters.png 640 x 360
 		logoPixels = "rbxassetid://102395087720303", -- logo_pixels.png 220 x 96 (PIXEL'S only)
 		logoBizarre = "rbxassetid://126643532593785", -- logo_bizarre.png 220 x 96 (trails + BIZARRE ADVENTURE)
@@ -82,8 +91,10 @@ TitleScreen.CONFIG = {
 		btnBlankHighlighted = "rbxassetid://81172960681348",
 	} :: { [Layer]: string },
 
-	-- The logo and menu at 75% of the full-screen mockup.
+	-- The logo at 75% of the full-screen mockup; the menu buttons 25% bigger
+	-- than that.
 	menuScale = 0.75,
+	buttonScale = 0.9375,
 
 	dots = {
 		-- Canvas pixels per second. Positive scrolls upward.
@@ -97,29 +108,35 @@ TitleScreen.CONFIG = {
 		scale = 1.5,
 		centerX = 320,
 		top = 40,
+		-- The whole logo grows to this while the mouse is over it.
+		hoverScale = 1.15,
+		hoverSeconds = 0.18,
 	},
 
+	-- BIZARRE ADVENTURE, the trails and the star stay off screen to the right
+	-- for delaySeconds, fly in over flySeconds ending at their exact x but
+	-- `overshootY` canvas pixels too high (they start `lowY` too low), then
+	-- settle into place over settleSeconds: in place 3 s after the title shows.
 	intro = {
-		-- PIXEL'S shows at once; the rest slides in from the right this much later.
-		delaySeconds = 1,
-		slideSeconds = 0.9,
-		fromOffsetX = 480,
+		delaySeconds = 1.5,
+		flySeconds = 1,
+		settleSeconds = 0.5,
+		fromOffsetX = 560,
+		lowY = 50,
+		overshootY = -20,
 	},
 
-	-- After the slide: left/right sway and up/down bob of BIZARRE ADVENTURE,
-	-- the trails and the star. Travel is the full distance from one end to
-	-- the other in canvas pixels; seconds is one leg (right, or left).
-	-- Half the earlier travel (45 / 15) at half the speed (2 / 4 seconds).
-	sway = {
-		xTravel = 22.5,
-		xSeconds = 4,
-		yTravel = 7.5,
-		ySeconds = 8,
+	-- Once landed, the star rocks between +degrees and -degrees; one swing
+	-- from one side to the other takes swingSeconds. At 1.2x its old size
+	-- the star keeps the trails' ends covered up to about 7 degrees.
+	rock = {
+		degrees = 7,
+		swingSeconds = 5,
 	},
 
 	star = {
 		visible = true,
-		-- Held still for now so the sway can be judged on its own.
+		-- The player's Star Spin setting: a full spin instead of the rock.
 		spin = false,
 		degreesPerSecond = 90,
 		-- 0 spins smoothly; 15 turns it in 15 degree steps.
@@ -127,10 +144,13 @@ TitleScreen.CONFIG = {
 		-- Centre on the trails' left end, in logo art pixels.
 		logoAnchorX = 30,
 		logoAnchorY = 56,
+		-- Drawn this much bigger than the art so the trails' ends stay hidden
+		-- under it while it rocks.
+		scale = 1.2,
 	},
 
 	menu = {
-		top = 200,
+		top = 196,
 		-- Distance between button tops, before scaling (mockup: 36).
 		spacing = 36,
 	},
@@ -171,6 +191,8 @@ local LOGO_WIDTH, LOGO_HEIGHT = 220, 96
 local STAR_SIZE = 72
 local BUTTON_WIDTH, BUTTON_HEIGHT = 260, 30
 local TOAST_SECONDS = 3
+-- Menu keys are ignored this long after the opening stops covering the title.
+local HOLD_GRACE = 0.3
 -- How far past the safe area the closing fade reaches, in screen pixels.
 local FADE_BLEED = 400
 
@@ -213,15 +235,27 @@ function TitleScreen.assetIds(): { string }
 	return ids
 end
 
--- Star rotation after `elapsed` seconds, snapped to stepDegrees when set.
--- `spin` overrides CONFIG.star.spin (the player's Star Spin setting).
+-- Seconds from the title showing until the logo has landed and settled.
+function TitleScreen.landedAt(): number
+	local intro = TitleScreen.CONFIG.intro
+	return intro.delaySeconds + intro.flySeconds + intro.settleSeconds
+end
+
+-- Star rotation `elapsed` seconds after the title showed: still until the
+-- logo lands, then a slow rock (CONFIG.rock), or a full spin when `spin`
+-- (the player's Star Spin setting, default CONFIG.star.spin) is on.
 function TitleScreen.starRotation(elapsed: number, spin: boolean?): number
 	local star = TitleScreen.CONFIG.star
 	local spinning = if spin == nil then star.spin else spin
-	if not spinning then
+	local since = elapsed - TitleScreen.landedAt()
+	if since <= 0 then
 		return 0
 	end
-	local angle = (elapsed * star.degreesPerSecond) % 360
+	if not spinning then
+		local rock = TitleScreen.CONFIG.rock
+		return rock.degrees * math.sin(math.pi * since / rock.swingSeconds)
+	end
+	local angle = (since * star.degreesPerSecond) % 360
 	if star.stepDegrees > 0 then
 		angle = math.floor(angle / star.stepDegrees) * star.stepDegrees
 	end
@@ -237,23 +271,28 @@ function TitleScreen.dotOffset(elapsed: number): number
 end
 
 -- Where BIZARRE ADVENTURE sits relative to its resting place after `elapsed`
--- seconds on the title: hidden (nil) before the delay, sliding in with an
--- eased overshoot, then swaying and bobbing. Whole canvas pixels.
+-- seconds on the title: hidden (nil) before the delay; flying in from the
+-- right, starting low and ending at its exact x but a little high; then
+-- settling down into place, where it stays. Canvas pixels, not rounded, so
+-- the flight is smooth.
 function TitleScreen.logoOffset(elapsed: number): (number?, number)
 	local intro = TitleScreen.CONFIG.intro
-	local sway = TitleScreen.CONFIG.sway
 	if elapsed < intro.delaySeconds then
 		return nil, 0
 	end
-	local sliding = elapsed - intro.delaySeconds
-	if sliding < intro.slideSeconds then
-		local eased = TweenService:GetValue(sliding / intro.slideSeconds, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-		return math.round(intro.fromOffsetX * (1 - eased)), 0
+	local flying = elapsed - intro.delaySeconds
+	if flying < intro.flySeconds then
+		local t = flying / intro.flySeconds
+		local eased = TweenService:GetValue(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+		local rise = TweenService:GetValue(t, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+		return intro.fromOffsetX * (1 - eased), intro.lowY + (intro.overshootY - intro.lowY) * rise
 	end
-	local t = sliding - intro.slideSeconds
-	local x = sway.xTravel / 2 * math.sin(math.pi * t / sway.xSeconds)
-	local y = sway.yTravel / 2 * math.sin(math.pi * t / sway.ySeconds)
-	return math.round(x), math.round(y)
+	local settling = flying - intro.flySeconds
+	if settling < intro.settleSeconds then
+		local eased = TweenService:GetValue(settling / intro.settleSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+		return 0, intro.overshootY * (1 - eased)
+	end
+	return 0, 0
 end
 
 local function buildBackground(canvas: Frame)
@@ -301,15 +340,23 @@ local function outlined(parent: Instance, name: string, x: number, y: number, w:
 	return label
 end
 
-export type Logo = { pixels: GuiObject, bizarre: Frame, star: ImageLabel?, left: number, top: number }
+export type Logo = { holder: Frame, scale: UIScale, pixels: GuiObject, bizarre: Frame, star: ImageLabel?, left: number, top: number }
 
--- PIXEL'S and the sliding group share one rectangle so they line up exactly
--- when the group is at rest.
+-- PIXEL'S and the flying group share one rectangle so they line up exactly
+-- when the group is at rest. Both sit in `holder`, which is anchored at the
+-- logo's middle so its UIScale grows the whole logo in place on hover.
 local function buildLogo(parent: Frame): Logo
 	local logo = TitleScreen.CONFIG.logo
 	local width, height = LOGO_WIDTH * logo.scale, LOGO_HEIGHT * logo.scale
-	local left = math.round(logo.centerX - width / 2)
-	local top = logo.top
+	local holder = PixelUi.frame(parent, "Logo", 0, 0, width, height)
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromOffset(logo.centerX, logo.top + height / 2)
+	holder.ZIndex = 4
+	local holderScale = Instance.new("UIScale")
+	holderScale.Parent = holder
+	parent = holder
+	local left = 0
+	local top = 0
 
 	local pixelsId = TitleScreen.imageFor("logoPixels")
 	local pixels: GuiObject
@@ -334,19 +381,19 @@ local function buildLogo(parent: Frame): Logo
 	local starId = TitleScreen.imageFor("star")
 	local star: ImageLabel? = nil
 	if starConfig.visible and starId then
-		local size = STAR_SIZE * logo.scale
+		local size = STAR_SIZE * logo.scale * starConfig.scale
 		local cx, cy = starConfig.logoAnchorX * logo.scale, starConfig.logoAnchorY * logo.scale
 		local image = PixelUi.image(bizarre, "Star", math.round(cx - size / 2), math.round(cy - size / 2), size, size, starId)
 		image.ZIndex = 6
 		star = image
 	end
-	return { pixels = pixels, bizarre = bizarre, star = star, left = left, top = top }
+	return { holder = holder, scale = holderScale, pixels = pixels, bizarre = bizarre, star = star, left = left, top = top }
 end
 
 export type MenuButton = { id: MenuId, image: GuiButton, setHighlighted: (on: boolean) -> () }
 
 local function buildMenu(parent: Frame): { MenuButton }
-	local scale = TitleScreen.CONFIG.menuScale
+	local scale = TitleScreen.CONFIG.buttonScale
 	local w, h = BUTTON_WIDTH * scale, BUTTON_HEIGHT * scale
 	local x = (CANVAS_WIDTH - w) / 2
 	local buttons: { MenuButton } = {}
@@ -432,6 +479,8 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	local function isHeld(): boolean
 		return held ~= nil and held()
 	end
+	-- When the opening last covered the title (os.clock()).
+	local lastHeld = if isHeld() then os.clock() else -math.huge
 	local slots = store or SlotStore.new()
 
 	-- The art fills the whole screen, under the top bar and notch too.
@@ -462,15 +511,42 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 
 	-- Darkens the art behind Character Select and the Creator.
 	local shade = PixelUi.frame(art, "Shade", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, Color3.fromHex("#07040f"))
-	shade.BackgroundTransparency = 0.35
+	shade.BackgroundTransparency = 1
 	shade.ZIndex = 8
 	shade.Visible = false
+	-- Opening a page darkens the art first; the page's own veil follows.
+	local function setShade(on: boolean)
+		if on then
+			if not shade.Visible then
+				shade.Visible = true
+				shade.BackgroundTransparency = 1
+				MenuMotion.play(shade, MenuMotion.CONFIG.veilSeconds, { BackgroundTransparency = 0.35 }, Enum.EasingStyle.Linear)
+			end
+		else
+			shade.Visible = false
+		end
+	end
 
 	local menuLayer = PixelUi.frame(canvas, "Menu", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
 	menuLayer.ZIndex = 4
 	local logo = buildLogo(menuLayer)
 	logo.bizarre.Visible = false
 	local menuButtons = buildMenu(menuLayer)
+	local hoverStops: { () -> () } = {}
+	-- The whole logo grows while hovered.
+	do
+		local info = TweenInfo.new(config.logo.hoverSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		logo.holder.MouseEnter:Connect(function()
+			TweenService:Create(logo.scale, info, { Scale = config.logo.hoverScale }):Play()
+		end)
+		logo.holder.MouseLeave:Connect(function()
+			TweenService:Create(logo.scale, info, { Scale = 1 }):Play()
+		end)
+	end
+	-- Menu buttons grow while hovered (the highlight swap is below).
+	for _, button in menuButtons do
+		table.insert(hoverStops, MenuMotion.hover(button.image))
+	end
 
 	local version = TitleUi.label(canvas, "Version", CANVAS_WIDTH - 210, CANVAS_HEIGHT - 18, 200, 14, config.versionText, TitleUi.SMALL, TitleUi.Colors.Dim, Enum.TextXAlignment.Right)
 	version.ZIndex = 7
@@ -549,7 +625,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		page = nil
 		pageKind = "Menu"
-		shade.Visible = false
+		setShade(false)
 		menuLayer.Visible = true
 		highlight(selected)
 	end
@@ -585,7 +661,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			old.destroy()
 		end
 		pageKind = "Slots"
-		shade.Visible = true
+		setShade(true)
 		menuLayer.Visible = false
 		page = SlotSelect.new(canvas, slots, {
 			play = finish,
@@ -601,7 +677,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			old.destroy()
 		end
 		pageKind = "Servers"
-		shade.Visible = true
+		setShade(true)
 		menuLayer.Visible = false
 		page = ServerSelect.new(canvas, { back = openMenu, toast = toast })
 	end
@@ -612,7 +688,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			old.destroy()
 		end
 		pageKind = "Settings"
-		shade.Visible = true
+		setShade(true)
 		menuLayer.Visible = false
 		page = SettingsScreen.new(canvas, { back = openMenu, toast = toast })
 	end
@@ -646,7 +722,9 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	table.insert(
 		connections,
 		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-			if processed or pageKind ~= "Menu" or isHeld() then
+			-- Also ignore the key that skipped the opening: it ends the hold in
+			-- this same input, so a Space skip must not open Character Select.
+			if processed or pageKind ~= "Menu" or isHeld() or os.clock() - lastHeld < HOLD_GRACE then
 				return
 			end
 			if UP_KEYS[input.KeyCode] then
@@ -671,6 +749,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		connections,
 		RunService.RenderStepped:Connect(function(dt: number)
 			if isHeld() then
+				lastHeld = os.clock()
 				return
 			end
 			elapsed += dt
@@ -696,6 +775,9 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 
 	for _, connection in connections do
 		connection:Disconnect()
+	end
+	for _, stop in hoverStops do
+		stop()
 	end
 	unwatchSettings()
 	local open = page

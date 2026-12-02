@@ -17,6 +17,7 @@
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.MenuKit)
 local TitleConnection = require(script.Parent.TitleConnection)
+local MenuMotion = require(script.Parent.MenuMotion)
 
 local Colors = MenuKit.Colors
 
@@ -158,6 +159,22 @@ function ServerSelect.new(canvas: Frame, callbacks: Callbacks): Page
 
 	local back = MenuKit.button(root, "Back", 16, 324, 96, 24, "< BACK", nil, MenuKit.TEXT)
 	local tip = MenuKit.label(root, "Tip", 124, 324, 500, 24, "", MenuKit.TINY, Colors.Muted)
+	local stopBackHover = MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject })
+
+	-- Opening: the server list and the selected-server panel rise from the
+	-- bottom, the filters, code box and top buttons drop in from the top, and
+	-- BACK and the tip fade in.
+	do
+		local config = MenuMotion.CONFIG
+		MenuMotion.slideIn({ list, detail }, config.slideDistance, 0.05, 0.1)
+		local fromTop: { GuiObject } = { quick.frame, refreshButton.frame, codeBox }
+		for _, f in filterButtons do
+			table.insert(fromTop, f.button.frame)
+		end
+		MenuMotion.slideIn(fromTop, -120, 0.1, 0.04)
+		MenuMotion.fadeIn(back.frame, nil, 0.15)
+		MenuMotion.fadeIn(tip, nil, 0.15)
+	end
 
 	local rowFrames: { Frame } = {}
 
@@ -271,6 +288,15 @@ function ServerSelect.new(canvas: Frame, callbacks: Callbacks): Page
 			statusLabel.ZIndex = 3
 			local press = PixelUi.button(row, "Press", 0, 0, 392, ROW_H, "")
 			press.ZIndex = 4
+			-- A dim yellow edge while hovered; the picked row keeps its gold.
+			if not isSelected then
+				press.MouseEnter:Connect(function()
+					row.BackgroundColor3 = MenuMotion.CONFIG.hoverEdge
+				end)
+				press.MouseLeave:Connect(function()
+					row.BackgroundColor3 = Colors.RowEdge
+				end)
+			end
 			press.Activated:Connect(function()
 				selectedId = entry.jobId
 				renderList()
@@ -425,6 +451,7 @@ function ServerSelect.new(canvas: Frame, callbacks: Callbacks): Page
 		root = root,
 		destroy = function()
 			closed = true
+			stopBackHover()
 			for _, connection in connections do
 				connection:Disconnect()
 			end

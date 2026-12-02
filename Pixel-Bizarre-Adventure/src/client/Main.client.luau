@@ -66,6 +66,7 @@ if not skipTitle then
 	local character = slot.character
 	if character then
 		options.appearance = character.appearance
+		options.origin = character.origin
 	end
 else
 	opening.stopTheme()

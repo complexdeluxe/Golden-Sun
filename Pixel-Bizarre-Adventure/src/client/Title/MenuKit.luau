@@ -6,10 +6,12 @@
 -- brackets and an optional purple header strip with a gold underline.
 -- Buttons come in four styles: Normal (violet), Gold (chosen tab or toggle),
 -- Primary (filled gold main action) and Muted (unavailable).
--- Screens put a top banner across the top with a gold star, a title and a
--- muted subtitle.
+-- Screens put a top banner across the top with a gold pixel star, a title
+-- and a muted subtitle. Buttons get a dim yellow edge while hovered; the
+-- page motion (slides, fades, hover growth) is in MenuMotion.
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local MenuMotion = require(script.Parent.MenuMotion)
 
 local MenuKit = {}
 
@@ -173,10 +175,14 @@ function MenuKit.button(
 	press.TextSize = size or MenuKit.SMALL
 	press.TextTruncate = Enum.TextTruncate.None
 	local current: ButtonStyle = style or "Normal"
+	local hovered = false
 	local function setStyle(next: ButtonStyle)
 		current = next
 		local look = STYLES[next]
-		outer.BackgroundColor3 = look.border
+		-- Hovered: a dim yellow edge. A chosen (Gold) or main (Primary)
+		-- button already has its brighter gold one.
+		local lit = hovered and (next == "Normal" or next == "Muted")
+		outer.BackgroundColor3 = if lit then MenuMotion.CONFIG.hoverEdge else look.border
 		fill.BackgroundColor3 = look.fill
 		press.TextColor3 = look.text
 		if starLabel then
@@ -184,6 +190,14 @@ function MenuKit.button(
 		end
 	end
 	setStyle(current)
+	press.MouseEnter:Connect(function()
+		hovered = true
+		setStyle(current)
+	end)
+	press.MouseLeave:Connect(function()
+		hovered = false
+		setStyle(current)
+	end)
 	return {
 		frame = outer,
 		button = press,
@@ -197,21 +211,23 @@ function MenuKit.button(
 	}
 end
 
--- The bar across the top of a menu screen: star, title and subtitle.
+-- The bar across the top of a menu screen: a pixel star, a title and a
+-- subtitle. It plays its entrance as it is made: the bar slides in, then
+-- the title comes out from behind the spinning star (MenuMotion.bannerIn).
 function MenuKit.banner(parent: Instance, title: string, subtitle: string): Frame
 	local bar = PixelUi.frame(parent, "Banner", -400, 0, 640 + 800, 34, Colors.Banner)
 	bar.BackgroundTransparency = 0.04
 	PixelUi.frame(bar, "Gold", 0, 34, 640 + 800, 2, Colors.Gold)
 	PixelUi.frame(bar, "Ink", 0, 36, 640 + 800, 1, Colors.Ink)
-	local star = PixelUi.label(bar, "Star", 400 + 8, 1, 28, 32, "★", Colors.Gold, Enum.TextXAlignment.Center)
-	star.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
-	star.TextSize = 30
-	local starStroke = Instance.new("UIStroke")
-	starStroke.Color = Colors.Ink
-	starStroke.Thickness = 1
-	starStroke.Parent = star
-	MenuKit.label(bar, "Title", 400 + 38, 3, 400, 18, title, MenuKit.TITLE, Colors.GoldHi)
-	MenuKit.label(bar, "Subtitle", 400 + 38, 21, 560, 10, subtitle, MenuKit.TINY, Colors.Muted)
+	local starX, starY = 400 + 22, 17
+	-- The text is clipped at the star's middle, so it slides out from behind it.
+	local clip = PixelUi.frame(bar, "TextClip", starX, 0, 640 + 800 - starX, 34)
+	clip.ClipsDescendants = true
+	local titleLabel = MenuKit.label(clip, "Title", 38 - 22, 3, 400, 18, title, MenuKit.TITLE, Colors.GoldHi)
+	local subtitleLabel = MenuKit.label(clip, "Subtitle", 38 - 22, 21, 560, 10, subtitle, MenuKit.TINY, Colors.Muted)
+	local star = MenuMotion.pixelStar(bar, "Star", starX, starY, 2)
+	star.ZIndex = 2
+	MenuMotion.bannerIn({ bar = bar, star = star, textClip = clip, texts = { titleLabel, subtitleLabel } })
 	return bar
 end
 
@@ -255,9 +271,11 @@ function MenuKit.slider(parent: Instance, name: string, x: number, y: number, w:
 end
 
 -- A dark veil over the title art, so menu screens read clearly.
+-- It fades in as it is made, so opening a page darkens the screen first.
 function MenuKit.veil(parent: Instance, transparency: number?): Frame
 	local veil = PixelUi.frame(parent, "Veil", -400, -400, 640 + 800, 360 + 800, Colors.Veil)
 	veil.BackgroundTransparency = transparency or 0.5
+	MenuMotion.veilIn(veil)
 	return veil
 end
 

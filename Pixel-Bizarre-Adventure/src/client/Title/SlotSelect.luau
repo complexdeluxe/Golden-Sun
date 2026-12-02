@@ -6,6 +6,10 @@
 -- open slot with no character shows "???"; a locked slot shows a padlock and
 -- offers the (stubbed) Robux unlock. Every piece is a plain frame or label so
 -- the final card art can be dropped in behind them later.
+--
+-- Opening the page: the cards slide up one after another (all three in
+-- 0.75 s), BACK and the arrows fade in. Cards, arrows and BACK grow while
+-- hovered and get the yellow outline.
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignUi = require(script.Parent.Parent.Campaign.CampaignUi)
@@ -14,6 +18,9 @@ local Bloodlines = require(script.Parent.Bloodlines)
 local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
+local MenuMotion = require(script.Parent.MenuMotion)
+
+local RunService = game:GetService("RunService")
 
 local Colors = MenuKit.Colors
 
@@ -22,6 +29,10 @@ local CARD_W, CARD_H = 172, 248
 local CARD_GAP = 16
 local CARD_TOP = 70
 local PORTRAIT_W, PORTRAIT_H = 152, 150
+-- The star pattern in an empty or locked portrait drifts down at this many
+-- canvas pixels per second (the title background's dots drift up).
+local STAR_FALL_SPEED = 10
+local STAR_STEP = 28
 
 export type Callbacks = {
 	-- A filled slot was picked: play that character.
@@ -115,9 +126,10 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		portraitStroke.Color = Colors.RowEdge
 		portraitStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		portraitStroke.Parent = portrait
-		-- Faint star pattern behind a locked slot's padlock.
-		local pattern = PixelUi.frame(portrait, "Pattern", 0, 0, PORTRAIT_W, PORTRAIT_H)
-		for row = 0, 5 do
+		-- Faint star pattern behind a locked slot's padlock, drifting down. Two
+		-- extra rows above repeat the pattern so it can loop.
+		local pattern = PixelUi.frame(portrait, "Pattern", 0, -2 * STAR_STEP, PORTRAIT_W, PORTRAIT_H + 2 * STAR_STEP)
+		for row = 0, 7 do
 			for column = 0, 5 do
 				local star = PixelUi.label(pattern, "Star", column * 28 + (row % 2) * 14 - 4, row * 28 - 4, 20, 20, "★", Colors.PanelMid, Enum.TextXAlignment.Center)
 				star.FontFace = Font.fromEnum(Enum.Font.SourceSansBold)
@@ -167,14 +179,13 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			rarity = nil,
 			hovered = false,
 		}
-		press.MouseEnter:Connect(function()
-			card.hovered = true
-			frame.BackgroundColor3 = Colors.Gold
-		end)
-		press.MouseLeave:Connect(function()
-			card.hovered = false
-			frame.BackgroundColor3 = Colors.Border
-		end)
+		table.insert(stops, MenuMotion.hover(frame, {
+			trigger = press :: GuiObject,
+			changed = function(hovered: boolean)
+				card.hovered = hovered
+				frame.BackgroundColor3 = if hovered then Colors.Gold else Colors.Border
+			end,
+		}))
 		cards[i] = card
 		table.insert(stops, RarityFx.emit(bloodlineName, root, function()
 			return card.rarity == "Bizarre" and card.frame.Visible
@@ -191,11 +202,48 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		stroke.Color = Colors.Ink
 		stroke.Thickness = 2
 		stroke.Parent = button
+		-- Grows and outlines yellow while hovered.
+		table.insert(stops, MenuMotion.hover(button, {
+			changed = function(hovered: boolean)
+				stroke.Color = if hovered then Colors.Gold else Colors.Ink
+			end,
+		}))
 		return button
 	end
 	local prev = arrow("Prev", left - 40, "◀")
 	local nextButton = arrow("Next", 640 - left + 10, "▶")
 	local back = MenuKit.button(root, "Back", 16, 326, 96, 24, "< BACK", nil, MenuKit.TEXT)
+	table.insert(stops, MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject }))
+
+	-- Opening: cards slide up one after another; BACK and the arrows fade in.
+	do
+		local sliding: { GuiObject } = {}
+		for _, card in cards do
+			table.insert(sliding, card.frame)
+		end
+		MenuMotion.slideIn(sliding, MenuMotion.CONFIG.slideDistance, 0.05)
+		local headers: { GuiObject } = {}
+		for _, card in cards do
+			table.insert(headers, card.header)
+		end
+		MenuMotion.slideIn(headers, MenuMotion.CONFIG.slideDistance, 0.05)
+		for _, item in { back.frame, prev, nextButton, pageTitle } :: { GuiObject } do
+			MenuMotion.fadeIn(item, nil, 0.15)
+		end
+	end
+
+	-- The portrait stars drift down and loop every two rows.
+	local fall = 0
+	local falling = RunService.RenderStepped:Connect(function(dt: number)
+		fall = (fall + dt * STAR_FALL_SPEED) % (2 * STAR_STEP)
+		local y = math.floor(fall) - 2 * STAR_STEP
+		for _, card in cards do
+			card.pattern.Position = UDim2.fromOffset(0, y)
+		end
+	end)
+	table.insert(stops, function()
+		falling:Disconnect()
+	end)
 
 	local function slotAt(i: number): SlotStore.Slot?
 		return store:get((page - 1) * PER_PAGE + i)

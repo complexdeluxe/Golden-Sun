@@ -21,6 +21,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local RemoteContract = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
+local SaveTypes = require(ReplicatedStorage.Shared.Contracts.SaveTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local CampaignConnection = require(script.Parent.CampaignConnection)
 local CampaignUi = require(script.Parent.CampaignUi)
@@ -64,6 +65,9 @@ export type Options = {
 	-- The look picked in the title screen's Character Creator. Committed once
 	-- if the server asks for the Creator, so the player isn't asked twice.
 	appearance: AppearanceTypes.Appearance?,
+	-- The Origin picked in that Creator, saved after the tutorial instead of
+	-- asking for it again.
+	origin: SaveTypes.Origin?,
 }
 
 function CampaignController.run(playerGui: Instance, options: Options?)
@@ -171,7 +175,7 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		local current = snapshot
 		local appearance = if current then current.character.appearance else nil
 		local sprites = if current then current.character.appearanceSprites else nil
-		local origin = TutorialFlow.run(battleGui, mode, appearance, sprites)
+		local origin = TutorialFlow.run(battleGui, mode, appearance, sprites, if options then options.origin else nil)
 		battleGui:ClearAllChildren()
 		battleGui.Enabled = false
 		campaignGui.Enabled = true

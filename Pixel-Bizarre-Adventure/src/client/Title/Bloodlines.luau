@@ -36,24 +36,35 @@ local Bloodlines = {}
 
 Bloodlines.TIERS = table.freeze({ "Bizarre", "Legendary", "Epic", "Rare", "Common" } :: { Rarity })
 
+-- TESTING: every tier is 20% so each one can be rolled and checked. The
+-- intended odds are in INTENDED_CHANCE; put them back before launch.
+Bloodlines.TESTING_EQUAL_ODDS = true
+local TEST_CHANCE = 20
+Bloodlines.INTENDED_CHANCE = table.freeze({ Bizarre = 1, Legendary = 5, Epic = 14, Rare = 30, Common = 50 })
+
+local function chanceFor(rarity: string): number
+	return if Bloodlines.TESTING_EQUAL_ODDS then TEST_CHANCE else (Bloodlines.INTENDED_CHANCE :: any)[rarity]
+end
+
 Bloodlines.RARITY = table.freeze({
 	Bizarre = {
 		label = "BIZARRE",
-		chance = 1,
+		chance = chanceFor("Bizarre"),
 		color = Color3.fromHex("#e843c8"),
 		gradient = { Color3.fromHex("#ff6fd8"), Color3.fromHex("#9b4dff") },
 		stroke = Color3.fromHex("#2a0b45"),
 		listed = true,
 	},
-	Legendary = { label = "LEGENDARY", chance = 5, color = Color3.fromHex("#f4ca4c"), listed = true },
-	Epic = { label = "EPIC", chance = 14, color = Color3.fromHex("#b06cff"), listed = true },
-	Rare = { label = "RARE", chance = 30, color = Color3.fromHex("#38d4ff"), listed = true },
-	Common = { label = "COMMON", chance = 50, color = Color3.fromHex("#b6a6d6"), listed = false },
+	Legendary = { label = "LEGENDARY", chance = chanceFor("Legendary"), color = Color3.fromHex("#f4ca4c"), listed = true },
+	Epic = { label = "EPIC", chance = chanceFor("Epic"), color = Color3.fromHex("#b06cff"), listed = true },
+	Rare = { label = "RARE", chance = chanceFor("Rare"), color = Color3.fromHex("#38d4ff"), listed = true },
+	Common = { label = "COMMON", chance = chanceFor("Common"), color = Color3.fromHex("#b6a6d6"), listed = false },
 } :: { [Rarity]: RarityStyle })
 
 local NAMES: { [Rarity]: { string } } = {
 	Bizarre = { "Joestar" },
-	Legendary = { "Brando", "Kira", "Valentine", "Higashikata", "Kujo", "Giovanna" },
+	-- Pucci: Enrico Pucci's family.
+	Legendary = { "Brando", "Kira", "Valentine", "Higashikata", "Kujo", "Giovanna", "Pucci" },
 	Epic = {
 		"Zeppeli",
 		"Speedwagon",

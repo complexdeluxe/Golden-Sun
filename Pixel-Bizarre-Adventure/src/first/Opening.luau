@@ -18,13 +18,17 @@
 --   Kars      Slice: his theme starts, 12 pixel slashes cut the screen in one
 --             of five patterns, the cuts turn see-through halfway, and it
 --             breaks apart on the theme's beat drop
---   DioPart3  TimeStop: Za Warudo; a pale ring spreads, colours invert, and
---             when time resumes the screen is gone
---   Diavolo   TimeErase: crimson pixel haze, afterimages, erased in strips
+--   DioPart3  TimeStop: Za Warudo; spheres of five colours spread out one
+--             after another, colours invert, and when time resumes the
+--             screen is gone and the spheres close back into the middle
+--   Diavolo   TimeErase: pink and purple flashes in random patterns, then
+--             the moment is erased and the title is there
 --   Kira      Explosion: the detonator clicks before his quote, then a pixel
 --             fireball blows the screen apart
 -- Everything drawn in a transition sits on a pixel grid (Pixels below): one
--- block is one native pixel of the 320 x 180 game screen.
+-- block is one native pixel of the 320 x 180 game screen. Screens that break
+-- (Part 1 Dio, Kars, Kira) fly apart in tilted pieces that turn, shrink and
+-- fade (CONFIG.shards).
 --
 -- Themes start partway into the song the first time (startAt), then the
 -- whole song loops with a crossfade. Their volume eases from full to 80%
@@ -190,16 +194,18 @@ Opening.CONFIG = {
 			},
 		},
 		DioPart3 = {
-			quote = "rbxassetid://125317518049723",
+			-- dio_part3_stand_power_full.mp3: the full line. The first upload
+			-- (125317518049723) was missing its opening words.
+			quote = "rbxassetid://114383595677518",
 			theme = "rbxassetid://101201903280423", -- theme_dio_full.mp3
 			startAt = 221,
 			loopFrom = 0.5,
 			fadeIn = 1,
 			effect = "TimeStop",
 			subtitles = {
-				{ 0.3, "Invincible!" },
-				{ 1.9, "Eternal youth and immortality! Hahaha!" },
-				{ 3.55, "Stand power!!" },
+				{ 0, "Invincible!" },
+				{ 1.2, "Eternal youth and immortality! Hahaha!" },
+				{ 4.4, "Stand power!!" },
 			},
 		},
 		Diavolo = {
@@ -216,7 +222,9 @@ Opening.CONFIG = {
 			},
 		},
 		Kira = {
-			quote = "rbxassetid://107568123014613",
+			-- kira_yattazo_clean.mp3: the line without the background audio of
+			-- the first upload (107568123014613).
+			quote = "rbxassetid://118100706049151",
 			beforeQuote = "Detonate",
 			-- theme_kira.mp3: Killer cut to 2:12 - 2:58, looped on its own. The full
 			-- song (97719476479267) and its 0:00 - 2:12 part (88593196965316) were
@@ -229,8 +237,8 @@ Opening.CONFIG = {
 			fadeIn = 0,
 			effect = "Explosion",
 			subtitles = {
-				{ 0, "I- I did it!" },
-				{ 2.05, "It activated!!" },
+				{ 0.25, "I- I did it!" },
+				{ 2.35, "It activated!!" },
 			},
 		},
 	} :: { [VillainId]: Villain },
@@ -253,6 +261,8 @@ Opening.CONFIG = {
 	freeze = {
 		-- Seconds into the freeze sound that the screen shatters.
 		shatterAt = 1.4,
+		-- "THE GOLDEN SUN PRESENTS" turns this ice blue as the screen freezes.
+		textColor = Color3.fromRGB(120, 190, 255),
 	},
 
 	slice = {
@@ -271,6 +281,40 @@ Opening.CONFIG = {
 		resumeAt = 1.6,
 		-- The sound fades out over this long once time resumes.
 		fadeOut = 0.5,
+		-- The spheres that spread from the middle when time stops, first to
+		-- last. Each starts `ringGap` seconds after the one before and takes
+		-- `spreadSeconds` to cover the screen, so they show as moving bands.
+		-- When time resumes they close back into the middle, last first.
+		rings = {
+			Color3.fromRGB(235, 245, 200),
+			Color3.fromRGB(230, 90, 210),
+			Color3.fromRGB(90, 215, 255),
+			Color3.fromRGB(150, 245, 120),
+			Color3.fromRGB(150, 90, 235),
+		},
+		ringGap = 0.09,
+		spreadSeconds = 0.5,
+		closeGap = 0.05,
+		closeSeconds = 0.3,
+	},
+
+	timeErase = {
+		-- Pink and purple flashes before time is erased: how many, how long
+		-- each shows, and the pause between them. Each flash is one of the
+		-- patterns in ERASE_PATTERNS, picked at random without repeats.
+		flashes = 5,
+		flashSeconds = 0.13,
+		gapSeconds = 0.05,
+		-- The last flash over the revealed title fades out over this long.
+		revealSeconds = 0.4,
+	},
+
+	-- How the pieces of a broken screen fly: each starts at a random tilt
+	-- and keeps turning slowly, shrinks to `shrinkTo` and fades out.
+	shards = {
+		tiltDegrees = 18,
+		spinDegrees = 50,
+		shrinkTo = 0.45,
 	},
 
 	-- Click, tap or a confirm key after loading skips to the title.
@@ -525,6 +569,8 @@ end
 type Disc = {
 	set: (radius: number) -> (),
 	transparency: (value: number) -> (),
+	-- Moves the disc's rows to another layer at another ZIndex.
+	move: (parent: Instance, z: number) -> (),
 	destroy: () -> (),
 }
 
@@ -551,8 +597,16 @@ local function newDisc(parent: Instance, pixels: Pixels, centre: Vector2, color:
 		end
 	end
 	disc.transparency = function(value: number)
+		transparency = value
 		for _, frame in rows do
 			frame.BackgroundTransparency = value
+		end
+	end
+	disc.move = function(newParent: Instance, newZ: number)
+		parent, z = newParent, newZ
+		for _, frame in rows do
+			frame.ZIndex = newZ
+			frame.Parent = newParent
 		end
 	end
 	disc.destroy = function()
@@ -658,41 +712,58 @@ local function cutCard(ctx: Context, columns: number, rows: number, z: number, d
 	return pieces
 end
 
--- Sends each piece flying from `origin` with gravity and a fade. Positions
--- stay on the block grid and pieces never rotate, so it reads as pixel art.
--- A long frame is capped so a hitch never skips the break.
+-- Sends each piece flying from `origin` with gravity, like bricks breaking
+-- off: every piece starts at its own random tilt and keeps turning slowly,
+-- shrinks and fades out (CONFIG.shards). Positions stay on the block grid.
+-- The shrink moves in sixteenths so each piece redraws its picture only a
+-- few times. A long frame is capped so a hitch never skips the break.
 local function scatter(ctx: Context, pieces: { CanvasGroup }, origin: Vector2, speed: number, seconds: number)
 	local rng = ctx.random
 	local snap = ctx.pixels.snap
+	local shards = Opening.CONFIG.shards
 	local motion = {}
 	for _, piece in pieces do
-		local corner = Vector2.new(piece.Position.X.Offset, piece.Position.Y.Offset)
-		local away = corner + piece.AbsoluteSize / 2 - origin
+		local size = Vector2.new(piece.Size.X.Offset, piece.Size.Y.Offset)
+		local centre = Vector2.new(piece.Position.X.Offset, piece.Position.Y.Offset) + size / 2
+		-- Turn about the middle of the piece.
+		piece.AnchorPoint = Vector2.new(0.5, 0.5)
+		piece.Position = UDim2.fromOffset(centre.X, centre.Y)
+		local scale = Instance.new("UIScale")
+		scale.Parent = piece
+		local away = centre - origin
 		local direction = if away.Magnitude > 1 then away.Unit else Vector2.new(rng:NextNumber(-1, 1), -1).Unit
+		local tilt = rng:NextNumber(-shards.tiltDegrees, shards.tiltDegrees)
+		piece.Rotation = tilt
 		table.insert(motion, {
 			piece = piece,
-			at = corner,
+			scale = scale,
+			at = centre,
+			tilt = tilt,
+			spin = rng:NextNumber(-shards.spinDegrees, shards.spinDegrees),
+			shrinkTo = shards.shrinkTo * rng:NextNumber(0.8, 1.2),
 			velocity = direction * speed * rng:NextNumber(0.6, 1.3) + Vector2.new(rng:NextNumber(-60, 60), rng:NextNumber(-220, -40)),
 		})
 	end
 	local gravity = ctx.size.Y * 2.4
 	local elapsed = 0
-	local lastFade = -1
 	while elapsed < seconds do
 		local dt = math.min(RunService.RenderStepped:Wait(), 1 / 30)
 		elapsed += dt
-		-- Fades in steps of a quarter, like a palette fade.
-		local fade = math.clamp((elapsed / seconds - 0.4) / 0.6, 0, 1)
-		fade = math.floor(fade * 4) / 4
+		local t = math.clamp(elapsed / seconds, 0, 1)
+		local fade = math.clamp((t - 0.35) / 0.65, 0, 1)
+		local shrink = TweenService:GetValue(t, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		for _, m in motion do
 			m.velocity += Vector2.new(0, gravity * dt)
 			m.at += m.velocity * dt
 			m.piece.Position = UDim2.fromOffset(snap(m.at.X), snap(m.at.Y))
-			if fade ~= lastFade then
-				m.piece.GroupTransparency = fade
+			m.piece.Rotation = m.tilt + m.spin * elapsed
+			local target = 1 - (1 - m.shrinkTo) * shrink
+			local stepped = math.floor(target * 16 + 0.5) / 16
+			if m.scale.Scale ~= stepped then
+				m.scale.Scale = stepped
 			end
+			m.piece.GroupTransparency = fade
 		end
-		lastFade = fade
 	end
 end
 
@@ -712,6 +783,29 @@ Transitions.Freeze = function(ctx: Context)
 
 	local ice = fill(fx, "Ice", iceColor, 1, 1)
 	tween(ice, shatterAt, { BackgroundTransparency = 0.5 }, Enum.EasingStyle.Sine)
+	-- "THE GOLDEN SUN PRESENTS" freezes blue with the screen.
+	local frozen = Opening.CONFIG.freeze.textColor
+	local function freezeText(root: Instance, seconds: number)
+		local presents = root:FindFirstChild("Presents", true)
+		if not presents then
+			return
+		end
+		local art = presents:FindFirstChild("Art")
+		if art and art:IsA("ImageLabel") then
+			if seconds > 0 then
+				tween(art, seconds, { ImageColor3 = frozen }, Enum.EasingStyle.Sine)
+			else
+				art.ImageColor3 = frozen
+			end
+		elseif presents:IsA("TextLabel") then
+			if seconds > 0 then
+				tween(presents, seconds, { TextColor3 = frozen }, Enum.EasingStyle.Sine)
+			else
+				presents.TextColor3 = frozen
+			end
+		end
+	end
+	freezeText(ctx.card, shatterAt * 0.6)
 
 	-- The shards the ice breaks into, made now and kept hidden. Every frost
 	-- block and crack is copied into the shards it lies over as it is drawn,
@@ -817,6 +911,9 @@ Transitions.Freeze = function(ctx: Context)
 	-- The shards already hold their ice: show them in place of the card.
 	for _, layer in layers do
 		ice:Clone().Parent = layer
+	end
+	for _, piece in pieces do
+		freezeText(piece, 0)
 	end
 	for _, piece in pieces do
 		piece.Visible = true
@@ -1007,9 +1104,11 @@ Transitions.Slice = function(ctx: Context)
 	cleanup(pieces)
 end
 
--- Part 3 Dio: Za Warudo. A pale pixel ring spreads from the middle and the
--- colours invert while time is stopped; when time resumes in the sound, the
--- screen is gone.
+-- Part 3 Dio: Za Warudo. Spheres of different colours spread from the
+-- middle one after another, so bands of colour sweep out over the screen,
+-- and the colours invert while time is stopped. When time resumes in the
+-- sound, the screen is gone and the spheres close back into the middle point,
+-- the last one first, uncovering the title (CONFIG.timeStop).
 Transitions.TimeStop = function(ctx: Context)
 	local card = ctx.card
 	local config = Opening.CONFIG.timeStop
@@ -1017,9 +1116,50 @@ Transitions.TimeStop = function(ctx: Context)
 	local sound = ctx.sfx("TimeStop")
 	local centre = ctx.size / 2
 	local big = ctx.size.Magnitude * 0.55
-	local ring = newDisc(ctx.fx, ctx.pixels, centre, Color3.fromRGB(230, 240, 200), 0, 5)
-	growDisc(ring, ctx.pixels.size, big, 0.5)
-	ring.destroy()
+	-- Chunkier blocks than the rest of the opening: five full-screen discs.
+	local chunky = newPixels(ctx.size, ctx.pixels.size * 2)
+	local colors = config.rings
+	local count = #colors
+
+	-- Runs `each(i, t)` every frame with each ring's progress (0..1) until
+	-- the last ring finishes. Ring i starts (order(i) - 1) * gap seconds in.
+	local function sweep(gap: number, seconds: number, order: (i: number) -> number, each: (i: number, t: number) -> ())
+		local from = os.clock()
+		while true do
+			local elapsed = os.clock() - from
+			local finished = true
+			for i = 1, count do
+				local t = math.clamp((elapsed - (order(i) - 1) * gap) / seconds, 0, 1)
+				if t < 1 then
+					finished = false
+				end
+				each(i, t)
+			end
+			if finished then
+				return
+			end
+			RunService.RenderStepped:Wait()
+		end
+	end
+
+	-- Time stops: each sphere spreads over the one before it.
+	local spreading: { Disc } = {}
+	for i, color in colors do
+		spreading[i] = newDisc(ctx.fx, chunky, centre, color, 0, 4 + i)
+	end
+	sweep(config.ringGap, config.spreadSeconds, function(i)
+		return i
+	end, function(i, t)
+		if t > 0 then
+			local eased = TweenService:GetValue(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			spreading[i].set(chunky.size + (big - chunky.size) * eased)
+		end
+	end)
+	-- Hidden while time is stopped; they come back to close.
+	for _, disc in spreading do
+		disc.transparency(1)
+	end
+
 	-- Inverted: the card goes pale and the text and sun go dark.
 	card.BackgroundColor3 = Color3.fromRGB(220, 230, 190)
 	for _, item in card:GetDescendants() do
@@ -1034,7 +1174,14 @@ Transitions.TimeStop = function(ctx: Context)
 	while os.clock() - started < config.resumeAt do
 		task.wait()
 	end
-	-- Resumed: the stopped moment is gone, closing as a pale flash.
+
+	-- Resumed: the stopped moment is gone. The spheres close back into the
+	-- middle over the title, the last to spread closing first.
+	local closing = spreading
+	for i, disc in closing do
+		disc.move(ctx.gui, 70 + i)
+		disc.transparency(0.15)
+	end
 	card.Visible = false
 	ctx.impact()
 	if sound then
@@ -1043,74 +1190,154 @@ Transitions.TimeStop = function(ctx: Context)
 			sound:Destroy()
 		end)
 	end
-	local flash = newDisc(ctx.gui, ctx.pixels, centre, WHITE, 0.2, 80)
-	growDisc(flash, big, ctx.pixels.size, 0.25)
-	flash.destroy()
+	sweep(config.closeGap, config.closeSeconds, function(i)
+		return count - i + 1
+	end, function(i, t)
+		local eased = TweenService:GetValue(t, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		local radius = big * (1 - eased)
+		if radius < chunky.size then
+			closing[i].transparency(1)
+		else
+			closing[i].set(radius)
+		end
+	end)
+	for _, disc in closing do
+		disc.destroy()
+	end
 end
 
--- Diavolo: the screen floods with a flickering crimson pixel haze and smears
--- into afterimages, then time is erased in strips and the title is there.
+-- Diavolo: King Crimson erases time. The screen flashes pink and purple a
+-- few times, each flash a different pattern (ERASE_PATTERNS, random order,
+-- no repeats), then the moment is gone and the title is there under one last
+-- flash that fades out (CONFIG.timeErase).
+local ERASE_COLORS = {
+	Color3.fromRGB(255, 110, 220),
+	Color3.fromRGB(215, 60, 205),
+	Color3.fromRGB(150, 40, 200),
+	Color3.fromRGB(95, 20, 150),
+	Color3.fromRGB(255, 180, 240),
+}
+
+-- Each pattern fills `layer` (a full-screen frame) with blocks on the
+-- pixel grid, in ERASE_COLORS. They use few frames so a flash costs nothing.
+local ERASE_PATTERNS: { (layer: Frame, ctx: Context) -> () } = {
+	-- Rays bursting from the middle over a purple wash.
+	function(layer, ctx)
+		local rng = ctx.random
+		fill(layer, "Wash", ERASE_COLORS[4], 0.25, 1)
+		local chunky = newPixels(ctx.size, ctx.pixels.size * 3)
+		local centre = ctx.size / 2
+		local count = 16
+		local turn = rng:NextNumber(0, math.pi * 2)
+		for i = 1, count do
+			local angle = turn + i / count * math.pi * 2
+			local to = centre + Vector2.new(math.cos(angle), math.sin(angle)) * ctx.size.Magnitude
+			chunky.line(layer, centre, to, ERASE_COLORS[if i % 2 == 0 then 1 else 3], 0, 2)
+		end
+	end,
+	-- Rings of squares closing in on the middle, alternating colours.
+	function(layer, ctx)
+		local size = ctx.pixels.size
+		local step = size * 6
+		local rings = math.ceil(math.max(ctx.size.X, ctx.size.Y) / 2 / step)
+		local centre = ctx.size / 2
+		for i = rings, 1, -1 do
+			local half = i * step
+			local x, y = ctx.pixels.snap(centre.X - half), ctx.pixels.snap(centre.Y - half)
+			block(layer, "Ring", x, y, half * 2, half * 2, ERASE_COLORS[(i % 4) + 1], 0.1, rings - i + 1)
+		end
+	end,
+	-- Torn horizontal bands, each slid sideways a little.
+	function(layer, ctx)
+		local rng = ctx.random
+		local size = ctx.pixels.size
+		local y = 0
+		while y < ctx.size.Y do
+			local h = size * rng:NextInteger(2, 9)
+			local shift = size * rng:NextInteger(-12, 12)
+			block(layer, "Band", shift, y, ctx.size.X, h, ERASE_COLORS[rng:NextInteger(1, #ERASE_COLORS)], rng:NextNumber(0, 0.35), 1)
+			y += h
+		end
+	end,
+	-- Tall bars, like the frame of a film strip skipping.
+	function(layer, ctx)
+		local rng = ctx.random
+		local size = ctx.pixels.size
+		fill(layer, "Wash", ERASE_COLORS[2], 0.3, 1)
+		local x = 0
+		local dark = false
+		while x < ctx.size.X do
+			local w = size * rng:NextInteger(3, 14)
+			if dark then
+				block(layer, "Bar", x, 0, w, ctx.size.Y, ERASE_COLORS[4], 0.05, 2)
+			end
+			dark = not dark
+			x += w
+		end
+	end,
+	-- Shattered panes of pink scattered over a deep purple wash.
+	function(layer, ctx)
+		local rng = ctx.random
+		local size = ctx.pixels.size
+		fill(layer, "Wash", ERASE_COLORS[4], 0.15, 1)
+		for _ = 1, 26 do
+			local w = size * rng:NextInteger(8, 40)
+			local h = size * rng:NextInteger(6, 26)
+			local x = ctx.pixels.snap(rng:NextNumber(-w / 2, ctx.size.X - w / 2))
+			local y = ctx.pixels.snap(rng:NextNumber(-h / 2, ctx.size.Y - h / 2))
+			block(layer, "Pane", x, y, w, h, ERASE_COLORS[rng:NextInteger(1, 3)], rng:NextNumber(0, 0.4), 2)
+		end
+	end,
+}
+Opening.ERASE_PATTERNS = ERASE_PATTERNS
+
+-- One flash: a pattern drawn into a CanvasGroup on `parent`, shown at once
+-- and faded out over `seconds`. Yields until it is gone.
+local function eraseFlash(ctx: Context, parent: Instance, z: number, pattern: number, seconds: number)
+	local group = Instance.new("CanvasGroup")
+	group.Name = "EraseFlash"
+	group.BackgroundTransparency = 1
+	group.BorderSizePixel = 0
+	group.Size = UDim2.fromScale(1, 1)
+	group.ZIndex = z
+	local layer = Instance.new("Frame")
+	layer.Name = "Pattern"
+	layer.BackgroundTransparency = 1
+	layer.Size = UDim2.fromScale(1, 1)
+	layer.Parent = group
+	ERASE_PATTERNS[pattern](layer, ctx)
+	group.Parent = parent
+	local fade = tween(group, seconds, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	fade.Completed:Wait()
+	group:Destroy()
+end
+
 Transitions.TimeErase = function(ctx: Context)
-	local px = ctx.pixels
 	local rng = ctx.random
+	local config = Opening.CONFIG.timeErase
 	ctx.sfx("TimeErase")
-	local cell = px.size * 15
-	local columns, rows = math.ceil(ctx.size.X / cell), math.ceil(ctx.size.Y / cell)
-	local haze: { Frame } = {}
-	local reds = { Color3.fromRGB(150, 0, 30), Color3.fromRGB(200, 20, 50), Color3.fromRGB(90, 0, 20), Color3.fromRGB(230, 60, 90) }
-	for row = 0, rows - 1 do
-		for column = 0, columns - 1 do
-			table.insert(haze, block(ctx.fx, "Haze", column * cell, row * cell, cell, cell, reds[rng:NextInteger(1, #reds)], 1, 1))
+	-- A random order with no pattern twice in a row.
+	local last = 0
+	local function nextPattern(): number
+		local pick = rng:NextInteger(1, #ERASE_PATTERNS)
+		if pick == last then
+			pick = pick % #ERASE_PATTERNS + 1
 		end
+		last = pick
+		return pick
 	end
-	-- Afterimages: copies of the sun and text drifting off in block steps.
-	local ghosts: { CanvasGroup } = {}
-	for i = 1, 3 do
-		local ghost = Instance.new("CanvasGroup")
-		ghost.Name = "Ghost"
-		ghost.BackgroundTransparency = 1
-		ghost.Size = UDim2.fromScale(1, 1)
-		ghost.ZIndex = 45 + i
-		ghost.GroupTransparency = 0.55 + i * 0.1
-		ghost.GroupColor3 = Color3.fromRGB(255, 80, 110)
-		local canvas = copyCanvas(ctx)
-		if canvas then
-			canvas.Parent = ghost
-		end
-		ghost.Parent = ctx.gui
-		table.insert(ghosts, ghost)
+	-- A faint pink cast creeps over the card between flashes.
+	local cast = fill(ctx.fx, "Cast", ERASE_COLORS[2], 1, 1)
+	local total = config.flashes * (config.flashSeconds + config.gapSeconds)
+	tween(cast, total, { BackgroundTransparency = 0.6 }, Enum.EasingStyle.Sine)
+	for _ = 1, config.flashes do
+		eraseFlash(ctx, ctx.fx, 3, nextPattern(), config.flashSeconds)
+		task.wait(config.gapSeconds * rng:NextNumber(0.6, 1.4))
 	end
-	local started = os.clock()
-	while os.clock() - started < 0.9 do
-		local t = (os.clock() - started) / 0.9
-		for _, h in haze do
-			h.BackgroundTransparency = math.clamp(1 - t * 0.8 + rng:NextNumber(-0.25, 0.25), 0.15, 1)
-		end
-		for i, ghost in ghosts do
-			ghost.Position = UDim2.fromOffset(px.snap(i * 18 * t), px.snap(-i * 6 * t))
-		end
-		task.wait(0.07)
-	end
-	cleanup(ghosts)
-	local pieces = cutCard(ctx, 12, 1, 60, function(piece)
-		fill(piece, "Wash", reds[rng:NextInteger(1, #reds)], 0.35, 2)
-	end)
+	-- Erased: the moment is skipped and the title is simply there.
 	ctx.card.Visible = false
 	ctx.impact()
-	-- Erased in a random order, each strip blinking out.
-	for i = #pieces, 2, -1 do
-		local j = rng:NextInteger(1, i)
-		pieces[i], pieces[j] = pieces[j], pieces[i]
-	end
-	for _, piece in pieces do
-		piece.GroupTransparency = 0.5
-		task.delay(0.05, function()
-			piece.Visible = false
-		end)
-		task.wait(0.04)
-	end
-	task.wait(0.1)
-	cleanup(pieces)
+	eraseFlash(ctx, ctx.gui, 80, nextPattern(), config.revealSeconds)
 end
 
 -- Kira: the screen shakes, then a pixel fireball and the explosion sound blow
