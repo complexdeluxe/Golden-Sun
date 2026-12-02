@@ -114,9 +114,11 @@ TitleScreen.CONFIG = {
 	},
 
 	-- BIZARRE ADVENTURE, the trails and the star stay off screen to the right
-	-- for delaySeconds, fly in over flySeconds ending at their exact x but
-	-- `overshootY` canvas pixels too high (they start `lowY` too low), then
-	-- settle into place over settleSeconds: in place 3 s after the title shows.
+	-- for delaySeconds, then fly in over flySeconds to their exact x. Up and
+	-- down they follow one smooth curve over flySeconds + settleSeconds:
+	-- starting `lowY` canvas pixels too low, rising to `overshootY` too high
+	-- and easing down into place without stopping at the top. In place 3 s
+	-- after the title shows.
 	intro = {
 		delaySeconds = 1.5,
 		flySeconds = 1,
@@ -270,29 +272,65 @@ function TitleScreen.dotOffset(elapsed: number): number
 	return -travel
 end
 
+-- The rise-and-settle curve: y(u) = (1 - u)^2 * (lowY + bend * u) for u in
+-- 0..1 starts at lowY and lands at 0 with no speed. `bend` is picked so its
+-- highest point is exactly overshootY; it passes through that point instead
+-- of stopping on it.
+local function curvePeak(low: number, bend: number): number
+	local peak = math.huge
+	for i = 0, 200 do
+		local u = i / 200
+		peak = math.min(peak, (1 - u) ^ 2 * (low + bend * u))
+	end
+	return peak
+end
+
+local function bendFor(low: number, overshoot: number): number
+	-- The peak only gets higher as bend goes more negative: bisect.
+	local lo, hi = -2000, 0
+	for _ = 1, 40 do
+		local mid = (lo + hi) / 2
+		if curvePeak(low, mid) < overshoot then
+			lo = mid
+		else
+			hi = mid
+		end
+	end
+	return (lo + hi) / 2
+end
+
+local cachedBend: { low: number, overshoot: number, bend: number }? = nil
+
 -- Where BIZARRE ADVENTURE sits relative to its resting place after `elapsed`
 -- seconds on the title: hidden (nil) before the delay; flying in from the
--- right, starting low and ending at its exact x but a little high; then
--- settling down into place, where it stays. Canvas pixels, not rounded, so
--- the flight is smooth.
+-- right along the rise-and-settle curve; then in place, where it stays.
+-- Canvas pixels with fractions: the caller places it by Scale so the
+-- fractions survive and the flight glides instead of stepping.
 function TitleScreen.logoOffset(elapsed: number): (number?, number)
 	local intro = TitleScreen.CONFIG.intro
 	if elapsed < intro.delaySeconds then
 		return nil, 0
 	end
 	local flying = elapsed - intro.delaySeconds
+	local total = intro.flySeconds + intro.settleSeconds
+	if flying >= total then
+		return 0, 0
+	end
+	local cached = cachedBend
+	local bend: number
+	if cached and cached.low == intro.lowY and cached.overshoot == intro.overshootY then
+		bend = cached.bend
+	else
+		bend = bendFor(intro.lowY, intro.overshootY)
+		cachedBend = { low = intro.lowY, overshoot = intro.overshootY, bend = bend }
+	end
+	local x = 0
 	if flying < intro.flySeconds then
-		local t = flying / intro.flySeconds
-		local eased = TweenService:GetValue(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
-		local rise = TweenService:GetValue(t, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
-		return intro.fromOffsetX * (1 - eased), intro.lowY + (intro.overshootY - intro.lowY) * rise
+		local eased = TweenService:GetValue(flying / intro.flySeconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+		x = intro.fromOffsetX * (1 - eased)
 	end
-	local settling = flying - intro.flySeconds
-	if settling < intro.settleSeconds then
-		local eased = TweenService:GetValue(settling / intro.settleSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
-		return 0, intro.overshootY * (1 - eased)
-	end
-	return 0, 0
+	local u = flying / total
+	return x, (1 - u) ^ 2 * (intro.lowY + bend * u)
 end
 
 local function buildBackground(canvas: Frame)
@@ -753,7 +791,10 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			local x, y = TitleScreen.logoOffset(elapsed)
 			logo.bizarre.Visible = x ~= nil
 			if x then
-				logo.bizarre.Position = UDim2.fromOffset(logo.left + x, logo.top + y)
+				-- By Scale: an Offset is whole canvas pixels (about 3 screen
+				-- pixels each), which made the flight step and stutter.
+				local holder = logo.holder.Size
+				logo.bizarre.Position = UDim2.fromScale((logo.left + x) / holder.X.Offset, (logo.top + y) / holder.Y.Offset)
 			end
 			local star = logo.star
 			if star then
