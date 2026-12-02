@@ -1,0 +1,223 @@
+# Original pixel art for the Part carousel, campaign maps and landmarks.
+import math, random
+from PIL import Image, ImageDraw
+import os, sys
+OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'parts') + os.sep
+BAYER=[[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]]
+def lerp(a,b,t): return tuple(int(a[i]+(b[i]-a[i])*t) for i in range(3))
+def grad(img,box,stops,steps=6):
+    x0,y0,x1,y1=box; px=img.load()
+    for y in range(y0,y1):
+        t=(y-y0)/max(1,(y1-y0-1))
+        for x in range(x0,x1):
+            tt=min(1,max(0,t+(BAYER[y%4][x%4]/16-0.5)/steps))
+            k=tt*(len(stops)-1); i=min(int(k),len(stops)-2); f=k-i
+            f=round(f*steps)/steps
+            px[x,y]=lerp(stops[i],stops[i+1],f)
+def ridge(d,w,base,amp,freq,color,seed,top=0):
+    r=random.Random(seed); ph=[r.random()*6 for _ in range(3)]
+    for x in range(w):
+        y=base-amp*(0.6*math.sin(x*freq+ph[0])+0.3*math.sin(x*freq*2.3+ph[1])+0.15*math.sin(x*freq*5.1+ph[2]))
+        d.line([(x,int(y)),(x,999)],fill=color)
+def stars(d,w,h,n,seed,col=(255,244,214)):
+    r=random.Random(seed)
+    for _ in range(n): d.point((r.randrange(w),r.randrange(h)),fill=col)
+def outline_rect(d,box,fill,ink=(24,16,32)):
+    d.rectangle(box,fill=ink); x0,y0,x1,y1=box; d.rectangle((x0+1,y0+1,x1-1,y1-1),fill=fill)
+def save(img,name,scale=4):
+    img.resize((img.width*scale,img.height*scale),Image.NEAREST).save(OUT+name)
+
+W,H=128,72
+INK=(24,16,32)
+# ---------- Thumbnails ----------
+def t1():
+    im=Image.new('RGB',(W,H)); grad(im,(0,0,W,H),[(22,12,44),(70,28,78),(160,60,80)]); d=ImageDraw.Draw(im)
+    stars(d,W,30,40,1)
+    d.ellipse((92,6,110,24),fill=(250,236,196)); d.ellipse((97,6,113,22),fill=(70,28,70)) # crescent-ish
+    ridge(d,W,56,6,0.05,(40,22,52),2)
+    # castle on hill
+    c=(28,14,36)
+    d.polygon([(30,60),(64,34),(98,60)],fill=c)
+    for x,h,w in [(44,22,8),(56,30,10),(70,26,8),(82,18,6)]:
+        d.rectangle((x,40-h+12,x+w,52),fill=c)
+        d.polygon([(x-1,40-h+12),(x+w//2,40-h+4),(x+w+1,40-h+12)],fill=c)
+    for x,y in [(59,26),(60,34),(72,32),(47,36)]: d.point((x,y),fill=(250,210,90))
+    d.rectangle((0,62,W,H),fill=(18,10,24))
+    for x in range(0,W,6): d.line([(x,62),(x+3,58)],fill=(30,18,40))
+    # red cape figure silhouette
+    d.rectangle((14,50,17,62),fill=(150,30,50)); d.rectangle((15,47,16,49),fill=(230,190,150))
+    return im
+def t2():
+    im=Image.new('RGB',(W,H)); grad(im,(0,0,W,H),[(250,214,150),(240,150,90),(120,90,140)]); d=ImageDraw.Draw(im)
+    d.ellipse((50,30,78,58),fill=(255,236,170))
+    ridge(d,W,44,10,0.04,(140,110,150),3); ridge(d,W,52,6,0.07,(96,78,110),4)
+    # snow caps
+    # stone pillars (henge)
+    s=(70,58,74); hi=(120,104,112)
+    for x in [16,30,92,106]:
+        d.rectangle((x,40,x+8,64),fill=s); d.line([(x+1,41),(x+1,63)],fill=hi)
+    d.rectangle((14,36,40,41),fill=s); d.rectangle((90,36,116,41),fill=s)
+    d.rectangle((0,63,W,H),fill=(58,72,50))
+    for x in range(0,W,3): d.point((x,63-(x%2)),fill=(90,110,70))
+    return im
+def t3():
+    im=Image.new('RGB',(W,H)); grad(im,(0,0,W,H),[(70,120,200),(250,170,100),(250,210,140)]); d=ImageDraw.Draw(im)
+    d.ellipse((96,18,116,38),fill=(255,240,190))
+    sand=(214,164,90); dark=(170,120,64)
+    d.polygon([(8,58),(40,22),(72,58)],fill=sand); d.polygon([(40,22),(72,58),(48,58)],fill=dark)
+    d.polygon([(60,58),(84,32),(108,58)],fill=sand); d.polygon([(84,32),(108,58),(90,58)],fill=dark)
+    for y in range(28,58,5):
+        d.line([(40-(y-22),y),(40+(y-22)-14,y)],fill=(196,146,78))
+    d.rectangle((0,56,W,H),fill=(230,186,110))
+    for x in range(0,W,7): d.line([(x,62+(x%3)),(x+4,62+(x%3))],fill=(206,156,90))
+    # palm
+    d.line([(116,70),(118,48)],fill=(90,60,40),width=2)
+    for dx,dy in [(-8,3),(8,3),(-6,-2),(6,-2),(0,-4)]: d.line([(118,48),(118+dx,48+dy)],fill=(50,110,60),width=2)
+    return im
+def t4():
+    im=Image.new('RGB',(W,H)); grad(im,(0,0,W,H),[(110,170,240),(170,210,250),(240,240,250)]); d=ImageDraw.Draw(im)
+    for cx,cy in [(20,12),(80,8),(108,18)]:
+        d.ellipse((cx,cy,cx+18,cy+7),fill=(255,255,255)); d.ellipse((cx+6,cy-3,cx+16,cy+5),fill=(255,255,255))
+    d.rectangle((0,44,W,56),fill=(60,130,190))
+    for x in range(0,W,5): d.point((x,47+(x%3)),fill=(140,200,240))
+    # houses
+    r=random.Random(5)
+    x=2
+    while x<W:
+        w=r.choice([12,14,16]); h=r.choice([10,12,14]); col=r.choice([(220,200,170),(200,210,220),(230,180,160),(190,200,170)])
+        roof=r.choice([(160,60,60),(70,90,130),(90,70,60)])
+        y=60-h
+        d.rectangle((x,y,x+w,60),fill=col); d.polygon([(x-1,y),(x+w//2,y-6),(x+w+1,y)],fill=roof)
+        d.rectangle((x+3,y+3,x+5,y+5),fill=(90,140,190)); d.rectangle((x+w-6,y+3,x+w-4,y+5),fill=(90,140,190))
+        x+=w+3
+    d.rectangle((0,60,W,H),fill=(110,110,120))
+    for x in range(0,W,10): d.line([(x,66),(x+5,66)],fill=(240,230,120))
+    return im
+def t5():
+    im=Image.new('RGB',(W,H)); grad(im,(0,0,W,H),[(240,180,110),(250,220,160),(200,160,170)]); d=ImageDraw.Draw(im)
+    st=(200,160,110); sh=(150,112,80); win=(90,60,50)
+    # colosseum ellipse wall
+    d.rectangle((20,24,108,62),fill=st)
+    d.polygon([(96,24),(108,30),(108,62),(96,62)],fill=sh)
+    for row,y in enumerate([28,40,52]):
+        for x in range(24,104,8):
+            d.rectangle((x,y,x+4,y+7),fill=win); d.point((x+2,y-1),fill=win)
+    # broken top
+    for x in range(20,108):
+        if (x//5)%3==0: d.point((x,23),fill=st)
+    d.polygon([(70,24),(108,24),(108,14),(100,18),(92,16),(84,20),(76,18)],fill=(240,180,110))
+    d.rectangle((0,62,W,H),fill=(170,140,100))
+    # gold ladybug brooch accent
+    d.ellipse((6,64,12,70),fill=(240,200,60)); d.point((9,65),fill=INK)
+    return im
+for i,f in enumerate([t1,t2,t3,t4,t5],1): save(f(),f'thumb{i}.png')
+
+# ---------- Maps (old-timey parchment, water in colour) ----------
+MW,MH=266,98
+def parchment(seed,land=(196,162,112)):
+    im=Image.new('RGB',(MW,MH),land); px=im.load(); r=random.Random(seed)
+    for y in range(MH):
+        for x in range(MW):
+            n=math.sin(x*0.05+seed)*math.cos(y*0.08+seed*2)+0.5*math.sin((x+y)*0.11)
+            v=n+ (BAYER[y%4][x%4]/16-0.5)*0.8
+            if v>0.9: px[x,y]=lerp(land,(150,116,72),0.45)
+            elif v<-0.9: px[x,y]=lerp(land,(226,200,150),0.5)
+    return im
+def water(im,poly,col):
+    d=ImageDraw.Draw(im); d.polygon(poly,fill=col)
+    edge=lerp(col,(30,30,50),0.4); d.line(poly+[poly[0]],fill=edge)
+    for i in range(0,len(poly)): pass
+    r=random.Random(len(poly))
+    xs=[p[0] for p in poly]; ys=[p[1] for p in poly]
+    for _ in range(40):
+        x=r.randrange(min(xs),max(xs)); y=r.randrange(min(ys),max(ys))
+        if im.getpixel((x,y))==col: d.line([(x,y),(x+3,y)],fill=lerp(col,(255,255,255),0.35))
+def river(im,pts,col,w=3):
+    d=ImageDraw.Draw(im); d.line(pts,fill=lerp(col,(30,30,50),0.4),width=w+2); d.line(pts,fill=col,width=w)
+def trees(im,n,seed,area,col=(96,96,52)):
+    d=ImageDraw.Draw(im); r=random.Random(seed); x0,y0,x1,y1=area
+    for _ in range(n):
+        x=r.randrange(x0,x1); y=r.randrange(y0,y1)
+        d.polygon([(x,y-4),(x-3,y+1),(x+3,y+1)],fill=col); d.point((x,y+2),fill=(80,56,36))
+def hills(im,n,seed,area,col=(150,112,70)):
+    d=ImageDraw.Draw(im); r=random.Random(seed); x0,y0,x1,y1=area
+    for _ in range(n):
+        x=r.randrange(x0,x1); y=r.randrange(y0,y1)
+        d.arc((x-6,y-4,x+6,y+4),180,360,fill=col); d.arc((x-3,y-2,x+3,y+2),180,360,fill=lerp(col,(255,240,200),0.3))
+def frame(im):
+    d=ImageDraw.Draw(im); d.rectangle((0,0,MW-1,MH-1),outline=(110,80,50)); d.rectangle((1,1,MW-2,MH-2),outline=(150,116,72))
+    # compass
+    cx,cy=MW-14,MH-14; c=(110,80,50)
+    d.line([(cx,cy-7),(cx,cy+7)],fill=c); d.line([(cx-7,cy),(cx+7,cy)],fill=c); d.point((cx,cy-8),fill=(170,40,40))
+def m1():  # Victorian England: grey-green land, river Thames style, sea west
+    im=parchment(1); water(im,[(0,0),(26,0),(34,20),(22,46),(30,70),(16,98),(0,98)],(70,110,150))
+    river(im,[(26,40),(70,48),(120,40),(170,58),(220,52),(266,64)],(90,130,170)); trees(im,40,1,(40,10,260,90),(80,96,56)); hills(im,12,2,(60,5,250,40)); frame(im); return im
+def m2():  # Alps / Rome: mountains and lake
+    im=parchment(2,(200,170,120)); water(im,[(120,60),(160,56),(176,72),(150,86),(118,80)],(80,150,170))
+    d=ImageDraw.Draw(im); r=random.Random(3)
+    for _ in range(22):
+        x=r.randrange(10,256); y=r.randrange(12,50)
+        d.polygon([(x,y-8),(x-7,y+3),(x+7,y+3)],fill=(140,110,80)); d.polygon([(x,y-8),(x-2,y-5),(x+2,y-5)],fill=(240,236,226))
+    trees(im,20,4,(20,55,250,95)); frame(im); return im
+def m3():  # Egypt: desert with Nile
+    im=parchment(3,(222,186,120)); river(im,[(40,98),(60,70),(52,40),(80,20),(96,0)],(60,140,170),4)
+    d=ImageDraw.Draw(im)
+    for x,y in [(58,74),(70,30),(48,46)]:
+        d.rectangle((x-6,y-1,x+8,y+2),fill=(110,150,70))
+    water(im,[(160,0),(266,0),(266,18),(220,14),(180,10)],(70,120,170))
+    for x in range(100,256,14):
+        for y in range(30,90,16): d.arc((x,y,x+10,y+5),180,360,fill=(196,150,90))
+    frame(im); return im
+def m4():  # Morioh: coastal town, sea south
+    im=parchment(4,(200,180,130)); water(im,[(0,74),(60,80),(120,72),(190,82),(266,76),(266,98),(0,98)],(60,130,190))
+    river(im,[(130,0),(140,30),(126,60),(130,76)],(90,150,200))
+    d=ImageDraw.Draw(im); r=random.Random(9)
+    for _ in range(40):
+        x=r.randrange(20,250); y=r.randrange(10,66)
+        d.rectangle((x,y,x+3,y+2),fill=(150,96,70)); d.point((x+1,y-1),fill=(120,70,60))
+    trees(im,15,5,(10,5,250,40)); frame(im); return im
+def m5():  # Italy: Naples bay, roads, ruins
+    im=parchment(5,(206,170,116)); water(im,[(0,40),(30,46),(50,70),(40,98),(0,98)],(50,120,180))
+    water(im,[(200,98),(220,80),(266,74),(266,98)],(50,120,180))
+    d=ImageDraw.Draw(im)
+    for pts in [[(50,60),(120,50),(200,58),(250,30)],[(120,50),(130,10)]]: d.line(pts,fill=(170,130,86),width=2)
+    hills(im,14,6,(80,8,250,90),(140,104,66)); trees(im,24,7,(60,10,250,90),(100,110,60)); frame(im); return im
+for i,f in enumerate([m1,m2,m3,m4,m5],1): save(f(),f'map{i}.png',2)
+
+# ---------- Landmarks (24x24, transparent) ----------
+def L(): return Image.new('RGBA',(24,24),(0,0,0,0))
+def lm_tower(main,roof):
+    im=L(); d=ImageDraw.Draw(im); d.rectangle((7,8,16,22),fill=INK); d.rectangle((8,9,15,21),fill=main)
+    d.polygon([(6,9),(11,2),(12,2),(17,9)],fill=INK); d.polygon([(8,8),(11,3),(12,3),(15,8)],fill=roof)
+    d.rectangle((10,16,13,21),fill=INK); d.point((11,12),fill=(250,210,90)); return im
+def lm_castle(main,roof):
+    im=L(); d=ImageDraw.Draw(im); d.rectangle((2,10,21,22),fill=INK); d.rectangle((3,11,20,21),fill=main)
+    for x in (2,16): d.rectangle((x,4,x+5,12),fill=INK); d.rectangle((x+1,5,x+4,12),fill=main); d.polygon([(x,5),(x+2,0),(x+3,0),(x+5,5)],fill=roof)
+    for x in range(8,16,3): d.rectangle((x,8,x+1,10),fill=INK)
+    d.rectangle((9,15,14,21),fill=INK); d.point((5,8),fill=(250,210,90)); d.point((18,8),fill=(250,210,90)); return im
+def lm_pyramid():
+    im=L(); d=ImageDraw.Draw(im); d.polygon([(0,22),(12,3),(23,22)],fill=INK); d.polygon([(2,21),(12,5),(21,21)],fill=(222,176,96))
+    d.polygon([(12,5),(21,21),(14,21)],fill=(176,128,70)); d.rectangle((10,17,12,21),fill=INK); return im
+def lm_pillars():
+    im=L(); d=ImageDraw.Draw(im)
+    for x in (3,15): d.rectangle((x,8,x+5,22),fill=INK); d.rectangle((x+1,9,x+4,21),fill=(140,126,134))
+    d.rectangle((1,4,22,9),fill=INK); d.rectangle((2,5,21,8),fill=(170,156,160)); return im
+def lm_house(main,roof):
+    im=L(); d=ImageDraw.Draw(im); d.rectangle((4,11,19,22),fill=INK); d.rectangle((5,12,18,21),fill=main)
+    d.polygon([(2,12),(11,3),(12,3),(21,12)],fill=INK); d.polygon([(4,11),(11,5),(12,5),(19,11)],fill=roof)
+    d.rectangle((7,14,9,16),fill=(90,140,190)); d.rectangle((14,14,16,16),fill=(90,140,190)); d.rectangle((10,17,13,21),fill=INK); return im
+def lm_colosseum():
+    im=L(); d=ImageDraw.Draw(im); d.rectangle((1,6,22,22),fill=INK); d.rectangle((2,7,21,21),fill=(204,164,112))
+    for y in (9,15):
+        for x in range(4,20,4): d.rectangle((x,y,x+1,y+3),fill=(90,60,50))
+    d.polygon([(14,6),(22,6),(22,2)],fill=INK); return im
+LAND={
+ 1:{'D':lambda:lm_tower((120,100,120),(150,40,60)),'Castle':lambda:lm_castle((90,70,100),(150,40,60))},
+ 2:{'D':lm_pillars,'Castle':lambda:lm_castle((150,130,110),(90,120,70))},
+ 3:{'D':lm_pyramid,'Castle':lambda:lm_castle((90,80,110),(200,170,60))},
+ 4:{'D':lambda:lm_house((220,200,170),(160,60,60)),'Castle':lambda:lm_house((200,190,220),(110,70,150))},
+ 5:{'D':lm_colosseum,'Castle':lambda:lm_castle((210,190,150),(200,150,50))},
+}
+for p,v in LAND.items():
+    v['D']().resize((96,96),Image.NEAREST).save(OUT+f'land{p}_D.png')
+    v['Castle']().resize((96,96),Image.NEAREST).save(OUT+f'land{p}_Castle.png')
