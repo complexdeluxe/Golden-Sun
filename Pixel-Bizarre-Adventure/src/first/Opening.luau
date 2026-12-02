@@ -13,20 +13,25 @@
 --      reveals the title screen underneath. Each theme starts with its
 --      villain's effect sound and fades in over the villain's `fadeIn`.
 --
--- Villains and their transitions (Transitions below):
---   DioPart1  Freeze: the screen ices over and cracks to its edges, then
---             shatters 1.4 s into the freeze sound
---   Kars      Slice: his theme starts, 12 pixel slashes cut the screen in one
---             of five patterns, the cuts turn see-through halfway, and it
---             breaks apart on the theme's beat drop
+-- Villains and their transitions (Transitions below; what plays during the
+-- quote is under Preludes):
+--   DioPart1  Freeze: the screen ices over and cracks to its edges (the
+--             cracks over the text), then shatters 1.4 s into the freeze sound
+--   Kars      Slice: his theme starts on "...is always alone", then in the
+--             quiet before its beat drop 12 angled pixel slashes cut the
+--             screen in rapid fire, and it breaks apart on the drop
 --   DioPart3  TimeStop: Za Warudo; spheres of five colours spread out one
---             after another, colours invert, and when time resumes the
---             screen is gone and the spheres close back into the middle
---   Diavolo   TimeErase: broken magenta streaks shoot sideways across the
---             screen in random patterns, then flood it; the moment is erased
---             under them and they rush off, showing the title
---   Kira      Explosion: the detonator clicks before his quote, then a pixel
---             fireball blows the screen apart
+--             after another while the colours fade to inverted; when time
+--             resumes the screen fades away, the spheres close back into the
+--             middle and the theme starts
+--   Diavolo   TimeErase: from "...Diavolo!" the screen goes red with
+--             afterimages and small magenta flashes play through the end of
+--             the line; then streaks flood the screen, a white flash erases
+--             the moment and they rush off, showing the title
+--   Kira      Explosion: the detonator clicks before his quote and the
+--             screen trembles; on "It activated!!" the letters bubble and turn
+--             orange and the shaking builds, then a pixel fireball goes off
+--             behind the screen, which burns away, leaving drifting ash
 -- Everything drawn in a transition sits on a pixel grid (Pixels below): one
 -- block is one native pixel of the 320 x 180 game screen. Screens that break
 -- (Part 1 Dio, Kars, Kira) fly apart in tilted pieces that turn, shrink and
@@ -269,8 +274,17 @@ Opening.CONFIG = {
 
 	slice = {
 		slashes = 12,
+		-- Seconds into Kars' quote when his theme starts ("...is always alone").
+		themeAt = 1.95,
 		-- Seconds into Kars' theme of the beat drop, when the screen breaks.
 		beatDrop = 3.35,
+		-- The slashes fire rapidly over this many seconds just before the drop,
+		-- in the quiet after the singing.
+		burstSeconds = 0.9,
+		-- Every cut is at least this many degrees off level and off upright,
+		-- and stays this fraction of the screen height clear of the middle.
+		minAngle = 18,
+		clearMiddle = 0.1,
 		-- Seconds each slash takes to cross the screen.
 		drawSeconds = 0.07,
 		-- From halfway to the drop the white trails fade to this, showing the
@@ -300,6 +314,28 @@ Opening.CONFIG = {
 		closeSeconds = 0.3,
 	},
 
+	-- Kira, during his quote: the screen trembles faintly from `trembleAt`
+	-- ("I did it!"); from `bubbleAt` ("It activated!!") the letters bubble
+	-- (random case and size, re-picked every `bubbleEvery`) and turn orange
+	-- over `orangeSeconds`, and the shake builds from `trembleCanvas` to
+	-- `shakeCanvas` canvas pixels over `buildSeconds`.
+	kira = {
+		trembleAt = 0.25,
+		bubbleAt = 2.35,
+		bubbleEvery = 0.09,
+		orangeSeconds = 1.2,
+		orange = Color3.fromRGB(255, 170, 90),
+		trembleCanvas = 2,
+		shakeCanvas = 6,
+		buildSeconds = 1.5,
+	},
+
+	-- Ash left hanging over the title after Kira's explosion.
+	ash = {
+		specks = 70,
+		seconds = 5,
+	},
+
 	timeErase = {
 		-- King Crimson's flashes are broken magenta streaks that shoot across
 		-- the screen sideways. `flashes` quick bursts come first (each one of
@@ -316,6 +352,15 @@ Opening.CONFIG = {
 		revealSeconds = 0.25,
 		-- Scales the patterns' stagger between streaks (1 = as written).
 		spread = 0.5,
+		-- The white flash as the moment is erased fades over this long.
+		whiteSeconds = 0.25,
+		-- During the quote: seconds in when the screen starts going red with
+		-- trailing afterimages ("...Diavolo!"), how long the red takes to come
+		-- in, and when the small flashes start ("Unchanged as ever!").
+		redAt = 3.2,
+		redSeconds = 0.6,
+		trailEvery = 0.12,
+		flashAt = 3.7,
 	},
 
 	-- How the pieces of a broken screen fly: each starts at a random tilt
@@ -335,41 +380,30 @@ Opening.VILLAINS = { "DioPart1", "Kars", "DioPart3", "Diavolo", "Kira" } :: { Vi
 
 local SLASH_SFX: { SfxId } = { "Slash1", "Slash2", "Slash3", "Slash4", "Slash5" }
 
--- Kars' five slash patterns: twelve cuts each, as screen fractions
--- { x1, y1, x2, y2 }. Every cut runs past the screen edges.
-local SLASH_PATTERNS: { { { number } } } = {
-	-- Star burst through the middle.
-	{
-		{ -0.1, 0.1, 1.1, 0.9 }, { -0.1, 0.9, 1.1, 0.1 }, { 0.5, -0.1, 0.5, 1.1 }, { -0.1, 0.5, 1.1, 0.5 },
-		{ 0.2, -0.1, 0.8, 1.1 }, { 0.8, -0.1, 0.2, 1.1 }, { -0.1, 0.3, 1.1, 0.7 }, { -0.1, 0.7, 1.1, 0.3 },
-		{ 0.05, -0.1, 0.65, 1.1 }, { 0.95, -0.1, 0.35, 1.1 }, { -0.1, 0.2, 1.1, 0.55 }, { -0.1, 0.8, 1.1, 0.45 },
-	},
-	-- Falling diagonals, left to right.
-	{
-		{ -0.1, 0.0, 0.4, 1.1 }, { 0.0, -0.1, 0.55, 1.1 }, { 0.15, -0.1, 0.7, 1.1 }, { 0.3, -0.1, 0.85, 1.1 },
-		{ 0.45, -0.1, 1.0, 1.1 }, { 0.6, -0.1, 1.1, 0.95 }, { 1.1, 0.1, -0.1, 0.35 }, { 1.1, 0.35, -0.1, 0.6 },
-		{ 1.1, 0.6, -0.1, 0.85 }, { -0.1, 0.45, 1.1, 0.15 }, { 0.75, -0.1, 1.1, 0.5 }, { -0.1, 0.65, 0.35, 1.1 },
-	},
-	-- An X, then a cage of crossing cuts.
-	{
-		{ -0.1, -0.1, 1.1, 1.1 }, { 1.1, -0.1, -0.1, 1.1 }, { -0.1, 0.25, 1.1, 0.25 }, { -0.1, 0.75, 1.1, 0.75 },
-		{ 0.25, -0.1, 0.25, 1.1 }, { 0.75, -0.1, 0.75, 1.1 }, { -0.1, 0.5, 0.5, -0.1 }, { 0.5, 1.1, 1.1, 0.5 },
-		{ 0.5, -0.1, 1.1, 0.5 }, { -0.1, 0.5, 0.5, 1.1 }, { 0.1, -0.1, 0.9, 1.1 }, { 0.9, -0.1, 0.1, 1.1 },
-	},
-	-- Wide horizontal sweeps with a few sharp verticals.
-	{
-		{ -0.1, 0.12, 1.1, 0.2 }, { 1.1, 0.3, -0.1, 0.24 }, { -0.1, 0.4, 1.1, 0.46 }, { 1.1, 0.58, -0.1, 0.52 },
-		{ -0.1, 0.7, 1.1, 0.78 }, { 1.1, 0.9, -0.1, 0.84 }, { 0.3, -0.1, 0.38, 1.1 }, { 0.62, 1.1, 0.7, -0.1 },
-		{ 0.15, -0.1, 0.85, 1.1 }, { 0.85, -0.1, 0.15, 1.1 }, { 0.48, -0.1, 0.52, 1.1 }, { -0.1, 0.5, 1.1, 0.5 },
-	},
-	-- Scattered, every angle.
-	{
-		{ -0.1, 0.62, 0.72, -0.1 }, { 0.28, 1.1, 1.1, 0.18 }, { 0.12, -0.1, 0.92, 1.1 }, { -0.1, 0.38, 1.1, 0.68 },
-		{ 0.55, -0.1, 0.25, 1.1 }, { 1.1, 0.42, -0.1, 0.92 }, { 0.82, -0.1, 0.62, 1.1 }, { -0.1, 0.08, 0.6, 1.1 },
-		{ 1.1, 0.05, 0.05, 0.55 }, { 0.38, -0.1, 1.1, 0.88 }, { -0.1, 0.82, 1.1, 0.32 }, { 0.68, 1.1, -0.1, 0.25 },
-	},
-}
-Opening.SLASH_PATTERNS = SLASH_PATTERNS
+-- Kars' slashes: `count` cuts at random angles, as screen points { a, b }
+-- that run past the edges. None is flat or upright (every cut is at least
+-- CONFIG.slice.minAngle off level and off vertical) and none passes near the
+-- middle of the screen (CONFIG.slice.clearMiddle, a fraction of the height).
+-- Each cut lands on the other side of the middle from the one before, so
+-- they cover the whole screen.
+function Opening.slashes(size: Vector2, count: number, rng: Random): { { Vector2 } }
+	local config = Opening.CONFIG.slice
+	local centre = size / 2
+	local reach = size.Magnitude
+	local cuts: { { Vector2 } } = {}
+	local side = if rng:NextNumber() < 0.5 then 1 else -1
+	for _ = 1, count do
+		local angle = math.rad(rng:NextNumber(config.minAngle, 90 - config.minAngle) + (if rng:NextNumber() < 0.5 then 0 else 90))
+		local along = Vector2.new(math.cos(angle), math.sin(angle))
+		local normal = Vector2.new(-along.Y, along.X)
+		local offset = size.Y * rng:NextNumber(config.clearMiddle, 0.48) * side
+		side = -side
+		local through = centre + normal * offset + along * rng:NextNumber(-0.2, 0.2) * size.Y
+		table.insert(cuts, { through - along * reach, through + along * reach })
+	end
+	return cuts
+end
+
 
 local CANVAS_WIDTH, CANVAS_HEIGHT = 640, 360
 -- The game's native screen is 180 pixels tall: one block is one of those.
@@ -479,6 +513,25 @@ local function newSound(name: string, id: string, volume: number, parent: Instan
 	sound.Volume = volume
 	sound.Parent = parent
 	return sound
+end
+
+-- Fades `root` and everything drawn in it out over `seconds`, then hides it.
+local function fadeAway(root: GuiObject, seconds: number)
+	local items: { Instance } = root:GetDescendants()
+	table.insert(items, root)
+	for _, item in items do
+		if item:IsA("GuiObject") and item.BackgroundTransparency < 1 then
+			tween(item, seconds, { BackgroundTransparency = 1 }, Enum.EasingStyle.Linear)
+		end
+		if item:IsA("TextLabel") or item:IsA("TextButton") then
+			tween(item, seconds, { TextTransparency = 1 }, Enum.EasingStyle.Linear)
+		elseif item:IsA("ImageLabel") then
+			tween(item, seconds, { ImageTransparency = 1 }, Enum.EasingStyle.Linear)
+		end
+	end
+	task.delay(seconds, function()
+		root.Visible = false
+	end)
 end
 
 local function cleanup(items: { Instance })
@@ -726,7 +779,7 @@ end
 -- shrinks and fades out (CONFIG.shards). Positions stay on the block grid.
 -- The shrink moves in sixteenths so each piece redraws its picture only a
 -- few times. A long frame is capped so a hitch never skips the break.
-local function scatter(ctx: Context, pieces: { CanvasGroup }, origin: Vector2, speed: number, seconds: number)
+local function scatter(ctx: Context, pieces: { CanvasGroup }, origin: Vector2, speed: number, seconds: number, gravityScale: number?)
 	local rng = ctx.random
 	local snap = ctx.pixels.snap
 	local shards = Opening.CONFIG.shards
@@ -753,7 +806,7 @@ local function scatter(ctx: Context, pieces: { CanvasGroup }, origin: Vector2, s
 			velocity = direction * speed * rng:NextNumber(0.6, 1.3) + Vector2.new(rng:NextNumber(-60, 60), rng:NextNumber(-220, -40)),
 		})
 	end
-	local gravity = ctx.size.Y * 2.4
+	local gravity = ctx.size.Y * 2.4 * (gravityScale or 1)
 	local elapsed = 0
 	while elapsed < seconds do
 		local dt = math.min(RunService.RenderStepped:Wait(), 1 / 30)
@@ -791,6 +844,14 @@ Transitions.Freeze = function(ctx: Context)
 	local iceColor = Color3.fromRGB(70, 140, 230)
 
 	local ice = fill(fx, "Ice", iceColor, 1, 1)
+	-- Frost and cracks sit over the sun and "THE GOLDEN SUN PRESENTS": it
+	-- is the screen itself that cracks. The ice tint stays under them.
+	local over = Instance.new("Frame")
+	over.Name = "Over"
+	over.BackgroundTransparency = 1
+	over.Size = UDim2.fromScale(1, 1)
+	over.ZIndex = 3
+	over.Parent = ctx.card
 	tween(ice, shatterAt, { BackgroundTransparency = 0.5 }, Enum.EasingStyle.Sine)
 	-- "THE GOLDEN SUN PRESENTS" freezes blue with the screen.
 	local frozen = Opening.CONFIG.freeze.textColor
@@ -827,10 +888,10 @@ Transitions.Freeze = function(ctx: Context)
 	for i, piece in pieces do
 		piece.Visible = false
 		local layer = Instance.new("Frame")
-		layer.Name = "Fx"
+		layer.Name = "Over"
 		layer.BackgroundTransparency = 1
 		layer.Size = UDim2.fromScale(1, 1)
-		layer.ZIndex = 1
+		layer.ZIndex = 3
 		layer.Parent = piece:FindFirstChild("Base")
 		layers[i] = layer
 	end
@@ -887,7 +948,7 @@ Transitions.Freeze = function(ctx: Context)
 		local progress = elapsed / shatterAt
 		while nextFrost <= #frost and frost[nextFrost].at <= progress do
 			local f = frost[nextFrost]
-			mirror(block(fx, "Frost", f.x, f.y, cell, cell, shades[rng:NextInteger(1, #shades)], rng:NextNumber(0.5, 0.8), 2))
+			mirror(block(over, "Frost", f.x, f.y, cell, cell, shades[rng:NextInteger(1, #shades)], rng:NextNumber(0.5, 0.8), 2))
 			nextFrost += 1
 		end
 		if elapsed >= nextCrack then
@@ -898,7 +959,7 @@ Transitions.Freeze = function(ctx: Context)
 					crack.heading += math.rad(rng:NextNumber(-22, 22))
 					local length = diagonal * rng:NextNumber(0.05, 0.09)
 					local to = crack.at + Vector2.new(math.cos(crack.heading), math.sin(crack.heading)) * length
-					for _, frame in chunky.line(fx, crack.at, to, WHITE, 0, 3) do
+					for _, frame in chunky.line(over, crack.at, to, WHITE, 0, 3) do
 						mirror(frame)
 					end
 					crack.at = to
@@ -920,7 +981,9 @@ Transitions.Freeze = function(ctx: Context)
 	ctx.theme()
 	-- The shards already hold their ice: show them in place of the card.
 	for _, layer in layers do
-		ice:Clone().Parent = layer
+		local under = ice:Clone()
+		under.ZIndex = 1
+		under.Parent = layer.Parent
 	end
 	for _, piece in pieces do
 		freezeText(piece, 0)
@@ -934,11 +997,13 @@ Transitions.Freeze = function(ctx: Context)
 	cleanup(pieces)
 end
 
--- Kars: his theme starts and twelve pixel slashes cut the screen, each with
--- one of the slash sounds. Every slash is a real cut: the black is built from
--- row strips split around it, and its white trail sits in the gap. From
--- halfway to the beat drop the trails fade so the title shows through the
--- cuts while the black stays solid; on the drop the screen breaks apart.
+-- Kars: his theme starts on "...is always alone" (CONFIG.slice.themeAt, see
+-- Preludes), and in the quiet just before its beat drop twelve angled pixel
+-- slashes cut the screen in rapid fire, each with one of the slash sounds.
+-- Every slash is a real cut: the black is built from row strips split
+-- around it, and its white trail sits in the gap. Halfway through the burst
+-- the trails fade so the title shows through the cuts while the black stays
+-- solid; on the drop the screen breaks apart.
 Transitions.Slice = function(ctx: Context)
 	local card = ctx.card
 	local px = ctx.pixels
@@ -1016,15 +1081,11 @@ Transitions.Slice = function(ctx: Context)
 		end
 	end
 
-	local pattern = SLASH_PATTERNS[rng:NextInteger(1, #SLASH_PATTERNS)]
-	local order = table.clone(pattern)
-	for i = #order, 2, -1 do
-		local j = rng:NextInteger(1, i)
-		order[i], order[j] = order[j], order[i]
-	end
-	local count = math.min(config.slashes, #order)
-	-- Slashes spread from 0.25 s to just before the drop.
-	local first, last = 0.25, config.beatDrop - 0.35
+	local order = Opening.slashes(ctx.size, config.slashes, rng)
+	local count = #order
+	-- Rapid fire in the quiet just before the drop.
+	local last = config.beatDrop - 0.1
+	local first = last - config.burstSeconds
 	local trails: { Frame } = {}
 	local lastSfx = 0
 	local fading = false
@@ -1033,9 +1094,7 @@ Transitions.Slice = function(ctx: Context)
 		while now() < at do
 			task.wait()
 		end
-		local cut = order[i]
-		local a = Vector2.new(cut[1] * ctx.size.X, cut[2] * ctx.size.Y)
-		local b = Vector2.new(cut[3] * ctx.size.X, cut[4] * ctx.size.Y)
+		local a, b = order[i][1], order[i][2]
 		local pick = rng:NextInteger(1, #SLASH_SFX)
 		if pick == lastSfx then
 			pick = pick % #SLASH_SFX + 1
@@ -1069,7 +1128,7 @@ Transitions.Slice = function(ctx: Context)
 				RunService.RenderStepped:Wait()
 			end
 		end)
-		if not fading and now() >= config.beatDrop / 2 then
+		if not fading and now() >= (first + last) / 2 then
 			fading = true
 			local remaining = math.max(0.2, config.beatDrop - now())
 			for _, trail in trails do
@@ -1124,7 +1183,6 @@ Transitions.TimeStop = function(ctx: Context)
 	local config = Opening.CONFIG.timeStop
 	local started = os.clock()
 	local sound = ctx.sfx("TimeStop")
-	ctx.theme()
 	local centre = ctx.size / 2
 	local big = ctx.size.Magnitude * 0.55
 	-- Chunkier blocks than the rest of the opening: five full-screen discs.
@@ -1153,7 +1211,20 @@ Transitions.TimeStop = function(ctx: Context)
 		end
 	end
 
-	-- Time stops: each sphere spreads over the one before it.
+	-- Time stops: each sphere spreads over the one before it, and while they
+	-- spread the colours fade over to inverted: the card goes pale and the
+	-- text and sun go dark purple.
+	local inverting = config.ringGap * (count - 1) + config.spreadSeconds
+	tween(card, inverting, { BackgroundColor3 = Color3.fromRGB(220, 230, 190) }, Enum.EasingStyle.Sine)
+	for _, item in card:GetDescendants() do
+		if item:IsA("TextLabel") then
+			tween(item, inverting, { TextColor3 = Color3.fromRGB(40, 10, 60) }, Enum.EasingStyle.Sine)
+		elseif item:IsA("ImageLabel") then
+			tween(item, inverting, { ImageColor3 = Color3.fromRGB(70, 30, 90) }, Enum.EasingStyle.Sine)
+		end
+	end
+	local tint = fill(ctx.fx, "Tint", Color3.fromRGB(90, 40, 140), 1, 1)
+	tween(tint, inverting, { BackgroundTransparency = 0.55 }, Enum.EasingStyle.Sine)
 	local spreading: { Disc } = {}
 	for i, color in colors do
 		spreading[i] = newDisc(ctx.fx, chunky, centre, color, 0, 4 + i)
@@ -1171,29 +1242,21 @@ Transitions.TimeStop = function(ctx: Context)
 		disc.transparency(1)
 	end
 
-	-- Inverted: the card goes pale and the text and sun go dark.
-	card.BackgroundColor3 = Color3.fromRGB(220, 230, 190)
-	for _, item in card:GetDescendants() do
-		if item:IsA("TextLabel") then
-			item.TextColor3 = Color3.fromRGB(40, 10, 60)
-		elseif item:IsA("ImageLabel") then
-			item.ImageColor3 = Color3.fromRGB(70, 30, 90)
-		end
-	end
-	fill(ctx.fx, "Tint", Color3.fromRGB(90, 40, 140), 0.55, 1)
 	-- Stopped: hold still until the sound resumes time.
 	while os.clock() - started < config.resumeAt do
 		task.wait()
 	end
 
-	-- Resumed: the stopped moment is gone. The spheres close back into the
-	-- middle over the title, the last to spread closing first.
+	-- Resumed: the stopped moment fades away and the theme starts. The
+	-- spheres close back into the middle over the title, the last to spread
+	-- closing first, fading as they go.
 	local closing = spreading
 	for i, disc in closing do
 		disc.move(ctx.gui, 70 + i)
 		disc.transparency(0.15)
 	end
-	card.Visible = false
+	local closeTotal = config.closeGap * (count - 1) + config.closeSeconds
+	fadeAway(card, closeTotal)
 	ctx.impact()
 	if sound then
 		tween(sound, config.fadeOut, { Volume = 0 }, Enum.EasingStyle.Linear)
@@ -1210,6 +1273,7 @@ Transitions.TimeStop = function(ctx: Context)
 			closing[i].transparency(1)
 		else
 			closing[i].set(radius)
+			closing[i].transparency(0.15 + 0.5 * t)
 		end
 	end)
 	for _, disc in closing do
@@ -1361,32 +1425,45 @@ local function eraseExit(ctx: Context, frames: { Frame }, seconds: number)
 	end
 end
 
+-- One quick burst over the card in a random pattern (never the same twice
+-- running): it shoots in, hangs and rushes out.
+local function eraseFlash(ctx: Context)
+	local config = Opening.CONFIG.timeErase
+	local rng = ctx.random
+	local last = (ctx.card:GetAttribute("ErasePattern") :: number?) or 0
+	local pick = rng:NextInteger(1, #ERASE_PATTERNS)
+	if pick == last then
+		pick = pick % #ERASE_PATTERNS + 1
+	end
+	ctx.card:SetAttribute("ErasePattern", pick)
+	local frames, drawing = eraseBurst(ctx, ctx.fx, 3, ERASE_PATTERNS[pick](ctx.pixels.rows, rng))
+	task.wait(drawing + config.holdSeconds)
+	eraseExit(ctx, frames, config.shootSeconds * 1.5)
+	task.wait(config.gapSeconds)
+end
+
 Transitions.TimeErase = function(ctx: Context)
 	local rng = ctx.random
 	local config = Opening.CONFIG.timeErase
 	local rows = ctx.pixels.rows
 	ctx.sfx("TimeErase")
 	ctx.theme()
-	local last = 0
-	local function nextPattern(): number
-		local pick = rng:NextInteger(1, #ERASE_PATTERNS)
-		if pick == last then
-			pick = pick % #ERASE_PATTERNS + 1
+	-- The small flashes play during the quote (Preludes); without a quote
+	-- they play here first.
+	if not ctx.card:GetAttribute("EraseFlashed") then
+		for _ = 1, config.flashes do
+			eraseFlash(ctx)
 		end
-		last = pick
-		return pick
-	end
-	-- Quick bursts over the card: shoot in, hang, rush out.
-	for _ = 1, config.flashes do
-		local frames, drawing = eraseBurst(ctx, ctx.fx, 3, ERASE_PATTERNS[nextPattern()](rows, rng))
-		task.wait(drawing + config.holdSeconds)
-		eraseExit(ctx, frames, config.shootSeconds * 1.5)
-		task.wait(config.gapSeconds)
 	end
 	-- The flood: over everything, so the title can appear under it.
 	local frames, drawing = eraseBurst(ctx, ctx.gui, 80, eraseFlood(rows, rng))
 	task.wait(drawing + config.holdSeconds)
-	-- Erased: the moment is skipped and the title is simply there.
+	-- Erased: a white flash, the moment is skipped and the title is simply there.
+	local flash = fill(ctx.gui, "EraseFlash", WHITE, 0.2, 90)
+	tween(flash, config.whiteSeconds, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+	task.delay(config.whiteSeconds, function()
+		flash:Destroy()
+	end)
 	ctx.card.Visible = false
 	ctx.impact()
 	eraseExit(ctx, frames, config.revealSeconds)
@@ -1394,8 +1471,63 @@ Transitions.TimeErase = function(ctx: Context)
 	cleanup(frames :: { any })
 end
 
--- Kira: the screen shakes, then a pixel fireball and the explosion sound blow
--- it apart.
+-- Kira: the screen shakes hard (it has been trembling since "I did it!",
+-- see Preludes), then the explosion goes off behind it: a pixel fireball of
+-- four rings (deep orange edge, orange, amber, white core) under the black,
+-- which bursts outward and burns away to nothing almost at once. Ash from
+-- the screen hangs in the air over the title for a few seconds after.
+local BLAST_RINGS = {
+	-- Colour, final radius as a fraction of the blast, seconds to grow.
+	{ color = Color3.fromRGB(200, 70, 10), reach = 1, seconds = 0.38 },
+	{ color = Color3.fromRGB(255, 150, 30), reach = 0.82, seconds = 0.34 },
+	{ color = Color3.fromRGB(255, 196, 70), reach = 0.6, seconds = 0.28 },
+	{ color = Color3.fromRGB(255, 244, 210), reach = 0.38, seconds = 0.2 },
+}
+
+-- Specks of ash drifting up over the title and fading, in their own gui so
+-- they outlive the opening (which is gone the moment the transition ends).
+local function ashFall(ctx: Context, seconds: number)
+	local config = Opening.CONFIG.ash
+	local rng = ctx.random
+	local size = ctx.pixels.size
+	local holder = Instance.new("ScreenGui")
+	holder.Name = "PBA_OpeningAsh"
+	holder.DisplayOrder = ctx.gui.DisplayOrder - 1
+	holder.IgnoreGuiInset = true
+	holder.ScreenInsets = Enum.ScreenInsets.None
+	holder.ResetOnSpawn = false
+	holder.Parent = ctx.gui.Parent
+	local shades = { Color3.fromRGB(40, 36, 36), Color3.fromRGB(70, 64, 62), Color3.fromRGB(110, 100, 96), Color3.fromRGB(150, 80, 40) }
+	type Speck = { frame: Frame, at: Vector2, velocity: Vector2, life: number, wobble: number }
+	local specks: { Speck } = {}
+	for _ = 1, config.specks do
+		local at = Vector2.new(rng:NextNumber(0, ctx.size.X), rng:NextNumber(0, ctx.size.Y))
+		local side = size * rng:NextInteger(1, 2)
+		local frame = block(holder, "Ash", at.X, at.Y, side, side, shades[rng:NextInteger(1, #shades)], 0, 1)
+		table.insert(specks, {
+			frame = frame,
+			at = at,
+			velocity = Vector2.new(rng:NextNumber(-12, 12), -rng:NextNumber(6, 22)) * size / 2,
+			life = seconds * rng:NextNumber(0.5, 1),
+			wobble = rng:NextNumber(0, math.pi * 2),
+		})
+	end
+	local elapsed = 0
+	local connection: RBXScriptConnection
+	connection = RunService.RenderStepped:Connect(function(dt: number)
+		elapsed += math.min(dt, 1 / 30)
+		for _, speck in specks do
+			speck.at += (speck.velocity + Vector2.new(math.sin(elapsed * 2 + speck.wobble) * size * 3, 0)) * dt
+			speck.frame.Position = UDim2.fromOffset(ctx.pixels.snap(speck.at.X), ctx.pixels.snap(speck.at.Y))
+			speck.frame.BackgroundTransparency = math.clamp(elapsed / speck.life, 0, 1)
+		end
+		if elapsed >= seconds then
+			connection:Disconnect()
+			holder:Destroy()
+		end
+	end)
+end
+
 Transitions.Explosion = function(ctx: Context)
 	local card = ctx.card
 	local px = ctx.pixels
@@ -1410,25 +1542,214 @@ Transitions.Explosion = function(ctx: Context)
 	local pieces = cutCard(ctx, 8, 5, 60)
 	card.Visible = false
 	ctx.impact()
+	-- The fireball sits under the pieces (z 60): it goes off behind the screen.
 	local big = ctx.size.Magnitude * 0.5
 	task.spawn(function()
-		local outer = newDisc(ctx.gui, px, centre, Color3.fromRGB(255, 150, 30), 0, 75)
-		local inner = newDisc(ctx.gui, px, centre, Color3.fromRGB(255, 240, 190), 0, 76)
-		growDisc(outer, px.size * 3, big, 0.35)
-		growDisc(inner, px.size * 2, big * 0.6, 0.2)
-		for step = 1, 4 do
-			outer.transparency(step / 4)
-			inner.transparency(math.min(1, step / 3))
-			task.wait(0.06)
+		local discs: { Disc } = {}
+		for i, ring in BLAST_RINGS do
+			local disc = newDisc(ctx.gui, px, centre, ring.color, 0, 50 + i)
+			discs[i] = disc
+			task.spawn(function()
+				growDisc(disc, px.size * 2, big * ring.reach, ring.seconds)
+			end)
 		end
-		outer.destroy()
-		inner.destroy()
+		task.wait(0.38)
+		for step = 1, 5 do
+			for i, disc in discs do
+				disc.transparency(math.min(1, step / (6 - i * 0.5)))
+			end
+			task.wait(0.05)
+		end
+		for _, disc in discs do
+			disc.destroy()
+		end
 	end)
-	scatter(ctx, pieces, centre, ctx.size.Y * 1.6, 1.1)
+	ashFall(ctx, Opening.CONFIG.ash.seconds)
+	-- Burst outward and burn away where they are: barely any fall.
+	scatter(ctx, pieces, centre, ctx.size.Y * 1.1, 0.55, 0.15)
 	cleanup(pieces)
 end
 
 Opening.Transitions = Transitions
+
+------------------------------------------------------------------------------
+-- Preludes: what a villain's effect does while their quote is still playing,
+-- before the transition. Each runs alongside the quote with the context, the
+-- quote sound and whether it has ended, and stops once the card is gone.
+--   Kars      his theme starts on "...is always alone"
+--   Kira      the screen trembles from "I did it!"; from "It activated!!"
+--             the letters bubble (random case and size) and turn orange and
+--             the shaking builds until the explosion
+--   Diavolo   from "...Diavolo!" the screen goes red with trailing
+--             afterimages; from "Unchanged as ever!" the small King Crimson
+--             flashes play, so the flood comes right after the line
+
+type Prelude = (ctx: Context, voice: Sound, ended: () -> boolean) -> ()
+
+-- Waits until the quote reaches `seconds`. False if it ended first or the
+-- opening went away.
+local function waitQuote(ctx: Context, voice: Sound, ended: () -> boolean, seconds: number): boolean
+	while not ended() and voice.TimePosition < seconds do
+		if not ctx.card.Parent then
+			return false
+		end
+		RunService.RenderStepped:Wait()
+	end
+	return not ended() and ctx.card.Parent ~= nil
+end
+
+local function cardShowing(ctx: Context): boolean
+	return ctx.card.Parent ~= nil and ctx.card.Visible
+end
+
+local function preludeSlice(ctx: Context, voice: Sound, ended: () -> boolean)
+	waitQuote(ctx, voice, ended, Opening.CONFIG.slice.themeAt)
+	if ctx.card.Parent then
+		ctx.theme()
+	end
+end
+
+-- "THE GOLDEN SUN PRESENTS" or a subtitle with each letter randomly
+-- swapped in case and grown, `amount` (0..1) of the letters at a time.
+local function bubbleText(text: string, size: number, amount: number, rng: Random): string
+	local out = table.create(#text)
+	for i = 1, #text do
+		local c = string.sub(text, i, i)
+		if c ~= " " and rng:NextNumber() < amount then
+			local flipped = if string.upper(c) == c then string.lower(c) else string.upper(c)
+			local grown = math.floor(size * rng:NextNumber(1.05, 1.3) + 0.5)
+			c = `<font size="{grown}">{flipped}</font>`
+		elseif c == "<" then
+			c = "&lt;"
+		elseif c == ">" then
+			c = "&gt;"
+		elseif c == "&" then
+			c = "&amp;"
+		end
+		out[i] = c
+	end
+	return table.concat(out)
+end
+
+local function preludeExplosion(ctx: Context, voice: Sound, ended: () -> boolean)
+	local config = Opening.CONFIG.kira
+	local canvas = ctx.card:FindFirstChild("Canvas")
+	if not canvas or not canvas:IsA("Frame") then
+		return
+	end
+	local presents = canvas:FindFirstChild("Presents")
+	local subtitle = canvas:FindFirstChild("Subtitle")
+	local rng = ctx.random
+	local home = canvas.Position
+	if not waitQuote(ctx, voice, ended, config.trembleAt) then
+		return
+	end
+	local trembleFrom = os.clock()
+	local bubbling: number? = nil
+	local subtitleBase = ""
+	local written = ""
+	local nextShake, nextBubble = 0, 0
+	while cardShowing(ctx) do
+		local now = os.clock()
+		-- Bubbling starts at "It activated!!" (or when the line ends).
+		if not bubbling and (ended() or voice.TimePosition >= config.bubbleAt) then
+			bubbling = now
+			if presents and presents:IsA("TextLabel") then
+				-- The art can't bubble: swap it for the same words as text.
+				local art = presents:FindFirstChild("Art")
+				if art and art:IsA("ImageLabel") then
+					presents.TextTransparency = art.ImageTransparency
+					art.Visible = false
+				end
+				presents.RichText = true
+				tween(presents, config.orangeSeconds, { TextColor3 = config.orange }, Enum.EasingStyle.Sine)
+			end
+			if subtitle and subtitle:IsA("TextLabel") then
+				subtitle.RichText = true
+				tween(subtitle, config.orangeSeconds, { TextColor3 = config.orange }, Enum.EasingStyle.Sine)
+			end
+		end
+		-- Shake: a faint tremble that grows, then builds hard once bubbling.
+		if now >= nextShake then
+			local amount: number
+			if bubbling then
+				amount = config.trembleCanvas + (config.shakeCanvas - config.trembleCanvas) * math.clamp((now - bubbling) / config.buildSeconds, 0, 1)
+			else
+				amount = config.trembleCanvas * math.clamp((now - trembleFrom) / 1.5, 0.4, 1)
+			end
+			local step = 2 -- one native pixel on the 640 x 360 canvas
+			local reach = math.max(1, math.floor(amount / step + 0.5))
+			canvas.Position = home + UDim2.fromOffset(rng:NextInteger(-reach, reach) * step, rng:NextInteger(-reach, reach) * step)
+			nextShake = now + (if bubbling then 0.04 else 0.07)
+		end
+		if bubbling and now >= nextBubble then
+			nextBubble = now + config.bubbleEvery
+			local amount = math.clamp(0.15 + (now - bubbling) / config.buildSeconds * 0.5, 0, 0.6)
+			if presents and presents:IsA("TextLabel") then
+				presents.Text = bubbleText(Opening.CONFIG.presents.text, presents.TextSize, amount, rng)
+			end
+			if subtitle and subtitle:IsA("TextLabel") then
+				if subtitle.Text ~= written then
+					subtitleBase = subtitle.Text
+				end
+				written = bubbleText(subtitleBase, subtitle.TextSize, amount, rng)
+				subtitle.Text = written
+			end
+		end
+		RunService.RenderStepped:Wait()
+	end
+	canvas.Position = home
+end
+
+local function preludeTimeErase(ctx: Context, voice: Sound, ended: () -> boolean)
+	local config = Opening.CONFIG.timeErase
+	if not waitQuote(ctx, voice, ended, config.redAt) then
+		return
+	end
+	-- The screen goes red, and the sun and text leave red afterimages.
+	local red = fill(ctx.fx, "Crimson", Color3.fromRGB(150, 0, 40), 1, 1)
+	tween(red, config.redSeconds, { BackgroundTransparency = 0.6 }, Enum.EasingStyle.Sine)
+	task.spawn(function()
+		while cardShowing(ctx) do
+			local ghost = copyCanvas(ctx)
+			if ghost and ghost:IsA("GuiObject") then
+				for _, item in ghost:GetDescendants() do
+					if item:IsA("TextLabel") then
+						item.TextColor3 = Color3.fromRGB(255, 60, 90)
+						item.TextTransparency = math.max(item.TextTransparency, 0.55)
+						tween(item, 0.4, { TextTransparency = 1 }, Enum.EasingStyle.Linear)
+					elseif item:IsA("ImageLabel") then
+						item.ImageColor3 = Color3.fromRGB(255, 60, 90)
+						item.ImageTransparency = math.max(item.ImageTransparency, 0.55)
+						tween(item, 0.4, { ImageTransparency = 1 }, Enum.EasingStyle.Linear)
+					end
+				end
+				ghost.Parent = ctx.fx
+				local drift = ctx.random:NextInteger(3, 8) * (if ctx.random:NextNumber() < 0.5 then -2 else 2)
+				tween(ghost, 0.4, { Position = ghost.Position + UDim2.fromOffset(drift, 0) }, Enum.EasingStyle.Quad)
+				task.delay(0.4, function()
+					ghost:Destroy()
+				end)
+			end
+			task.wait(config.trailEvery)
+		end
+	end)
+	-- The small flashes, until the line ends.
+	if not waitQuote(ctx, voice, ended, config.flashAt) then
+		return
+	end
+	ctx.card:SetAttribute("EraseFlashed", true)
+	while not ended() and cardShowing(ctx) do
+		eraseFlash(ctx)
+	end
+end
+
+local Preludes: { [Effect]: Prelude? } = {
+	Slice = preludeSlice,
+	Explosion = preludeExplosion,
+	TimeErase = preludeTimeErase,
+}
+Opening.Preludes = Preludes
 
 ------------------------------------------------------------------------------
 -- Theme player: plays the villain's theme once from startAt with a fade-in,
@@ -1938,6 +2259,18 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 			sfx(before)
 			waitFor(p.afterBeforeQuote)
 		end
+		local ctx: Context = {
+			gui = gui,
+			card = card,
+			fx = fx,
+			sfx = sfx,
+			theme = startTheme,
+			themeTime = themeTime,
+			impact = impact,
+			size = gui.AbsoluteSize,
+			random = random,
+			pixels = newPixels(gui.AbsoluteSize),
+		}
 		quote = newSound("Quote", entry.quote, config.voiceVolume, audio)
 		local voice = quote
 		if voice then
@@ -1946,6 +2279,17 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 				ended = true
 			end)
 			voice:Play()
+			local prelude = Preludes[entry.effect]
+			if prelude then
+				task.spawn(function()
+					local ok, err = pcall(prelude, ctx, voice, function()
+						return ended or state.cancelled or state.skipped
+					end)
+					if not ok then
+						warn("[Opening] prelude failed:", err)
+					end
+				end)
+			end
 			-- Subtitles follow the clip: each line shows from its time until the next.
 			local lines = entry.subtitles or {}
 			local shownLine = 0
@@ -1986,19 +2330,7 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 		end
 
 		state.transitioning = true
-		local size = gui.AbsoluteSize
-		local ok, err = pcall(Transitions[entry.effect], {
-			gui = gui,
-			card = card,
-			fx = fx,
-			sfx = sfx,
-			theme = startTheme,
-			themeTime = themeTime,
-			impact = impact,
-			size = size,
-			random = random,
-			pixels = newPixels(size),
-		})
+		local ok, err = pcall(Transitions[entry.effect], ctx)
 		if not ok then
 			warn("[Opening] transition failed:", err)
 		end

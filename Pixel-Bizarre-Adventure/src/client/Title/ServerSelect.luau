@@ -120,7 +120,7 @@ function ServerSelect.new(canvas: Frame, callbacks: Callbacks): Page
 	codeGo.frame.ZIndex = 2
 
 	-- Left: the list.
-	local listPanel = MenuKit.panel(root, "List", 16, 74, 408, 240, "PUBLIC HUBS  (ACT 1 - ACT 5)")
+	local listPanel = MenuKit.panel(root, "List", 16, 74, 408, 240, "PUBLIC HUBS")
 	local list = listPanel.frame
 	for _, column in { { "SERVER", 14 }, { "PLAYERS", 196 }, { "UPTIME", 262 }, { "STATUS", 334 } } do
 		MenuKit.label(list, column[1] :: string, column[2] :: number, 22, 80, 14, column[1] :: string, MenuKit.TINY, Colors.Muted)
