@@ -25,8 +25,9 @@ export type Fight = {
 	origin: Save.Origin,
 	battle: Battle.State,
 	startingStock: { [Combat.BeltItemId]: number },
-	waves: { Battle.ActOpponent },
+	waves: { { Battle.ActOpponent } },
 	waveIndex: number,
+	isCastle: boolean,
 	retreated: boolean,
 	contributed: boolean,
 	stageTag: Map.StageTag,
@@ -144,43 +145,64 @@ function ActBattle.new(
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
 	local node = Progression.node(origin, act, id)
+	local storyPart = Progression.part(origin, act).storyPart
 	local legacy = act == 1 and (id == "F1" or id == "F2" or id == "D1")
-	local waves: { Battle.ActOpponent } = {}
+	local waves: { { Battle.ActOpponent } } = {}
 	local stageTag: Map.StageTag = node.stageTag or "Neutral"
 	local stageAssetKey = node.stageAssetKey
 	if legacy then
 		local firstId = id :: Map.ActOneNodeId
-		waves = route.waves[firstId]
+		for _, opp in route.waves[firstId] do
+			table.insert(waves, { opp })
+		end
 		local stage = Starter.ActOneRoutes[origin].stages[firstId]
 		stageTag, stageAssetKey = stage.tag, stage.assetKey
 	else
-		local function opponent(key: string, name: string, hp: number, heavy: string, multiplier: number): Battle.ActOpponent
+		local function opponent(
+			key: string, name: string, hp: number, heavy: string, multiplier: number,
+			tier: Combat.EnemyTier?, silhouette: boolean?, jab: string?
+		): Battle.ActOpponent
 			return {
-				id = key, label = name, hp = hp, jabLabel = "Quick Strike", heavyLabel = heavy,
+				id = key, label = name, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
 				jabPower = 8 + 2 * act, heavyPower = math.floor((14 + 3 * act) * multiplier),
+				enemyTier = tier, silhouette = silhouette,
 			}
 		end
 		local key = node.opponentId or ("enemy_" .. id)
 		if node.kind == "Dungeon" then
 			local approach = node.approaches[1]
-			table.insert(waves, opponent(approach.id, approach.opponent, 28 + 9 * act, "Heavy Strike", 1))
+			table.insert(waves, { opponent(approach.id, approach.opponent, 28 + 9 * act, "Heavy Strike", 1, "Normal") })
 		end
 		if node.kind == "Castle" then
+			local hideIdentity = storyPart == 5
 			for index, phase in node.phases do
 				local move = phase.moves[#phase.moves]
-				table.insert(waves, opponent(key .. "_" .. index, node.opponent, 45 + 15 * act, move.name, move.multiplier or 1))
+				local phaseBoost = if index > 1 then 1.15 else 1
+				table.insert(waves, {
+					opponent(key .. "_" .. index, node.opponent, 45 + 15 * act, move.name, (move.multiplier or 1) * phaseBoost, "Boss", hideIdentity),
+				})
 			end
+		elseif node.kind == "Dungeon" and storyPart == 1 and id == "D3" then
+			-- Bruford and Tarkus fight side by side as twin Minibosses.
+			local duoHp = math.floor((36 + 12 * act) * 0.65)
+			table.insert(waves, {
+				opponent("bruford", "Bruford", duoHp, "Danse Macabre", 1.0, "Miniboss", nil, "Hair Bind"),
+				opponent("tarkus", "Tarkus", duoHp + 6, "Heaven-Hell Smash", 1.15, "Miniboss", nil, "Chain Slam"),
+			})
 		else
-			table.insert(waves, opponent(key, node.opponent, 36 + 12 * act, "Heavy Strike", 1))
+			local tier: Combat.EnemyTier = if node.kind == "Dungeon" then "Miniboss" else "Normal"
+			table.insert(waves, { opponent(key, node.opponent, 36 + 12 * act, "Heavy Strike", 1, tier) })
 		end
 	end
 	-- The Act 1 recruit is the D1 finale opponent, so he can't fight beside you there.
 	local companion = if partner and not (legacy and id == "D1" and partner.label == route.recruit.label) then partner else nil
 	return {
-		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false, waves = waves, waveIndex = 1,
+		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false,
+		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle",
 		stageTag = stageTag, stageAssetKey = stageAssetKey,
 		battle = Battle.newActEncounter(attempt.battleId, {
-			level = level, opponent = waves[1], stock = stock, physicalBonus = physicalBonus, focus = focus, companion = companion,
+			level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
+			physicalBonus = physicalBonus, focus = focus, companion = companion,
 			act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
 		}, random, clock),
 	}
@@ -192,6 +214,10 @@ function ActBattle.snapshot(fight: Fight): Map.ActBattleSnapshot
 	snapshot.encounterId = encounterId(fight.attempt)
 	snapshot.stageTag, snapshot.stageAssetKey = fight.stageTag, fight.stageAssetKey
 	snapshot.waveIndex, snapshot.waveCount = fight.waveIndex, #fight.waves
+	if fight.isCastle then
+		snapshot.bossPhase = fight.waveIndex
+		snapshot.bossPhaseCount = #fight.waves
+	end
 	snapshot.outcome = if fight.retreated then "Retreated" else battle.outcome
 	snapshot.retreatLegality = if fight.attempt.nodeId:sub(1, 1) ~= "F"
 		then { canUse = false :: false, disabledReason = "Retreat is available in Flag fights." } else Battle.retreatLegality(battle)
@@ -232,7 +258,7 @@ local function advanceWave(fight: Fight)
 	end
 	if fight.battle.outcome == "Victory" and fight.waveIndex < #fight.waves then
 		fight.waveIndex += 1
-		Battle.startNextWave(fight.battle, fight.waves[fight.waveIndex], fight.waveIndex)
+		Battle.startNextWaveGroup(fight.battle, fight.waves[fight.waveIndex], fight.waveIndex)
 	end
 end
 

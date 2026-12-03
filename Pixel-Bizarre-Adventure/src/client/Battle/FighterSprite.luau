@@ -144,45 +144,61 @@ local function silhouette(canvas: Frame, palette: Palette, facingLeft: boolean, 
 	PixelUi.frame(canvas, "Eye", eyeX, top + 6, 2, 2, PixelUi.Colors.Ink)
 end
 
+local SILHOUETTE_COLOR = Color3.fromHex("#0c0818")
+local SILHOUETTE_PALETTE: Palette = {
+	skin = Color3.fromHex("#130e24"),
+	top = Color3.fromHex("#0c0818"),
+	legs = Color3.fromHex("#0a0714"),
+	hair = Color3.fromHex("#18112b"),
+}
+
 -- Builds the canvas. The caller positions it so row 88 sits on the floor.
 -- `appearance` (the player's Creator look) recolours the placeholder skin and
 -- draws the chosen hairstyle; its hairColorHex tints the hair layer.
 -- `sprites` (the snapshot's appearanceSprites) draws the modular layers once
 -- the body layer has a real image, ahead of `spriteKey`.
+-- `hidden` draws the fighter as a dark mystery silhouette (e.g. Boss of Passione).
 function FighterSprite.create(
 	parent: Instance,
 	spriteKey: AssetManifest.AssetKey?,
 	facingLeft: boolean,
 	appearance: AppearanceTypes.Appearance?,
-	sprites: AppearanceTypes.AppearanceSprites?
+	sprites: AppearanceTypes.AppearanceSprites?,
+	hidden: boolean?
 ): Frame
 	local canvas = PixelUi.frame(parent, "Sprite", 0, 0, CANVAS, CANVAS)
 	local bodyId = if sprites then assetFor(sprites.bodySpriteKey) else nil
 	local assetId = assetFor(spriteKey)
 	local sheet = if bodyId then nil else SpriteSheet.forKey(spriteKey)
 	if sprites and bodyId then
-		layer(canvas, "Body", bodyId, facingLeft, 1)
+		local body = layer(canvas, "Body", bodyId, facingLeft, 1)
+		if hidden then body.ImageColor3 = SILHOUETTE_COLOR end
 		local hairId = assetFor(sprites.overlaySpriteKey)
 		if hairId then
 			local hair = layer(canvas, "Hair", hairId, facingLeft, 2)
-			hair.ImageColor3 = hairColor(if appearance then appearance.hairColorHex else nil)
+			hair.ImageColor3 = if hidden then SILHOUETTE_COLOR else hairColor(if appearance then appearance.hairColorHex else nil)
 		end
 		local accentId = assetFor(sprites.accentSpriteKey)
 		if accentId then
-			layer(canvas, "Accent", accentId, facingLeft, 3)
+			local accent = layer(canvas, "Accent", accentId, facingLeft, 3)
+			if hidden then accent.ImageColor3 = SILHOUETTE_COLOR end
 		end
 	elseif sheet then
 		local image = PixelUi.image(canvas, "Sheet", 0, 0, CANVAS, CANVAS, sheet.assetId)
 		image.ZIndex = 1
+		if hidden then image.ImageColor3 = SILHOUETTE_COLOR end
 		players[canvas] = SpriteSheet.player(image, sheet, facingLeft)
 		canvas.Destroying:Once(function()
 			players[canvas] = nil
 		end)
 	elseif assetId then
-		layer(canvas, "Image", assetId, facingLeft, 1)
+		local img = layer(canvas, "Image", assetId, facingLeft, 1)
+		if hidden then img.ImageColor3 = SILHOUETTE_COLOR end
 	else
-		local palette = if spriteKey then PALETTES[spriteKey] or FALLBACK else FALLBACK
-		if appearance then
+		local palette = if hidden then SILHOUETTE_PALETTE
+			elseif spriteKey then PALETTES[spriteKey] or FALLBACK
+			else FALLBACK
+		if appearance and not hidden then
 			palette = {
 				skin = AppearanceArt.skinColor(appearance, nil),
 				top = palette.top,
@@ -192,6 +208,12 @@ function FighterSprite.create(
 			silhouette(canvas, palette, facingLeft, AppearanceArt.hairShapes(appearance))
 		else
 			silhouette(canvas, palette, facingLeft, nil)
+			if hidden then
+				local eye = canvas:FindFirstChild("Eye")
+				if eye and eye:IsA("Frame") then
+					eye.BackgroundColor3 = Color3.fromHex("#e03854")
+				end
+			end
 		end
 	end
 	return canvas
