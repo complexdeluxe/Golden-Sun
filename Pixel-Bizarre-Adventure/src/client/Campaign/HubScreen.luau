@@ -10,6 +10,10 @@
 --   content       104..316 the open station
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local ServerDirectory = require(ReplicatedStorage.Shared.Core.ServerDirectory)
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local CampaignParts = require(ReplicatedStorage.Shared.Data.CampaignPartsData)
@@ -32,6 +36,7 @@ local WindowKit = require(script.Parent.Windows.WindowKit)
 local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
 local PartyWindow = require(script.Parent.Windows.PartyWindow)
 local PartSelect = require(script.Parent.Windows.PartSelect)
+local StationWindow = require(script.Parent.Windows.StationWindow)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type ShopOffer = HubTypes.ShopOffer
@@ -105,11 +110,69 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local townParty = WindowKit.button(townButtons, "Party", 130, 10, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
+	-- Top right: this server's name and clock, then MAIN MENU.
+	local serverBox = WindowKit.inset(townButtons, "ServerInfo", 300, 10, 206, 44, MenuKit.Colors.PanelDark, MenuKit.Colors.Border)
+	local serverStroke = serverBox:FindFirstChildOfClass("UIStroke")
+	if serverStroke then serverStroke.Thickness = 2 end
+	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "STUDIO"
+	WindowKit.label(serverBox, "Name", 0, 4, 206, 18, string.upper(serverName), MenuKit.TEXT, MenuKit.Colors.Gold, Enum.TextXAlignment.Center)
+	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 22, 206, 18, "", MenuKit.SMALL, MenuKit.Colors.Muted, Enum.TextXAlignment.Center)
+	local function tickClock()
+		clockLabel.Text = "SERVER TIME " .. os.date("!%H:%M", math.floor(workspace:GetServerTimeNow())) .. " UTC"
+	end
+	tickClock()
+	local clockAlive = true
+	task.spawn(function()
+		while clockAlive do
+			task.wait(1)
+			if clockAlive then tickClock() end
+		end
+	end)
+	-- Leaving for the main menu rejoins the game, which opens on the title.
+	-- The first press asks; a second within a few seconds confirms.
+	local townMenu = WindowKit.button(townButtons, "MainMenu", 514, 10, 116, 44, "MAIN MENU", "Normal", MenuKit.TEXT)
+	local menuArmedAt = -math.huge
+	townMenu.button.Activated:Connect(function()
+		local now = os.clock()
+		if now - menuArmedAt > 3 then
+			menuArmedAt = now
+			townMenu.setText("SURE?")
+			task.delay(3, function()
+				if os.clock() - menuArmedAt >= 3 then townMenu.setText("MAIN MENU") end
+			end)
+			return
+		end
+		menuArmedAt = -math.huge
+		townMenu.setText("LEAVING...")
+		if RunService:IsStudio() then
+			actions.toast("Main menu rejoins the game; that only works in a live server.")
+			townMenu.setText("MAIN MENU")
+			return
+		end
+		local ok = pcall(function()
+			TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
+		end)
+		if not ok then
+			actions.toast("Couldn't reach the main menu. Try again.")
+			townMenu.setText("MAIN MENU")
+		end
+	end)
 	local windowLayer = WindowKit.layer(root)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
+	-- The Bazaar is the Hub's own Shop page, shown in an 85% window over the town.
+	local shopWindow: StationWindow.Host? = nil
+	local function closeShop()
+		local window = shopWindow
+		if not window then return end
+		shopWindow = nil
+		frame.Parent = root
+		frame.Visible = false
+		window.destroy()
+	end
 	local function showTown(visible: boolean)
 		if not town then return end
+		if visible then closeShop() end
 		town.showTown(visible)
 		townControls.Visible = visible
 		if townScene then townScene.setVisible(visible) end
@@ -735,6 +798,31 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		return false
 	end
 
+	-- Stations open in an 85% window over the town, like Bag and Party.
+	-- hostedClose tidies up after the open one (its own BACK or the window's X).
+	local hostedClose: (() -> ())? = nil
+	local hostedWindow: StationWindow.Host? = nil
+	local function closeHosted()
+		local open, done = overlay, hostedClose
+		hostedClose = nil
+		if open then open:destroy() end
+		if done then done() end
+	end
+	local function host(name: string, title: string, after: () -> ()): (StationWindow.Host, () -> ())
+		local window = StationWindow.open(windowLayer, name, string.upper(title), closeHosted)
+		hostedWindow = window
+		local function onClose()
+			hostedClose, hostedWindow = nil, nil
+			window.destroy()
+			overlay = nil
+			showTown(true)
+			rerender()
+			after()
+		end
+		hostedClose = onClose
+		return window, onClose
+	end
+
 	local function openStation(kind: Phase4Station)
 		if busy or overlay or openingStation then
 			return
@@ -755,26 +843,21 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.toast(`{PHASE4_NAME[kind]} is closed. Try again soon.`)
 			return
 		end
-		local function onClose()
-			overlay = nil
-			showTown(true)
-			rerender()
-			-- Every station spends the shared Yen wallet. Show the current balance.
-			actions.refreshCampaign()
-		end
+		-- Every station spends the shared Yen wallet. Show the current balance.
+		local window, onClose = host("Station", PHASE4_NAME[kind], actions.refreshCampaign)
 		if kind == "Smith" then
-			overlay = BlacksmithScreen.open(frame, {
+			overlay = BlacksmithScreen.open(window.holder, {
 				client = client,
 				toast = actions.toast,
 				isEquipped = equippedEntry,
 				onClose = onClose,
 			})
 		elseif kind == "Clinic" then
-			overlay = ClinicScreen.open(frame, { client = client, toast = actions.toast, onClose = onClose })
+			overlay = ClinicScreen.open(window.holder, { client = client, toast = actions.toast, onClose = onClose })
 		else
-			overlay = ParlorScreen.open(frame, { client = client, toast = actions.toast, onClose = onClose })
+			overlay = ParlorScreen.open(window.holder, { client = client, toast = actions.toast, onClose = onClose })
 		end
-		showTown(false)
+		window.theme()
 	end
 
 	for kind, button in phase4Buttons do
@@ -803,21 +886,17 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.toast("The Hall of Ancestors is closed. Try again soon.")
 			return
 		end
-		overlay = HallScreen.open(frame, {
+		-- Pass the Torch resets the campaign, and Echo bonuses can change it.
+		local window, onClose = host("Hall", "Hall of Ancestors", actions.refreshCampaign)
+		overlay = HallScreen.open(window.holder, {
 			client = client,
 			toast = actions.toast,
-			onClose = function()
-				overlay = nil
-				showTown(true)
-				rerender()
-				-- Pass the Torch resets the campaign, and Echo bonuses can change it.
-				actions.refreshCampaign()
-			end,
+			onClose = onClose,
 			onLifeChanged = function()
 				actions.refreshCampaign()
 			end,
 		})
-		showTown(false)
+		window.theme()
 	end
 	hallButton.button.Activated:Connect(function()
 		openHall()
@@ -851,19 +930,15 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				table.insert(route, entry.storyPart)
 			end
 		end
-		overlay = ActivitiesScreen.open(frame, {
+		-- Payouts change the Yen balance.
+		local window, onClose = host("Activities", "Expedition Board", actions.refreshCampaign)
+		overlay = ActivitiesScreen.open(window.holder, {
 			client = client,
 			toast = actions.toast,
 			route = route,
-			onClose = function()
-				overlay = nil
-				showTown(true)
-				rerender()
-				-- Payouts change the Yen balance.
-				actions.refreshCampaign()
-			end,
+			onClose = onClose,
 		})
-		showTown(false)
+		window.theme()
 	end
 	activityButton.button.Activated:Connect(function()
 		openActivities()
@@ -907,8 +982,17 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			openPopup(tab)
 			return
 		end
-		if busy or overlay or openingStation or popup or picker then return end
+		if busy or overlay or openingStation or popup or picker or shopWindow then return end
 		station, selection = tab, nil
+		if town and tab == "Shop" then
+			local window = StationWindow.open(windowLayer, "Shop", "BAZAAR", closeShop)
+			shopWindow = window
+			frame.Parent = window.holder
+			frame.Visible = true
+			window.theme()
+			rerender()
+			return
+		end
 		showTown(false)
 		rerender()
 	end
@@ -919,7 +1003,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end)
 	-- A building in the town was clicked, or the server opened a station.
 	local function visitStation(stationId: HubTypes.PublicHubStation, label: string)
-		if not townControls.Visible or busy or overlay or openingStation or popup or picker then return end
+		if not townControls.Visible or busy or overlay or openingStation or popup or picker or shopWindow then return end
 		if stationId == "SetOut" then venture()
 		elseif stationId == "Closed" then actions.toast(label .. " is coming soon.")
 		elseif stationId == "Shop" then openTab("Shop")
@@ -983,6 +1067,8 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if townConnection then townConnection:Disconnect() end
 		closePopup()
 		closePicker()
+		closeShop()
+		clockAlive = false
 		if townScene then townScene.destroy() end
 		if town then town.close() end
 		local open = overlay
@@ -990,6 +1076,9 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if open then
 			open:destroy()
 		end
+		local window = hostedWindow
+		hostedClose, hostedWindow = nil, nil
+		if window then window.destroy() end
 		frame:Destroy()
 		townControls:Destroy()
 	end
