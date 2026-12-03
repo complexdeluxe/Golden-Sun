@@ -5,6 +5,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local HttpService = game:GetService("HttpService")
 
 local Session = require("@game/ReplicatedStorage/Shared/Core/TutorialSession")
+local Fight = require("@game/ReplicatedStorage/Shared/Core/TutorialFight")
 local Combat = require("@game/ReplicatedStorage/Shared/Contracts/CombatTypes")
 local Save = require("@game/ReplicatedStorage/Shared/Contracts/SaveTypes")
 local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract")
@@ -20,9 +21,14 @@ local function invalid(message: string): Remote.Rejected
 end
 
 local function bind(store: Session.Store, recordOnboarding: (Player, number) -> ())
+	local function now(): number
+		return workspace:GetServerTimeNow()
+	end
 	local session = Session.new(store, function()
 		return HttpService:GenerateGUID(false)
-	end)
+	end, function()
+		return math.random()
+	end, now)
 	local inFlight: { [number]: boolean } = {}
 
 	local folder = Instance.new("Folder")
@@ -97,7 +103,127 @@ local function bind(store: Session.Store, recordOnboarding: (Player, number) -> 
 		return session.choose(userId, { origin = origin :: Save.Origin })
 	end)
 
+	-- The tutorial fight on the current combat rules (Core/TutorialFight). Same
+	-- request checks as the Act battle routes; Manual QTE rings that run out are
+	-- missed on a timer and pushed with TutorialFightSnapshotChanged.
+	local fightRoutes = Remote.TutorialFight
+	local fightUpdates = Instance.new("RemoteEvent")
+	fightUpdates.Name = fightRoutes.TutorialFightSnapshotChanged.name
+	fightUpdates.Parent = folder
+
+	local timers: { [number]: { battleId: string, deadline: number } } = {}
+	local function scheduleCheck(player: Player)
+		local userId = player.UserId
+		local battleId, deadline = session.nextCheck(userId)
+		local previous = timers[userId]
+		if previous and previous.battleId == battleId and previous.deadline == deadline then return end
+		timers[userId] = nil
+		if player.Parent ~= Players or not battleId or not deadline then return end
+		local timer = { battleId = battleId, deadline = deadline }
+		timers[userId] = timer
+		local function expire()
+			if player.Parent ~= Players or timers[userId] ~= timer then return end
+			if inFlight[userId] then
+				task.delay(0.05, expire)
+				return
+			end
+			timers[userId] = nil
+			inFlight[userId] = true
+			local ok, result = pcall(session.expireChecks, userId, timer.battleId)
+			inFlight[userId] = nil
+			if not ok then
+				warn("Tutorial QTE timeout failed", result)
+			elseif result and player.Parent == Players then
+				if result.ok and result.profile.tutorialCompleted then recordOnboarding(player, 4) end
+				fightUpdates:FireClient(player, result.snapshot)
+			end
+			scheduleCheck(player)
+		end
+		task.delay(math.max(0, deadline - now()), expire)
+	end
+
+	local function createFightRemote(name: string, handler: (number, { [string]: unknown }) -> Remote.TutorialFightResponse)
+		local remote = Instance.new("RemoteFunction")
+		remote.Name = name
+		remote.OnServerInvoke = function(player: Player, payload: unknown)
+			if type(payload) ~= "table" then
+				return invalid("Expected a tutorial fight request.")
+			end
+			local userId = player.UserId
+			if player.Parent ~= Players or inFlight[userId] then
+				return { ok = false, code = "NotReady", message = "Wait for the current tutorial request." }
+			end
+			inFlight[userId] = true
+			local ok, result = pcall(handler, userId, payload :: { [string]: unknown })
+			inFlight[userId] = nil
+			if player.Parent ~= Players then
+				session.remove(userId)
+				return { ok = false, code = "NotReady", message = "You left the tutorial." }
+			end
+			scheduleCheck(player)
+			if not ok then
+				warn("Tutorial fight request failed", name, result)
+				return { ok = false, code = "NotReady", message = "The tutorial request failed. Try again." }
+			end
+			if result.ok then
+				recordOnboarding(player, if result.profile.tutorialCompleted then 4 else 3)
+			end
+			return result
+		end
+		remote.Parent = folder
+	end
+
+	createFightRemote(fightRoutes.StartTutorialFight.name, function(userId, payload)
+		if next(payload) ~= nil then
+			return invalid("StartTutorialFight takes an empty request.")
+		end
+		return session.startFight(userId)
+	end)
+	createFightRemote(fightRoutes.RestartTutorialFight.name, function(userId, payload)
+		if type(payload.battleId) ~= "string" or not validRevision(payload.expectedRevision) then
+			return invalid("Invalid battle or revision.")
+		end
+		return session.restartFight(userId, { battleId = payload.battleId :: string, expectedRevision = payload.expectedRevision :: number })
+	end)
+
+	local function addFightCommand(name: string, kind: "Get" | "Primary" | "Secondary" | "Check" | "Mode")
+		createFightRemote(name, function(userId, payload)
+			local actor = payload.actorId
+			local valid = type(payload.battleId) == "string"
+			if kind == "Primary" or kind == "Secondary" or kind == "Mode" then
+				valid = valid and validRevision(payload.expectedRevision)
+			end
+			if kind == "Primary" then
+				valid = valid and type(actor) == "string" and type(payload.moveId) == "string"
+					and (payload.slot == "Primary" or payload.slot == "BonusPrimary")
+					and (payload.targetId == nil or type(payload.targetId) == "string")
+			elseif kind == "Secondary" then
+				local action = payload.kind
+				valid = valid and type(actor) == "string" and (
+					action == "EndTurn" or action == "Retreat"
+					or (action == "UseBeltItem" and type(payload.itemId) == "string" and type(payload.targetId) == "string")
+				)
+			elseif kind == "Mode" then
+				valid = valid and (payload.qteMode == "Manual" or payload.qteMode == "UntimedCue" or payload.qteMode == "AutoGood")
+			elseif kind == "Check" then
+				local index, input = payload.checkIndex, payload.input
+				valid = valid and type(payload.challengeId) == "string" and (index == 1 or index == 2 or index == 3)
+					and (input == "Confirm" or input == "Left" or input == "Center" or input == "Right")
+			end
+			if not valid then
+				return invalid("Invalid battle input.")
+			end
+			return session.fight(userId, ({ kind = kind, request = payload } :: unknown) :: Fight.Command)
+		end)
+	end
+	addFightCommand(fightRoutes.GetTutorialFightSnapshot.name, "Get")
+	addFightCommand(fightRoutes.SubmitTutorialFightPrimary.name, "Primary")
+	addFightCommand(fightRoutes.SubmitTutorialFightSecondary.name, "Secondary")
+	addFightCommand(fightRoutes.SubmitTutorialFightQteCheck.name, "Check")
+	addFightCommand(fightRoutes.SetTutorialFightQteMode.name, "Mode")
+
 	Players.PlayerRemoving:Connect(function(player)
+		timers[player.UserId] = nil
 		session.remove(player.UserId)
 	end)
 	folder.Parent = Shared

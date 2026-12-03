@@ -142,6 +142,21 @@ export type ActBattleResponse =
 
 export type ActBattleSnapshotChanged = Map.ActBattleSnapshot
 
+-- The tutorial fight on the current combat rules (Core/TutorialFight). Its
+-- routes take the Act battle requests; Start returns the open fight or makes
+-- one, Restart replaces a lost fight. A reply carries the tutorial profile,
+-- whose tutorialCompleted turns true with the final Victory.
+export type StartTutorialFightRequest = {}
+export type RestartTutorialFightRequest = SandboxBattleRevision
+export type TutorialFightResponse =
+	{ ok: true, snapshot: Map.ActBattleSnapshot, profile: SaveTypes.Profile }
+	| {
+		ok: false,
+		code: SandboxErrorCode | ErrorCode,
+		message: string,
+		snapshot: Map.ActBattleSnapshot?,
+	}
+
 export type GetPhase4SnapshotRequest = {}
 export type Phase4SnapshotResponse = Phase4.SnapshotResponse
 export type Phase4ActionRequest = Phase4.ActionRequest
@@ -167,6 +182,17 @@ return table.freeze({
 	SubmitPrimaryAction = remoteFunction("SubmitPrimaryAction"),
 	RetryTutorial = remoteFunction("RetryTutorial"),
 	ChooseOrigin = remoteFunction("ChooseOrigin"),
+	-- In the TutorialRemotes folder too.
+	TutorialFight = table.freeze({
+		StartTutorialFight = remoteFunction("StartTutorialFight"),
+		RestartTutorialFight = remoteFunction("RestartTutorialFight"),
+		GetTutorialFightSnapshot = remoteFunction("GetTutorialFightSnapshot"),
+		SubmitTutorialFightPrimary = remoteFunction("SubmitTutorialFightPrimary"),
+		SubmitTutorialFightSecondary = remoteFunction("SubmitTutorialFightSecondary"),
+		SubmitTutorialFightQteCheck = remoteFunction("SubmitTutorialFightQteCheck"),
+		SetTutorialFightQteMode = remoteFunction("SetTutorialFightQteMode"),
+		TutorialFightSnapshotChanged = remoteEvent("TutorialFightSnapshotChanged"),
+	}),
 	Sandbox = table.freeze({
 		FolderName = "BlackSabbathRemotes",
 		StartSandbox = remoteFunction("StartSandbox"),

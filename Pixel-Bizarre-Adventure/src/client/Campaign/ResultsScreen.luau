@@ -6,7 +6,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
-local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
+local RecruitCard = require(script.Parent.RecruitCard)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
 
@@ -21,6 +21,9 @@ local ResultsScreen = {}
 
 function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local frame = PixelUi.frame(root, "Results", 0, 0, 320, 180, Palette.Backdrop)
+	local snapshot: Snapshot? = nil
+	local busy = false
+	local recruitPressed: () -> ()
 	local topBar = CampaignUi.topBar(frame)
 
 	local bannerOutline, banner = PixelUi.box(frame, "Banner", 20, 20, 280, 26, Palette.PurpleDark)
@@ -39,22 +42,19 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 	local totals = PixelUi.label(rewards, "Totals", 0, 82, 140, 9, "", Colors.Text)
 
-	-- Recruit card.
-	local recruitOutline, recruit = PixelUi.box(frame, "Recruit", 166, 52, 134, 96, Palette.PurpleDark)
-	local spriteHolder = PixelUi.frame(recruit, "Sprite", -22, -6, 96, 96)
-	local recruitTitle = PixelUi.label(recruit, "Title", 50, 3, 82, 9, "NEW ALLY!", Palette.Gold)
-	local recruitName = PixelUi.label(recruit, "Name", 50, 13, 82, 9, "", Colors.Text)
-	local recruitText = PixelUi.label(recruit, "Text", 50, 24, 82, 44, "", Colors.TextDim)
-	recruitText.TextWrapped = true
-	recruitText.TextYAlignment = Enum.TextYAlignment.Top
-	local recruitButton = CampaignUi.button(recruit, "RecruitButton", 50, 74, 80, 16, "RECRUIT")
+	-- Recruit card, in the Bag and Party window style on a 640 x 360 layer.
+	local hiRes = PixelUi.frame(frame, "RecruitLayer", 0, 0, 640, 360)
+	local hiScale = Instance.new("UIScale")
+	hiScale.Scale = 0.5
+	hiScale.Parent = hiRes
+	local recruitCard = RecruitCard.new(hiRes, 332, 100, function()
+		recruitPressed()
+	end)
+	recruitCard.frame.Visible = false
 
 	local mapButton = CampaignUi.button(frame, "MapButton", 92, 156, 64, 18, "MAP")
 	local hubButton = CampaignUi.button(frame, "HubButton", 164, 156, 64, 18, "HUB")
 
-	local snapshot: Snapshot? = nil
-	local busy = false
-	local spriteKey: string? = nil
 
 	local function render(current: Snapshot)
 		local scene = current.scene
@@ -101,32 +101,22 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 		local companion = current.companion
 		local offered = companion.state == "Offered"
-		recruitOutline.Visible = companion.state ~= "Locked"
-		rewards.Position = UDim2.fromOffset(if recruitOutline.Visible then 20 else 90, 52)
-		local key: string? = nil
+		recruitCard.frame.Visible = companion.state ~= "Locked"
+		rewards.Position = UDim2.fromOffset(if recruitCard.frame.Visible then 20 else 90, 52)
 		if companion.state ~= "Locked" then
-			key = companion.spriteKey or "CompanionIdle"
-			recruitName.Text = string.upper(companion.label)
-			recruitText.Text = companion.description
-			recruitTitle.Text = if offered then "NEW ALLY!" else "IN YOUR PARTY"
-			recruitTitle.TextColor3 = if offered then Palette.Gold else Colors.Active
-			recruitButton.outline.Visible = offered
+			recruitCard.set({
+				companionId = companion.companionId, label = companion.label,
+				description = companion.description, spriteKey = companion.spriteKey,
+			}, if offered then "Offered" else "Recruited")
 			if companion.state == "Offered" then
-				recruitButton.setState(if companion.legality.canUse and not busy then "Primary" else "Disabled")
-			end
-		end
-		if key ~= spriteKey then
-			spriteKey = key
-			spriteHolder:ClearAllChildren()
-			if key then
-				FighterSprite.create(spriteHolder, key :: any, false)
+				recruitCard.setEnabled(companion.legality.canUse and not busy)
 			end
 		end
 		mapButton.setState(if busy then "Disabled" else "Normal")
 		hubButton.setState(if busy then "Disabled" else "Normal")
 	end
 
-	recruitButton.button.Activated:Connect(function()
+	function recruitPressed()
 		local current = snapshot
 		if busy or not current or current.companion.state ~= "Offered" then
 			return
@@ -137,7 +127,7 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			return
 		end
 		actions.submit({ kind = "RecruitCompanion", offerId = companion.offerId })
-	end)
+	end
 	mapButton.button.Activated:Connect(function()
 		if not busy then
 			actions.submit({ kind = "Navigate", destination = "ActMap" })

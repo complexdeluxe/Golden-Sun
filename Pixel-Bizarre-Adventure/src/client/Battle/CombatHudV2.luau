@@ -36,6 +36,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
@@ -119,6 +120,13 @@ export type CombatHudV2 = {
 	setMock: (self: CombatHudV2, isMock: boolean) -> (),
 	-- Act fights: replace the outcome banner's line and button. A nil button hides it.
 	setOutcomeNote: (self: CombatHudV2, line: string?, button: string?) -> (),
+	-- Cutscenes (the tutorial): hide every plate, banner and the dock so only
+	-- the stage and fighters show, then bring them back in. introduceChrome
+	-- slides the dock up, drops the fighter plates in and slides the top
+	-- corners down, one after another like the title's slot cards, and returns
+	-- once they have landed. hideChrome(true) slides them back out first.
+	hideChrome: (self: CombatHudV2, animated: boolean?) -> (),
+	introduceChrome: (self: CombatHudV2) -> (),
 	destroy: (self: CombatHudV2) -> (),
 }
 
@@ -2204,6 +2212,63 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		if snapshot then
 			renderOutcome(snapshot)
 		end
+	end
+
+	-- Chrome in and out (cutscenes) ----------------------------------------------------
+	-- Each piece slides from this many overlay pixels away, in this order, like
+	-- the title's slot cards (Cubic out, staggered).
+	local CHROME_SLIDE_SECONDS = 0.35
+	local CHROME_GAP_SECONDS = 0.2
+	local chromeHome: { [GuiObject]: UDim2 } = {}
+	local function chromePieces(): { { piece: GuiObject, dy: number } }
+		local pieces: { { piece: GuiObject, dy: number } } = {
+			{ piece = dock, dy = (DOCK_H + 4) * PixelUi.HUD_SCALE },
+			{ piece = fighterHud, dy = -40 * PixelUi.HUD_SCALE },
+		}
+		for _, child in hud:GetChildren() do
+			if child:IsA("GuiObject") and child ~= dock and child ~= fighterHud then
+				table.insert(pieces, { piece = child, dy = -30 * PixelUi.HUD_SCALE })
+			end
+		end
+		return pieces
+	end
+	local function home(piece: GuiObject): UDim2
+		local saved = chromeHome[piece]
+		if not saved then
+			saved = piece.Position
+			chromeHome[piece] = saved
+		end
+		return saved :: UDim2
+	end
+
+	function self.hideChrome(_self: CombatHudV2, animated: boolean?)
+		if animated and hud.Visible then
+			local info = TweenInfo.new(CHROME_SLIDE_SECONDS, Enum.EasingStyle.Cubic, Enum.EasingDirection.In)
+			for _, entry in chromePieces() do
+				TweenService:Create(entry.piece, info, { Position = home(entry.piece) + UDim2.fromOffset(0, entry.dy) }):Play()
+			end
+			task.wait(CHROME_SLIDE_SECONDS)
+		end
+		hud.Visible = false
+	end
+
+	function self.introduceChrome(_self: CombatHudV2)
+		local pieces = chromePieces()
+		for _, entry in pieces do
+			entry.piece.Position = home(entry.piece) + UDim2.fromOffset(0, entry.dy)
+		end
+		hud.Visible = true
+		local info = TweenInfo.new(CHROME_SLIDE_SECONDS, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out)
+		-- Dock, then the plates, then the top corners together.
+		for index, entry in pieces do
+			local step = math.min(index, 3) - 1
+			task.delay(step * CHROME_GAP_SECONDS, function()
+				if entry.piece.Parent then
+					TweenService:Create(entry.piece, info, { Position = home(entry.piece) }):Play()
+				end
+			end)
+		end
+		task.wait(2 * CHROME_GAP_SECONDS + CHROME_SLIDE_SECONDS)
 	end
 
 	-- Roblox's player list can cover the top-right combat controls.
