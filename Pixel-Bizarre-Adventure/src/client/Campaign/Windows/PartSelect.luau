@@ -82,6 +82,13 @@ local function card(parent: Instance, name: string, w: number, h: number): Card
 	title.ZIndex = 3
 	local press = PixelUi.button(frame, "Press", 0, 0, w, h, "")
 	press.ZIndex = 4
+	-- Everything follows the frame's size, so the art grows with it when a
+	-- Part is picked.
+	for _, item in { image, fallback, lock, press } do
+		(item :: GuiObject).Size = UDim2.fromScale(1, 1)
+	end
+	title.Position = UDim2.new(0, 0, 1, -18)
+	title.Size = UDim2.new(1, 0, 0, 16)
 	return { frame = frame, image = image, lock = lock, title = title, press = press, fallback = fallback }
 end
 

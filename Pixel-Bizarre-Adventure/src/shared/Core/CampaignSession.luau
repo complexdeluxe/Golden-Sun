@@ -77,7 +77,9 @@ end
 -- open and unfinished, otherwise the earliest unfinished open Part.
 local function chooseAct(profile: Profile.Profile, selected: number?): number
 	local first = profile.actOne.clears
-	if selected and Progression.unlocked(profile.progression, first, selected) and not partFinished(profile, selected) then
+	-- A Part the player picked opens even when it is finished, so cleared
+	-- Parts can be replayed.
+	if selected and Progression.unlocked(profile.progression, first, selected) then
 		return selected
 	end
 	local current = Progression.currentAct(profile.progression, first)

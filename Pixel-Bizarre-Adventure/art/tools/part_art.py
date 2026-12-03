@@ -211,6 +211,104 @@ def lm_colosseum():
     for y in (9,15):
         for x in range(4,20,4): d.rectangle((x,y,x+1,y+3),fill=(90,60,50))
     d.polygon([(14,6),(22,6),(22,2)],fill=INK); return im
+GOLD=(250,210,90); STONE=(150,144,150); STONED=(110,104,116)
+def lm_bigben():
+    im=L(); d=ImageDraw.Draw(im)
+    d.rectangle((8,7,15,23),fill=INK); d.rectangle((9,8,14,22),fill=(196,164,104))
+    for y in range(13,22,3): d.line((9,y,14,y),fill=(160,126,74))
+    d.rectangle((7,6,16,13),fill=INK); d.rectangle((8,7,15,12),fill=(206,176,112))
+    d.ellipse((9,7,14,12),fill=INK); d.ellipse((10,8,13,11),fill=(248,240,210)); d.point((11,9),fill=INK); d.point((12,10),fill=INK)
+    d.polygon([(8,6),(11,0),(12,0),(15,6)],fill=INK); d.polygon([(9,5),(11,1),(12,1),(14,5)],fill=(70,90,80))
+    d.rectangle((10,19,13,22),fill=INK); return im
+def lm_burning():
+    im=lm_house((150,110,100),(90,50,50)); d=ImageDraw.Draw(im)
+    for x,h in ((4,7),(9,10),(14,8),(18,6)):
+        d.polygon([(x-2,12),(x,12-h),(x+2,12)],fill=(240,90,40)); d.polygon([(x-1,12),(x,12-h+3),(x+1,12)],fill=(255,210,80))
+    d.rectangle((7,14,9,16),fill=(255,170,60)); d.rectangle((14,14,16,16),fill=(255,170,60)); return im
+def lm_stonetower():
+    im=L(); d=ImageDraw.Draw(im)
+    d.rectangle((5,5,18,23),fill=INK); d.rectangle((6,6,17,22),fill=STONE)
+    for x in range(5,19,3): d.rectangle((x,2,x+1,5),fill=INK); d.rectangle((x,3,x+1,5),fill=STONE) if x<18 else None
+    d.rectangle((5,2,18,2),fill=(0,0,0,0))
+    for y in range(9,22,4):
+        for x in range(6+(y//4)%2*2,17,4): d.point((x,y),fill=STONED)
+    d.rectangle((10,8,13,11),fill=INK); d.point((11,9),fill=GOLD)
+    d.rectangle((9,17,14,22),fill=INK); return im
+def lm_cactus():
+    im=L(); d=ImageDraw.Draw(im); G=(70,150,80); GD=(40,100,60)
+    for box in ((9,3,14,22),(3,8,7,15),(16,6,20,13)):
+        x0,y0,x1,y1=box; d.rounded_rectangle((x0-1,y0-1,x1+1,y1+1),2,fill=INK); d.rounded_rectangle(box,2,fill=G)
+    d.rectangle((5,14,9,16),fill=INK); d.rectangle((5,14,9,15),fill=G); d.rectangle((14,11,18,13),fill=INK); d.rectangle((14,11,18,12),fill=G)
+    d.line((11,5,11,21),fill=GD); d.point((12,3),fill=(240,110,150)); d.rectangle((2,22,21,23),fill=(210,170,100)); return im
+def lm_pillar():
+    im=L(); d=ImageDraw.Draw(im)
+    d.rectangle((8,2,15,23),fill=INK); d.rectangle((9,3,14,22),fill=(200,180,150))
+    for y in (6,12,18): d.line((9,y,14,y),fill=(150,128,100))
+    d.rectangle((6,0,17,3),fill=INK); d.rectangle((7,1,16,2),fill=(220,200,170))
+    d.polygon([(4,23),(8,19),(15,19),(19,23)],fill=INK); d.polygon([(6,23),(9,20),(14,20),(17,23)],fill=(170,150,120))
+    d.point((10,9),fill=(255,120,60)); d.point((13,15),fill=(255,120,60)); return im
+def lm_stones():
+    im=L(); d=ImageDraw.Draw(im)
+    for x0,y0,w in ((1,10,5),(8,5,7),(17,9,5)):
+        d.rectangle((x0,y0,x0+w,23),fill=INK); d.rectangle((x0+1,y0+1,x0+w-1,22),fill=STONE); d.line((x0+w-1,y0+1,x0+w-1,22),fill=STONED)
+    d.rectangle((6,3,17,6),fill=INK); d.rectangle((7,4,16,5),fill=(176,170,176)); return im
+def lm_pagoda():
+    im=L(); d=ImageDraw.Draw(im); R=(200,60,60); W=(230,200,150)
+    for y,hw in ((19,10),(13,8),(7,6)):
+        d.rectangle((12-hw+2,y,11+hw-2,y+4),fill=INK); d.rectangle((12-hw+3,y+1,11+hw-3,y+4),fill=W)
+        d.polygon([(12-hw,y+1),(12-hw+2,y-2),(11+hw-2,y-2),(11+hw,y+1)],fill=INK); d.polygon([(12-hw+1,y),(12-hw+3,y-1),(11+hw-3,y-1),(11+hw-1,y)],fill=R)
+    d.line((11,0,11,4),fill=INK); d.line((12,0,12,4),fill=GOLD); d.rectangle((10,20,13,23),fill=INK); return im
+def lm_fog():
+    im=lm_house((140,140,160),(90,90,110)); d=ImageDraw.Draw(im); F=(220,224,232,200)
+    for y,x0,x1 in ((8,0,10),(15,8,23),(19,0,14)): d.rectangle((x0,y,x1,y+1),fill=F)
+    return im
+def lm_hallway():
+    im=L(); d=ImageDraw.Draw(im); P=(90,60,110)
+    d.rectangle((2,4,21,23),fill=INK); d.rectangle((3,5,20,22),fill=P)
+    d.ellipse((6,6,17,17),fill=INK); d.rectangle((6,11,17,22),fill=INK); d.ellipse((8,8,15,15),fill=(20,10,24)); d.rectangle((8,11,15,22),fill=(20,10,24))
+    for x in (4,18): d.rectangle((x,8,x+1,20),fill=(130,100,150))
+    d.point((11,13),fill=GOLD); d.point((12,13),fill=GOLD); return im
+def lm_powerline():
+    im=L(); d=ImageDraw.Draw(im); WOOD=(120,84,60)
+    d.rectangle((10,3,13,23),fill=INK); d.rectangle((11,4,12,22),fill=WOOD)
+    d.rectangle((4,5,19,7),fill=INK); d.rectangle((5,6,18,6),fill=WOOD)
+    for x in (5,18): d.rectangle((x,4,x,5),fill=(200,200,210))
+    d.line((0,9,5,6),fill=INK); d.line((18,6,23,9),fill=INK)
+    d.polygon([(17,10),(20,13),(18,13),(21,17),(16,12),(18,12)],fill=(255,230,80)); return im
+def lm_book():
+    im=L(); d=ImageDraw.Draw(im)
+    d.polygon([(1,8),(11,10),(12,10),(22,8),(22,20),(12,22),(11,22),(1,20)],fill=INK)
+    d.polygon([(2,9),(11,11),(11,21),(2,19)],fill=(240,232,214)); d.polygon([(12,11),(21,9),(21,19),(12,21)],fill=(226,216,196))
+    for y in (13,15,17): d.line((4,y-1,9,y),fill=(150,140,130)); d.line((14,y,19,y-1),fill=(150,140,130))
+    d.line((16,1,20,8),fill=INK); d.line((17,1,21,8),fill=(60,180,90)); d.point((20,8),fill=INK); return im
+def lm_estate():
+    im=L(); d=ImageDraw.Draw(im); WALL=(226,218,200); ROOF=(70,76,96)
+    d.rectangle((3,12,20,22),fill=INK); d.rectangle((4,13,19,21),fill=WALL)
+    d.polygon([(0,13),(4,7),(19,7),(23,13)],fill=INK); d.polygon([(2,12),(5,8),(18,8),(21,12)],fill=ROOF)
+    for x in (6,10,14): d.rectangle((x,15,x+2,18),fill=(150,110,70))
+    d.rectangle((17,15,18,21),fill=INK); d.point((11,4),fill=(220,60,120)); return im
+def lm_boat():
+    im=L(); d=ImageDraw.Draw(im)
+    d.polygon([(1,15),(22,15),(19,20),(4,20)],fill=INK); d.polygon([(3,16),(20,16),(18,19),(5,19)],fill=(236,236,240))
+    d.line((3,17,19,17),fill=(60,110,190)); d.rectangle((11,3,12,15),fill=INK)
+    d.polygon([(13,4),(20,13),(13,13)],fill=INK); d.polygon([(13,6),(18,12),(13,12)],fill=(240,230,200))
+    d.rectangle((0,21,23,23),fill=(60,130,200)); d.line((2,22,6,22),fill=(150,200,240)); d.line((14,22,18,22),fill=(150,200,240)); return im
+def lm_venice():
+    im=L(); d=ImageDraw.Draw(im); B=(220,180,130)
+    d.rectangle((0,16,23,23),fill=(50,110,150)); d.line((3,19,8,19),fill=(130,190,220)); d.line((14,21,20,21),fill=(130,190,220))
+    d.pieslice((2,6,21,25),180,360,fill=INK); d.pieslice((4,8,19,23),180,360,fill=B); d.pieslice((7,11,16,20),180,360,fill=(50,110,150))
+    d.rectangle((2,15,21,16),fill=INK)
+    for x in (5,9,13,17): d.point((x,10),fill=INK)
+    return im
+LAND_D={
+ 1:{'D1':lm_bigben,'D2':lm_burning,'D3':lm_stonetower},
+ 2:{'D1':lm_cactus,'D2':lm_pillar,'D3':lm_stones},
+ 3:{'D1':lm_pagoda,'D2':lm_fog,'D3':lm_hallway},
+ 4:{'D1':lm_powerline,'D2':lm_book,'D3':lm_estate},
+ 5:{'D1':lm_boat,'D2':lm_venice,'D3':lm_colosseum},
+}
+for p,v in LAND_D.items():
+    for k,fn in v.items(): fn().resize((96,96),Image.NEAREST).save(OUT+f'land{p}_{k}.png')
 LAND={
  1:{'D':lambda:lm_tower((120,100,120),(150,40,60)),'Castle':lambda:lm_castle((90,70,100),(150,40,60))},
  2:{'D':lm_pillars,'Castle':lambda:lm_castle((150,130,110),(90,120,70))},

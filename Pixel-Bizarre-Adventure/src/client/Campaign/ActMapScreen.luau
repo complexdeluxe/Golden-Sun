@@ -90,7 +90,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local win = panel.frame
 	local title = assert(panel.title)
 	title.TextSize = MenuKit.TEXT
-	local levelLabel = WindowKit.label(win, "Level", 300, 2, 150, 18, "", MenuKit.SMALL, Colors.Emerald, Enum.TextXAlignment.Right)
+	local levelLabel = WindowKit.label(win, "Level", WindowKit.WINDOW_W - 340, 2, 204, 18, "", MenuKit.SMALL, Colors.Emerald, Enum.TextXAlignment.Right)
 	local partsButton = WindowKit.button(win, "Parts", WindowKit.WINDOW_W - 128, 3, 60, 16, "PARTS", "Normal", MenuKit.TINY)
 	local hubButton = WindowKit.button(win, "Hub", WindowKit.WINDOW_W - 64, 3, 58, 16, "< HUB", "Normal", MenuKit.TINY)
 
@@ -237,9 +237,13 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 
 	local function drawLandmark(parent: Frame, part: number, node: NodeView, color: Color3)
-		local id = PartArt.landmark(part, node.id)
+		local id, cell = PartArt.landmark(part, node.id)
 		if id then
-			WindowKit.image(parent, "Landmark", 0, 0, LANDMARK, LANDMARK, id)
+			local image = WindowKit.image(parent, "Landmark", 0, 0, LANDMARK, LANDMARK, id)
+			if cell then
+				image.ImageRectOffset = cell
+				image.ImageRectSize = Vector2.new(PartArt.LANDMARK_CELL, PartArt.LANDMARK_CELL)
+			end
 			return
 		end
 		-- Until the landmark art is uploaded: a little tower in the Part's colour.

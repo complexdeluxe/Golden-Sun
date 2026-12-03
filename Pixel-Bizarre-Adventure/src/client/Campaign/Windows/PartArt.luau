@@ -45,6 +45,9 @@ PartArt.Uploaded = {
 		["4:D"] = "rbxassetid://137472420232634", ["4:Castle"] = "rbxassetid://91673927543585",
 		["5:D"] = "rbxassetid://96008178156191", ["5:Castle"] = "rbxassetid://132042335655343",
 	} :: { [string]: string },
+	-- Every Dungeon has its own landmark on one sheet (landmarks_dungeons.png,
+	-- 288 x 480): row = Part, column = D1..D3, 96 x 96 each.
+	DungeonSheet = "rbxassetid://133713522523298",
 	Flag = "",
 	FlagCleared = "",
 }
@@ -83,10 +86,20 @@ function PartArt.map(part: number): string?
 	return uploaded(PartArt.Uploaded.Map[part])
 end
 
-function PartArt.landmark(part: number, nodeId: string): string?
+PartArt.LANDMARK_CELL = 96
+
+-- The landmark's image and, for a Dungeon on the shared sheet, the top-left
+-- of its 96 x 96 cell.
+function PartArt.landmark(part: number, nodeId: string): (string?, Vector2?)
 	local landmarks = PartArt.Uploaded.Landmark
-	return uploaded(landmarks[`{part}:{nodeId}`])
-		or (if string.sub(nodeId, 1, 1) == "D" then uploaded(landmarks[`{part}:D`]) else nil)
+	local own = uploaded(landmarks[`{part}:{nodeId}`])
+	if own then return own, nil end
+	local column = tonumber(string.match(nodeId, "^D(%d)$"))
+	local sheet = uploaded(PartArt.Uploaded.DungeonSheet)
+	if sheet and column and column >= 1 and column <= 3 and part >= 1 and part <= 5 then
+		return sheet, Vector2.new((column - 1) * PartArt.LANDMARK_CELL, (part - 1) * PartArt.LANDMARK_CELL)
+	end
+	return if string.sub(nodeId, 1, 1) == "D" then uploaded(landmarks[`{part}:D`]) else nil, nil
 end
 
 -- The node the player is up to in a Part, given how many are cleared.

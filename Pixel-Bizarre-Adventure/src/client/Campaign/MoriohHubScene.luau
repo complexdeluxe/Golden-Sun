@@ -19,20 +19,27 @@ local Art = require(ReplicatedStorage.Shared.Data.MoriohHubArt)
 local Layout = require(ReplicatedStorage.Shared.Data.PublicHubLayout)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local Audio = require(script.Parent.Parent.Audio.Audio)
 
 -- One full day takes CYCLE seconds; each change of light fades over FADE.
 local CYCLE = 600
 local FADE = 45
 -- The train crosses every TRAIN_EVERY seconds and takes TRAIN_TIME to cross.
 local TRAIN_EVERY = 120
-local TRAIN_TIME = 9
-local CAR_SPEED = 120 -- map pixels per second
+-- About 200 map pixels a second, well ahead of the cars.
+local TRAIN_TIME = 4
+local CAR_SPEED = 110 -- map pixels per second
 -- Players are drawn at this size on the FighterSprite 96 x 96 canvas.
 local PLAYER_SCALE = 0.5
 local FEET_ROW = 88
 local HOVER_GROW = 1.08
 local HOVER_LIFT = 2
 local HOVER_YELLOW = Color3.fromRGB(255, 214, 64)
+local HOVER_TWEEN = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+-- "COMING SOON": shown, held, faded out; at most once per SOON_COOLDOWN.
+local SOON_HOLD = 0.8
+local SOON_FADE = 0.7
+local SOON_COOLDOWN = 4
 local NAME_HEIGHT = 16
 local MUSIC_VOLUME = 0.5
 local MUSIC_FADE = 2.5
@@ -109,17 +116,56 @@ local function new(
 	local train = piece("train", 3)
 	train.Visible = false
 
-	-- Hovering an open building lifts it, grows it from its base and rings
-	-- it in yellow. Under-construction places are washed out in the sheets
-	-- and never react. Open places keep a name box on screen.
+	-- Hovering an open building tweens it bigger from its base, lifts it and
+	-- grows a yellow outline in round it; its name box lights up with it. The
+	-- name boxes themselves don't react to the mouse. Places that aren't open
+	-- yet flash "COMING SOON" over the sprite instead, then fade it out.
+	local function hitArea(label: ImageLabel, z: number): TextButton
+		local button = Instance.new("TextButton")
+		button.Name = "Click"
+		button.Text = ""
+		button.BackgroundTransparency = 1
+		button.Size = UDim2.fromScale(1, 1)
+		button.ZIndex = z
+		button.Parent = label
+		return button
+	end
+	local function comingSoon(key: string, label: ImageLabel, z: number)
+		local sprite = Art.Sprites[key]
+		local flash = PixelUi.label(root, key .. "Soon", sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 8, sprite.w + 40, 16,
+			"COMING SOON", HOVER_YELLOW, Enum.TextXAlignment.Center)
+		flash.TextSize = NAME_TEXT
+		flash.TextStrokeTransparency = 0
+		flash.ZIndex = NAME_Z
+		flash.TextTransparency = 1
+		flash.TextStrokeTransparency = 1
+		local shownAt = -math.huge
+		hitArea(label, z).MouseEnter:Connect(function()
+			local now = os.clock()
+			if now - shownAt < SOON_COOLDOWN then return end
+			shownAt = now
+			flash.TextTransparency, flash.TextStrokeTransparency = 0, 0
+			flash.Position = UDim2.fromOffset(sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 8)
+			TweenService:Create(flash, TweenInfo.new(SOON_FADE, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, SOON_HOLD), {
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+				Position = UDim2.fromOffset(sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 16),
+			}):Play()
+		end)
+	end
 	local function building(key: string, z: number)
 		local sprite = Art.Sprites[key]
 		local label = piece(key, z)
 		local action, name = sprite.action, sprite.label
-		if not action or not name or Art.Construction[key] or Art.Inactive[key] then return end
+		if not action or not name then return end
+		if Art.Construction[key] or Art.Inactive[key] then
+			comingSoon(key, label, z)
+			return
+		end
 		local pad = Art.OutlinePad
 		local ring: ImageLabel? = nil
 		local outline = Art.Outlines[key]
+		local outlineX, outlineY = if outline then outline.x else 0, if outline then outline.y else 0
 		if outline then
 			local edge = Instance.new("ImageLabel")
 			edge.Name = key .. "Outline"
@@ -133,71 +179,75 @@ local function new(
 			edge.Parent = root
 			ring = edge
 		end
-		local function place(grow: number, lift: number)
+
+		local box: TextLabel? = nil
+		local stroke: UIStroke? = nil
+		local spot = Art.NameBoxes[key]
+		if spot then
+			local tag = PixelUi.label(root, key .. "Name", spot.x, spot.y, 0, NAME_HEIGHT, string.upper(name), Color3.new(1, 1, 1),
+				Enum.TextXAlignment.Center)
+			tag.AnchorPoint = Vector2.new(0.5, 0.5)
+			tag.AutomaticSize = Enum.AutomaticSize.X
+			tag.BackgroundColor3 = NAME_FILL
+			tag.BackgroundTransparency = 0.1
+			tag.BorderSizePixel = 0
+			tag.TextSize = NAME_TEXT
+			tag.ZIndex = NAME_Z
+			tag.Active = false
+			local padding = Instance.new("UIPadding")
+			padding.PaddingLeft = UDim.new(0, 5)
+			padding.PaddingRight = UDim.new(0, 5)
+			padding.Parent = tag
+			local edge = Instance.new("UIStroke")
+			edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			edge.LineJoinMode = Enum.LineJoinMode.Miter
+			edge.Color = NAME_EDGE
+			edge.Thickness = 1
+			edge.Parent = tag
+			box, stroke = tag, edge
+		end
+
+		-- 0 at rest, 1 fully hovered; tweened, and everything follows it.
+		local amount = Instance.new("NumberValue")
+		amount.Name = "Hover"
+		amount.Parent = label
+		local function place(t: number)
+			local grow = 1 + (HOVER_GROW - 1) * t
 			local w, h = math.round(sprite.w * grow), math.round(sprite.h * grow)
 			local x = sprite.x - math.round((w - sprite.w) / 2)
-			local y = sprite.y + sprite.h - h - lift
+			local y = sprite.y + sprite.h - h - math.round(HOVER_LIFT * t)
 			label.Position = UDim2.fromOffset(x, y)
 			label.Size = UDim2.fromOffset(w, h)
 			local edge = ring
 			if edge then
-				local p = math.round(pad * grow)
-				edge.Position = UDim2.fromOffset(x - p, y - p)
-				edge.Size = UDim2.fromOffset(w + p * 2, h + p * 2)
+				-- The outline grows outwards from the sprite's own edge.
+				local p = pad * t
+				local sx, sy = w / sprite.w, h / sprite.h
+				edge.Visible = t > 0.02
+				edge.Position = UDim2.fromOffset(x - p * sx, y - p * sy)
+				edge.Size = UDim2.fromOffset(w + p * sx * 2, h + p * sy * 2)
+				edge.ImageRectOffset = Vector2.new(outlineX + pad - p, outlineY + pad - p)
+				edge.ImageRectSize = Vector2.new(sprite.w + p * 2, sprite.h + p * 2)
+			end
+			local tag, line = box, stroke
+			if tag and line then
+				line.Color = NAME_EDGE:Lerp(HOVER_YELLOW, t)
+				line.Thickness = 1 + t
+				tag.TextColor3 = Color3.new(1, 1, 1):Lerp(HOVER_YELLOW, t)
 			end
 		end
-		place(1, 0)
+		place(0)
+		amount.Changed:Connect(place)
 		local function hover(on: boolean)
-			if on then place(HOVER_GROW, HOVER_LIFT) else place(1, 0) end
-			local edge = ring
-			if edge then edge.Visible = on end
+			TweenService:Create(amount, HOVER_TWEEN, { Value = if on then 1 else 0 }):Play()
 		end
-		local function open()
-			hover(false)
-			onStation(action, name)
-		end
-		local button = Instance.new("TextButton")
-		button.Name = "Click"
-		button.Text = ""
-		button.BackgroundTransparency = 1
-		button.Size = UDim2.fromScale(1, 1)
-		button.ZIndex = z
-		button.Parent = label
+		local button = hitArea(label, z)
 		button.MouseEnter:Connect(function() hover(true) end)
 		button.MouseLeave:Connect(function() hover(false) end)
-		button.Activated:Connect(open)
-
-		local spot = Art.NameBoxes[key]
-		if spot then
-			local box = PixelUi.button(root, key .. "Name", spot.x, spot.y, 0, NAME_HEIGHT, string.upper(name))
-			box.AnchorPoint = Vector2.new(0.5, 0.5)
-			box.AutomaticSize = Enum.AutomaticSize.X
-			box.BackgroundColor3 = NAME_FILL
-			box.BackgroundTransparency = 0.1
-			box.BorderSizePixel = 0
-			box.TextSize = NAME_TEXT
-			box.TextColor3 = Color3.new(1, 1, 1)
-			box.ZIndex = NAME_Z
-			local padding = Instance.new("UIPadding")
-			padding.PaddingLeft = UDim.new(0, 5)
-			padding.PaddingRight = UDim.new(0, 5)
-			padding.Parent = box
-			local stroke = Instance.new("UIStroke")
-			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-			stroke.LineJoinMode = Enum.LineJoinMode.Miter
-			stroke.Color = NAME_EDGE
-			stroke.Thickness = 1
-			stroke.Parent = box
-			box.MouseEnter:Connect(function()
-				hover(true)
-				stroke.Color = HOVER_YELLOW
-			end)
-			box.MouseLeave:Connect(function()
-				hover(false)
-				stroke.Color = NAME_EDGE
-			end)
-			box.Activated:Connect(open)
-		end
+		button.Activated:Connect(function()
+			hover(false)
+			onStation(action, name)
+		end)
 	end
 	-- Depth: each plaza piece takes an even ZIndex from its base so its
 	-- outline (one below) never covers a neighbour.
@@ -305,6 +355,8 @@ local function new(
 		sound.Name = "HubMusic"
 		sound.SoundId = id :: string
 		sound.Volume = if old then 0 else MUSIC_VOLUME
+		-- In the Music group, so the music volume setting applies.
+		sound.SoundGroup = Audio.groupFor("Music")
 		sound.Parent = SoundService
 		sound.Ended:Connect(function()
 			if current == sound and phase == which then playNext(which) end
