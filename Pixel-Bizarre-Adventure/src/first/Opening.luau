@@ -101,6 +101,9 @@ export type Villain = {
 	-- English subtitles for the quote: { seconds into the clip, line }. Each
 	-- line replaces the one before at a pause in the speech.
 	subtitles: { { any } },
+	-- Seconds into the quote to start the transition, when the clip has a
+	-- quiet tail after the last word (nil: when the clip ends).
+	cutAt: number?,
 }
 
 local UNSET = "rbxassetid://0"
@@ -167,6 +170,10 @@ Opening.CONFIG = {
 	-- Volume of quotes and effects, and of the theme at its loudest.
 	voiceVolume = 0.9,
 	sfxVolume = 0.7,
+	-- Per effect: seconds of silence to skip at the start of the file, and a
+	-- loudness multiplier. The erase sound opens with 0.24 s of silence.
+	sfxTrim = { TimeErase = 0.24 } :: { [string]: number },
+	sfxBoost = { TimeErase = 1.8 } :: { [string]: number },
 	themeVolume = 0.6,
 
 	-- Theme loudness against seconds since it started: { seconds, fraction }.
@@ -243,6 +250,8 @@ Opening.CONFIG = {
 			loopFrom = 0,
 			fadeIn = 0.5,
 			effect = "Explosion",
+			-- The last word ends about 3.9 s in; the clip runs to 4.4 s.
+			cutAt = 3.75,
 			subtitles = {
 				{ 0.25, "I- I did it!" },
 				{ 2.35, "It activated!!" },
@@ -273,14 +282,14 @@ Opening.CONFIG = {
 	},
 
 	slice = {
-		slashes = 12,
+		slashes = 16,
 		-- Seconds into Kars' quote when his theme starts ("...is always alone").
 		themeAt = 1.95,
 		-- Seconds into Kars' theme of the beat drop, when the screen breaks.
 		beatDrop = 3.35,
 		-- The slashes fire rapidly over this many seconds just before the drop,
 		-- in the quiet after the singing.
-		burstSeconds = 0.6,
+		burstSeconds = 0.5,
 		-- Every cut is at least this many degrees off level and off upright,
 		-- and stays this fraction of the screen height clear of the middle.
 		minAngle = 18,
@@ -332,8 +341,8 @@ Opening.CONFIG = {
 
 	-- Ash left hanging over the title after Kira's explosion.
 	ash = {
-		specks = 150,
-		seconds = 8,
+		specks = 220,
+		seconds = 12,
 	},
 
 	timeErase = {
@@ -1084,14 +1093,23 @@ Transitions.Slice = function(ctx: Context)
 	local order = Opening.slashes(ctx.size, config.slashes, rng)
 	local count = #order
 	-- Rapid fire in the quiet just before the drop.
-	local last = config.beatDrop - 0.25
+	local last = config.beatDrop - 0.4
 	local first = last - config.burstSeconds
 	local trails: { Frame } = {}
 	local lastSfx = 0
 	local fading = false
+	-- Wait for the burst on the theme's clock, then fire every slash on the
+	-- frame clock at an even pace (the theme's clock moves in steps, which
+	-- bunched the slashes up with gaps). Starting late squeezes the burst so
+	-- it still ends before the drop.
+	while now() < first do
+		task.wait()
+	end
+	local burst = math.clamp(last - now(), 0.2, config.burstSeconds)
+	local burstStart = os.clock()
 	for i = 1, count do
-		local at = first + (last - first) * (i - 1) / math.max(1, count - 1)
-		while now() < at do
+		local at = burst * (i - 1) / math.max(1, count - 1)
+		while os.clock() - burstStart < at do
 			task.wait()
 		end
 		local a, b = order[i][1], order[i][2]
@@ -1128,7 +1146,7 @@ Transitions.Slice = function(ctx: Context)
 				RunService.RenderStepped:Wait()
 			end
 		end)
-		if not fading and now() >= (first + last) / 2 then
+		if not fading and i >= count / 2 then
 			fading = true
 			local remaining = math.max(0.2, config.beatDrop - now())
 			for _, trail in trails do
@@ -1473,8 +1491,9 @@ end
 -- Kira: the screen shakes hard (it has been trembling since "I did it!",
 -- see Preludes), then the explosion goes off behind it: a pixel fireball of
 -- four rings (deep orange edge, orange, amber, white core) under the black,
--- which bursts outward and burns away to nothing almost at once. Ash from
--- the screen hangs in the air over the title for a few seconds after.
+-- which bursts apart. Ash from the screen hangs in the air over the title for
+-- CONFIG.ash.seconds after. The shake starts the moment his line ends
+-- (cutAt), with no pause.
 local BLAST_RINGS = {
 	-- Colour, final radius as a fraction of the blast, seconds to grow.
 	{ color = Color3.fromRGB(200, 70, 10), reach = 1, seconds = 0.38 },
@@ -1501,7 +1520,7 @@ local function ashFall(ctx: Context, seconds: number)
 	local specks: { Speck } = {}
 	for _ = 1, config.specks do
 		local at = Vector2.new(rng:NextNumber(0, ctx.size.X), rng:NextNumber(0, ctx.size.Y))
-		local side = size * rng:NextInteger(1, 3)
+		local side = size * rng:NextInteger(2, 4)
 		local frame = block(holder, "Ash", at.X, at.Y, side, side, shades[rng:NextInteger(1, #shades)], 0, 1)
 		table.insert(specks, {
 			frame = frame,
@@ -1518,8 +1537,8 @@ local function ashFall(ctx: Context, seconds: number)
 		for _, speck in specks do
 			speck.at += (speck.velocity + Vector2.new(math.sin(elapsed * 2 + speck.wobble) * size * 3, 0)) * dt
 			speck.frame.Position = UDim2.fromOffset(ctx.pixels.snap(speck.at.X), ctx.pixels.snap(speck.at.Y))
-			-- Solid for the first half of its life, then fading.
-			speck.frame.BackgroundTransparency = math.clamp((elapsed / speck.life - 0.5) * 2, 0, 1)
+			-- Solid for most of its life, then fading.
+			speck.frame.BackgroundTransparency = math.clamp((elapsed / speck.life - 0.65) / 0.35, 0, 1)
 		end
 		if elapsed >= seconds then
 			connection:Disconnect()
@@ -1565,8 +1584,8 @@ Transitions.Explosion = function(ctx: Context)
 		end
 	end)
 	ashFall(ctx, Opening.CONFIG.ash.seconds)
-	-- Burst outward and burn away where they are: barely any fall.
-	scatter(ctx, pieces, centre, ctx.size.Y * 0.7, 0.8, 0.15)
+	-- The pieces fly apart and fade as the other screens' do.
+	scatter(ctx, pieces, centre, ctx.size.Y * 1.6, 1.1)
 	cleanup(pieces)
 end
 
@@ -2114,8 +2133,9 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 	end
 
 	local function sfx(id: SfxId): Sound?
-		local sound = newSound(`Sfx_{id}`, config.sfx[id], config.sfxVolume, audio)
+		local sound = newSound(`Sfx_{id}`, config.sfx[id], config.sfxVolume * (config.sfxBoost[id] or 1), audio)
 		if sound then
+			sound.TimePosition = config.sfxTrim[id] or 0
 			sound:Play()
 			sound.Ended:Once(function()
 				sound:Destroy()
@@ -2319,14 +2339,20 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 				return voice.TimeLength > 0
 			end)
 			local length = if voice.TimeLength > 0 then voice.TimeLength + 0.5 else p.holdSeconds
+			local cutAt = entry.cutAt
+			local cut = false
 			waitFor(length, function()
-				return ended
+				cut = cutAt ~= nil and voice.TimePosition >= cutAt
+				return ended or cut
 			end)
 			subtitles:Disconnect()
-			if shownLine > 0 then
+			if shownLine > 0 and not cut then
 				tween(subtitle, 0.2, { TextTransparency = 1 }, Enum.EasingStyle.Linear)
 			end
-			waitFor(p.afterQuote)
+			-- A cut goes straight into the transition, with no pause.
+			if not cut then
+				waitFor(p.afterQuote)
+			end
 		else
 			waitFor(p.holdSeconds)
 		end
