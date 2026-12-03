@@ -18,6 +18,7 @@
 -- already finished the tutorial skips straight to the Origin step. The
 -- campaign controller fetches a fresh campaign snapshot afterwards.
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RemoteContract = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local SaveTypes = require(ReplicatedStorage.Shared.Contracts.SaveTypes)
@@ -44,6 +45,16 @@ local WIFE = Color3.fromRGB(226, 150, 190)
 local GEORGE = Color3.fromRGB(120, 196, 255)
 
 local TutorialFlow = {}
+
+-- Set when RECRUIT is pressed on Danny's card. The campaign controller puts
+-- him in the party once the hub's snapshot arrives (takeDannyRecruit).
+TutorialFlow.dannyRecruited = false
+
+function TutorialFlow.takeDannyRecruit(): boolean
+	local value = TutorialFlow.dannyRecruited
+	TutorialFlow.dannyRecruited = false
+	return value
+end
 
 export type Story = {
 	playerName: string?,
@@ -118,11 +129,20 @@ local function recruitDanny(scene: TutorialScene.Scene)
 	end
 	local thread = coroutine.running()
 	local done = false
-	local card = RecruitCard.new(layer, (640 - RecruitCard.W) // 2, 92, function()
-		if done then
+	-- Only a fresh press on RECRUIT counts: nothing carried over from the
+	-- dialogue, and no keyboard or gamepad selection firing it.
+	GuiService.SelectedObject = nil
+	local armedAt = os.clock() + 0.8
+	local pressStartedAt: number? = nil
+	local card: RecruitCard.Card
+	card = RecruitCard.new(layer, (640 - RecruitCard.W) // 2, 92, function()
+		local started = pressStartedAt
+		pressStartedAt = nil
+		if done or not started or started < armedAt then
 			return
 		end
 		done = true
+		TutorialFlow.dannyRecruited = true
 		Audio.sfx("Victory")
 		task.spawn(thread)
 	end)
@@ -132,6 +152,12 @@ local function recruitDanny(scene: TutorialScene.Scene)
 		description = "The Joestars' loyal dog took a liking to you on the way to the mansion. Add him to your party.",
 		spriteKey = if danny then danny.spriteKey else nil,
 	}, "Offered")
+	card.button.button.Selectable = false
+	card.button.button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			pressStartedAt = os.clock()
+		end
+	end)
 	MenuKit.label(layer, "Lead", 0, 52, 640, 20, "DANNY WANTS TO JOIN YOU!", MenuKit.TITLE, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Center)
 	coroutine.yield()
 	task.wait(0.35)
@@ -194,7 +220,11 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 	scene.run("dario", PixelUi.NATIVE_WIDTH + 20, 1.1)
 	task.wait(0.25)
 	scene.run("wife", PixelUi.NATIVE_WIDTH + 20, 1.3)
-	task.wait(1.5)
+	task.wait(1.2)
+	-- George comes over from the wrecked carriage.
+	scene.addSprite("george", nil, PixelUi.NATIVE_WIDTH + 10, true)
+	scene.walk("george", TutorialScene.FOE_X - 30, 1.6)
+	task.wait(1.8)
 	scene.say("George Joestar", "You there... thank you. You saved my life.", GEORGE)
 	scene.say("George Joestar", "I am George Joestar. Please, come back to my mansion. I insist.", GEORGE)
 	scene.say("George Joestar", "My family owes you a debt, and the night is no place to stay.", GEORGE)

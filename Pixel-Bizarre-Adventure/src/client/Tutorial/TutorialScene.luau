@@ -78,7 +78,8 @@ export type Scene = {
 	addSprite: (id: string, spriteKey: string?, x: number, facingLeft: boolean,
 		appearance: AppearanceTypes.Appearance?, sprites: AppearanceTypes.AppearanceSprites?) -> (),
 	-- Slides a sprite to `x` (world pixels) over `seconds`, bobbing as it runs.
-	run: (id: string, x: number, seconds: number) -> (),
+	run: (id: string, x: number, seconds: number, steady: boolean?) -> (),
+	walk: (id: string, x: number, seconds: number) -> (),
 	-- Types the line in the dialogue box and waits for a click, tap or key.
 	say: (speaker: string, text: string, color: Color3?) -> (),
 	hideDialogue: () -> (),
@@ -293,7 +294,12 @@ function TutorialScene.new(displayOrder: number?): Scene
 		sprites[id] = holder
 	end
 
-	function scene.run(id, x, seconds)
+	-- An even walk (no speed-up), same bob.
+	function scene.walk(id, x, seconds)
+		scene.run(id, x, seconds, true)
+	end
+
+	function scene.run(id, x, seconds, steady)
 		local holder = sprites[id]
 		if not holder then
 			return
@@ -304,7 +310,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 		task.spawn(function()
 			while holder.Parent do
 				local t = math.min(1, (os.clock() - started) / seconds)
-				local eased = t * t
+				local eased = if steady then t else t * t
 				local bob = if t < 1 then -math.abs(math.round(math.sin(t * seconds * 14) * 2)) else 0
 				holder.Position = UDim2.fromOffset(math.round(startX + (x - startX) * eased), baseY + bob)
 				if t >= 1 then

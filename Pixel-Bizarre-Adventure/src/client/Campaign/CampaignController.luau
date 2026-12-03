@@ -195,6 +195,16 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 			note(origin)
 		end
 		refresh()
+		-- Danny was recruited at the end of the tutorial: put him in the party.
+		local latest = snapshot
+		local party = if latest then latest.party else nil
+		if TutorialFlow.takeDannyRecruit() and party and not table.find(party.members, "danny") then
+			local members = table.clone(party.members)
+			if #members < party.maxMembers then
+				table.insert(members, 1, "danny")
+				actions.submit({ kind = "SetParty", companionIds = members })
+			end
+		end
 	end
 
 	-- Leaves the fight: the HUD keeps its outcome banner for a moment, then the
