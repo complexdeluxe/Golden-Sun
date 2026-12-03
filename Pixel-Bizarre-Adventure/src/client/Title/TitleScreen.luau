@@ -773,6 +773,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		spinOn = settings.titleSpin
 	end)
 
+	local logoMoving = false
 	local elapsed = 0
 	table.insert(
 		connections,
@@ -781,7 +782,9 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 				lastHeld = os.clock()
 				return
 			end
-			elapsed += dt
+			-- Capped so a dropped frame (the opening clearing away) pauses the
+			-- logo for a moment instead of making it jump ahead.
+			elapsed += math.min(dt, 1 / 30)
 			if scrollOn then
 				scrollTime += dt
 			end
@@ -790,6 +793,18 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			end
 			local x, y = TitleScreen.logoOffset(elapsed)
 			logo.bizarre.Visible = x ~= nil
+			-- Smooth sampling while it moves (sharp pixels at fractional
+			-- positions shimmer), crisp pixels again once it has landed.
+			local moving = x ~= nil and (x ~= 0 or y ~= 0)
+			if moving ~= logoMoving then
+				logoMoving = moving
+				local mode = if moving then Enum.ResamplerMode.Default else Enum.ResamplerMode.Pixelated
+				for _, item in logo.bizarre:GetDescendants() do
+					if item:IsA("ImageLabel") then
+						item.ResampleMode = mode
+					end
+				end
+			end
 			if x then
 				-- By Scale: an Offset is whole canvas pixels (about 3 screen
 				-- pixels each), which made the flight step and stutter.

@@ -341,8 +341,8 @@ Opening.CONFIG = {
 
 	-- Ash left hanging over the title after Kira's explosion.
 	ash = {
-		specks = 120,
-		seconds = 7,
+		specks = 85,
+		seconds = 3.5,
 	},
 
 	timeErase = {
@@ -1015,7 +1015,9 @@ end
 -- solid; on the drop the screen breaks apart.
 Transitions.Slice = function(ctx: Context)
 	local card = ctx.card
-	local px = ctx.pixels
+	-- Two-block pixels: a quarter of the frames for the strips and trails,
+	-- which kept this transition from dropping frames.
+	local px = newPixels(ctx.size, ctx.pixels.size * 2)
 	local rng = ctx.random
 	local config = Opening.CONFIG.slice
 	ctx.theme()
