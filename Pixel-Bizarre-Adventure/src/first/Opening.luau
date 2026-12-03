@@ -549,6 +549,40 @@ local function cleanup(items: { Instance })
 	end
 end
 
+-- How many instances destroySoon removes per frame.
+local DESTROY_PER_FRAME = 300
+
+-- Hides `roots` at once and destroys them and everything in them a slice
+-- per frame. The Kars slice alone leaves thousands of frames behind, and
+-- destroying them in one go stalled the title's first second.
+local function destroySoon(roots: { Instance })
+	local items: { Instance } = {}
+	for _, root in roots do
+		if root:IsA("LayerCollector") then
+			root.Enabled = false
+		elseif root:IsA("GuiObject") then
+			root.Visible = false
+		end
+		for _, item in root:GetDescendants() do
+			table.insert(items, item)
+		end
+	end
+	if #items <= DESTROY_PER_FRAME then
+		cleanup(roots)
+		return
+	end
+	task.spawn(function()
+		-- Deepest first, so each Destroy removes a single instance.
+		for i = #items, 1, -1 do
+			items[i]:Destroy()
+			if i % DESTROY_PER_FRAME == 0 then
+				RunService.Heartbeat:Wait()
+			end
+		end
+		cleanup(roots)
+	end)
+end
+
 ------------------------------------------------------------------------------
 -- Pixels: everything a transition draws snaps to a grid of square blocks.
 
@@ -579,8 +613,43 @@ local function newPixels(screen: Vector2, blockSize: number?): Pixels
 	pixels.rows = math.ceil(screen.Y / size)
 	pixels.snap = snap
 
-	pixels.runs = function(a, b)
+	-- Clips the line a-b to the screen plus a block of margin (Liang-Barsky):
+	-- slashes and cracks run far past the edges, and blocks off screen only
+	-- cost frames. Nil when the line misses the screen.
+	local function clip(a: Vector2, b: Vector2): (Vector2?, Vector2?)
+		local d = b - a
+		local t0, t1 = 0, 1
+		local function edge(p: number, q: number): boolean
+			if p == 0 then
+				return q >= 0
+			end
+			local ratio = q / p
+			if p < 0 then
+				if ratio > t1 then
+					return false
+				end
+				t0 = math.max(t0, ratio)
+			else
+				if ratio < t0 then
+					return false
+				end
+				t1 = math.min(t1, ratio)
+			end
+			return true
+		end
+		local lo, hiX, hiY = -size, screen.X + size, screen.Y + size
+		if edge(-d.X, a.X - lo) and edge(d.X, hiX - a.X) and edge(-d.Y, a.Y - lo) and edge(d.Y, hiY - a.Y) then
+			return a + d * t0, a + d * t1
+		end
+		return nil, nil
+	end
+
+	pixels.runs = function(fullA, fullB)
 		local runs: { Run } = {}
+		local a, b = clip(fullA, fullB)
+		if not a or not b then
+			return runs
+		end
 		local x0, y0 = math.floor(a.X / size), math.floor(a.Y / size)
 		local x1, y1 = math.floor(b.X / size), math.floor(b.Y / size)
 		local dx, dy = math.abs(x1 - x0), math.abs(y1 - y0)
@@ -1003,7 +1072,7 @@ Transitions.Freeze = function(ctx: Context)
 	ctx.card.Visible = false
 	ctx.impact()
 	scatter(ctx, pieces, centre, ctx.size.Y * 0.9, 1.3)
-	cleanup(pieces)
+	destroySoon(pieces :: { any })
 end
 
 -- Kars: his theme starts on "...is always alone" (CONFIG.slice.themeAt, see
@@ -1041,6 +1110,18 @@ Transitions.Slice = function(ctx: Context)
 	black.Size = UDim2.fromScale(1, 1)
 	black.ZIndex = 0
 	black.Parent = card
+	-- The strips of each piece share a frame, so on the drop the whole piece
+	-- moves in one step instead of thousands of strips one by one.
+	local cells: { [number]: Frame } = {}
+	for i = 0, pieceColumns * pieceRows - 1 do
+		local cell = Instance.new("Frame")
+		cell.Name = "Cell"
+		cell.BackgroundTransparency = 1
+		cell.Size = UDim2.fromScale(1, 1)
+		cell.ZIndex = 0
+		cell.Parent = black
+		cells[i] = cell
+	end
 	type Strip = { a: number, b: number, frame: Frame }
 	local strips: { [number]: { Strip } } = {}
 	local function place(row: number, strip: Strip)
@@ -1053,7 +1134,7 @@ Transitions.Slice = function(ctx: Context)
 			local a = g * columnsPer
 			local b = math.min(px.columns, (g + 1) * columnsPer) - 1
 			if b >= a then
-				local strip = { a = a, b = b, frame = block(black, "Row", 0, 0, 0, 0, BLACK, 0, 1) }
+				local strip = { a = a, b = b, frame = block(cells[(row // rowsPer) * pieceColumns + g], "Row", 0, 0, 0, 0, BLACK, 0, 1) }
 				place(row, strip)
 				table.insert(list, strip)
 			end
@@ -1073,7 +1154,7 @@ Transitions.Slice = function(ctx: Context)
 			if strip.b >= a and strip.a <= b then
 				local hasLeft, hasRight = strip.a < a, strip.b > b
 				if hasLeft and hasRight then
-					local right = { a = b + 1, b = strip.b, frame = block(black, "Row", 0, 0, 0, 0, BLACK, 0, 1) }
+					local right = { a = b + 1, b = strip.b, frame = block(strip.frame.Parent :: Frame, "Row", 0, 0, 0, 0, BLACK, 0, 1) }
 					strip.b = a - 1
 					place(row, strip)
 					place(row, right)
@@ -1175,22 +1256,18 @@ Transitions.Slice = function(ctx: Context)
 			table.insert(pieces, piece)
 		end
 	end
-	for row, list in strips do
-		local pieceRow = row // rowsPer
-		for _, strip in list do
-			local pieceColumn = strip.a // columnsPer
-			local piece = grid[pieceRow * pieceColumns + pieceColumn]
-			if piece then
-				local base = piece:FindFirstChild("Base") :: Frame
-				strip.frame.ZIndex = 0
-				strip.frame.Parent = base
-			end
+	for i, cell in cells do
+		local piece = grid[i]
+		if piece then
+			cell.Parent = piece:FindFirstChild("Base")
 		end
 	end
 	card.Visible = false
 	ctx.impact()
+	-- The cut-up card goes now, a slice per frame, while the pieces fly.
+	destroySoon({ black, ctx.fx })
 	scatter(ctx, pieces, ctx.size / 2, ctx.size.Y * 1.2, 1.1)
-	cleanup(pieces)
+	destroySoon(pieces :: { any })
 end
 
 -- Part 3 Dio: Za Warudo. Spheres of different colours spread from the
@@ -2130,7 +2207,7 @@ function Opening.start(playerGui: Instance?, villain: VillainId?): Handle
 			quote:Stop()
 		end
 		spin:Destroy()
-		gui:Destroy()
+		destroySoon({ gui })
 		finishedEvent:Fire()
 	end
 
