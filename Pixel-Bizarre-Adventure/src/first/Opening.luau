@@ -341,8 +341,8 @@ Opening.CONFIG = {
 
 	-- Ash left hanging over the title after Kira's explosion.
 	ash = {
-		specks = 220,
-		seconds = 12,
+		specks = 120,
+		seconds = 7,
 	},
 
 	timeErase = {
