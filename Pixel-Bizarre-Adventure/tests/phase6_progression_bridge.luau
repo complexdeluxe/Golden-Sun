@@ -95,7 +95,7 @@ local function fight(userId: number, view: Hub.CampaignSnapshot, lose: boolean):
 		local actorId = assert(battle.activeActorId)
 		local targetId = actorId
 		if not lose then
-			for _, actor in battle.actors do if actor.team == "Enemy" then targetId = actor.id end end
+			for _, actor in battle.actors do if actor.team == "Enemy" and actor.hp > 0 then targetId = actor.id end end
 		end
 		local reply = session.battle(userId, { kind = "Primary", request = {
 			battleId = battleId, expectedRevision = battle.revision, actorId = actorId,

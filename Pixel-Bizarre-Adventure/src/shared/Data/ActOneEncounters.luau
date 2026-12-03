@@ -29,7 +29,7 @@ local routes: { [Save.Origin]: Route } = {
 			},
 			D1 = {
 				{ id = "ogre_lookout", spriteKey = "OgreLookoutIdle", label = "Ogre Street Lookout", jabLabel = "Street Jab", heavyLabel = "Rally Rush", hp = 30, jabPower = 6, heavyPower = 12 },
-				{ id = "speedwagon", spriteKey = "CompanionIdle", label = "Speedwagon", jabLabel = "Street Counter", heavyLabel = "Blade Hat Toss", hp = 54, jabPower = 8, heavyPower = 16 },
+				{ id = "speedwagon", spriteKey = "CompanionIdle", label = "Speedwagon", jabLabel = "Street Counter", heavyLabel = "Blade Hat Toss", hp = 54, jabPower = 8, heavyPower = 16, enemyTier = "Miniboss" },
 			},
 		},
 		recruit = { companionId = "speedwagon", label = "Speedwagon", description = "A streetwise ally from Ogre Street.", spriteKey = "CompanionIdle" },
@@ -45,7 +45,7 @@ local routes: { [Save.Origin]: Route } = {
 			},
 			D1 = {
 				{ id = "harbor_duelist", spriteKey = "HarborDuelistIdle", label = "Harbor Sword Duelist", jabLabel = "Blade Tap", heavyLabel = "Windup Lunge", hp = 30, jabPower = 6, heavyPower = 12 },
-				{ id = "avdol", spriteKey = "AvdolIdle", label = "Avdol", jabLabel = "Flame Jab", heavyLabel = "Fire Lane", hp = 54, jabPower = 8, heavyPower = 16 },
+				{ id = "avdol", spriteKey = "AvdolIdle", label = "Avdol", jabLabel = "Flame Jab", heavyLabel = "Fire Lane", hp = 54, jabPower = 8, heavyPower = 16, enemyTier = "Miniboss" },
 			},
 		},
 		recruit = { companionId = "avdol", label = "Avdol", description = "A Stand user who guided you through the Tiger Balm Garden spar.", spriteKey = "AvdolIdle" },

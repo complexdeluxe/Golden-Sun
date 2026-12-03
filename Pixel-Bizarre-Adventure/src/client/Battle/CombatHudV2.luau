@@ -42,6 +42,7 @@ local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local PixelUi = require(script.Parent.PixelUi)
 local FighterSprite = require(script.Parent.FighterSprite)
+local BattleGround = require(script.Parent.BattleGround)
 local SpriteSheet = require(script.Parent.SpriteSheet)
 local Audio = require(script.Parent.Parent.Audio.Audio)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
@@ -88,11 +89,15 @@ local Night = {
 	ResolveBack = Color3.fromHex("#40182e"),
 	Removable = Color3.fromHex("#7fe08a"),
 	Miss = Color3.fromHex("#e0463c"),
-	Dock = Color3.fromHex("#16122a"),
-	DockEdge = Color3.fromHex("#7a4fd6"),
-	Select = Color3.fromHex("#3a2a6e"),
-	Banner = Color3.fromHex("#2a1420"),
+	Dock = Color3.fromHex("#18112e"),
+	DockEdge = Color3.fromHex("#d9a441"),
+	Select = Color3.fromHex("#3c2870"),
+	Banner = Color3.fromHex("#2a1426"),
 	Gold = Color3.fromHex("#d9a441"),
+	GoldHi = Color3.fromHex("#ffd640"),
+	BossHp = Color3.fromHex("#d9323c"),
+	BossHpBack = Color3.fromHex("#38121c"),
+	Miniboss = Color3.fromHex("#4a1c36"),
 }
 
 export type Callbacks = {
@@ -131,15 +136,17 @@ export type CombatHudV2 = {
 }
 
 type FighterView = {
-	-- World holder (sprite, aura, hit flash) and its HUD twin (plate, statuses,
-	-- marker, callouts, tap target). Both move together.
+	-- World holder (shadow, sprite, aura, hit flash) and its HUD twin (plate,
+	-- statuses, marker, callouts, tap target). Both move together.
 	root: Frame,
 	hudRoot: Frame,
+	shadow: Frame,
 	sprite: Frame,
 	aura: Frame,
 	flash: Frame,
 	marker: Frame,
 	plateOutline: Frame,
+	minibossTag: Frame?,
 	nameLabel: TextLabel,
 	setHp: (number) -> (),
 	hpText: TextLabel,
@@ -149,27 +156,38 @@ type FighterView = {
 	resolveOuter: Frame,
 	statusRow: Frame,
 	callouts: Frame,
+	tier: CombatTypes.EnemyTier?,
+	silhouette: boolean?,
 }
 
 type Row = { box: Frame, fill: Frame, cells: { TextLabel }, button: TextButton }
 
 -- Arena and dock.
 local ARENA_H = 126
+local GROUND_Y = 108
 local DOCK_Y = 127
 local DOCK_H = PixelUi.NATIVE_HEIGHT - DOCK_Y
-local FEET_Y = 118
+local FEET_Y = 116
 local PLATE_W = 50
-local PARTY_SLOTS_X = { 16, 74 }
--- Enemy canvases by how many foes the wave has (plates stay clear of each other).
-local ENEMY_SLOTS_X: { [number]: { number } } = {
-	[1] = { 206 },
-	[2] = { 166, 230 },
-	[3] = { 140, 192, 244 },
+local MINIBOSS_PLATE_W = 58
+-- Player 1 stands center-left; Companion 1 and 2 stand behind with subtle depth stagger.
+local PARTY_SLOTS: { { number } } = { { 72, 0 }, { 24, 4 }, { -10, 0 } }
+-- Enemy canvases by how many foes the wave has (center-right outward, staggered).
+local ENEMY_SLOTS: { [number]: { { number } } } = {
+	[1] = { { 160, 0 } },
+	[2] = { { 148, 0 }, { 206, 4 } },
+	[3] = { { 134, 0 }, { 184, 4 }, { 230, 0 } },
+	[4] = { { 126, 0 }, { 164, 4 }, { 202, 0 }, { 236, 4 } },
 }
 local FULL_LOG_LINES = 11
--- Top bar. RETREAT sits under LOG; INTENT is the top-centre banner.
+-- Top bar: Turn list top-centre; Boss bar below it for Castles; Intent below that.
+local TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H = 84, 2, 152, 11
+local BOSS_BAR_X, BOSS_BAR_Y, BOSS_BAR_W, BOSS_BAR_H = 14, 14, 292, 18
 local RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H = 278, 14, 40, 10
-local INTENT_X, INTENT_Y, INTENT_W, INTENT_H = 82, 3, 156, 21
+local INTENT_X, INTENT_Y, INTENT_W, INTENT_H = 82, 15, 156, 19
+local INTENT_BOSS_Y = 33
+-- Pacing between distinct actors' animations/flashes in one snapshot.
+local TURN_BEAT_SECONDS = 0.42
 -- Callouts (TARGETED, GUARD...) run in one row under the feet, clear of the
 -- 96 x 96 sprite's drawn pixels (feet on row 88) and above the dock (y 126).
 local CALLOUT_Y = FighterSprite.FEET_ROW + 1
@@ -356,8 +374,6 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local logBox = chip(hud, "LogButton", 286, 2, 32, 11, "LOG", Colors.Panel)
 	local logButton = Hud.button(logBox, "Press", 0, 0, 32, 11, "")
 	-- Act fights: Retreat. The first press arms it, the second sends it.
-	-- Top-right cluster, right-aligned under LOG (x 278-318, y 14-24): clear of
-	-- the intent banner (x 82-238) and of a foe plate's top edge (y 24).
 	local retreatBox, retreatFill, retreatLabel = chip(hud, "Retreat", RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H, "RETREAT", Colors.Panel)
 	local retreatButton = Hud.button(retreatBox, "Press", 0, 0, RETREAT_W, RETREAT_H, "")
 	retreatBox.Visible = false
@@ -365,15 +381,43 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local _ = stageBox
 	local _ = stepBox
 
+	-- Top-centre turn order bar -----------------------------------------------------
+	local turnBar, turnBarFill = Hud.box(hud, "TurnQueue", TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H, Night.Dock)
+	turnBar.BackgroundColor3 = Night.Gold
+	turnBar.ZIndex = 3
+	local turnChips: { Frame } = {}
+
+	-- Pixel Lineage-style Castle Boss HP bar (below turn bar) -----------------------
+	local bossBar, bossBarFill = Hud.box(hud, "BossBar", BOSS_BAR_X, BOSS_BAR_Y, BOSS_BAR_W, BOSS_BAR_H, Night.Dock)
+	bossBar.BackgroundColor3 = Night.Gold
+	bossBar.ZIndex = 3
+	bossBar.Visible = false
+	local bossPortrait, bossPortraitFill = Hud.box(bossBarFill, "Portrait", 1, 1, 14, 14, Night.Banner)
+	bossPortrait.BackgroundColor3 = Night.Gold
+	local bossIconLabel = Hud.label(bossPortraitFill, "Icon", 0, 0, 12, 12, "!", Night.GoldHi, Enum.TextXAlignment.Center)
+	local bossPhaseLabel = Hud.label(bossBarFill, "Phase", 17, 0, 42, 7, "PHASE 1/2", Night.Gold)
+	local bossNameLabel = Hud.label(bossBarFill, "Name", 58, 0, 174, 7, "", Night.GoldHi, Enum.TextXAlignment.Center)
+	local bossHpLabel = Hud.label(bossBarFill, "Hp", 232, 0, 56, 7, "", Colors.Text, Enum.TextXAlignment.Right)
+	local bossHpOuter, setBossHp = Hud.bar(bossBarFill, "HpBar", 17, 8, 271, 7, Night.BossHp, Night.BossHpBack)
+	bossHpOuter.BackgroundColor3 = Night.Gold
+	-- Subtle pixel segments + bright gold phase notch across the boss bar.
+	for seg = 1, 15 do
+		local tick = Hud.frame(bossHpOuter, `Seg{seg}`, math.round(271 * seg / 16), 1, 1, 5, Night.Dock)
+		tick.BackgroundTransparency = 0.55
+		tick.ZIndex = 2
+	end
+	local bossPhaseNotch = Hud.frame(bossHpOuter, "PhaseNotch", math.round(271 * 0.5), 0, 2, 7, Night.GoldHi)
+	bossPhaseNotch.ZIndex = 3
+
 	-- One intent banner, top centre, gold trim ---------------------------------------
 	local intentBox, intentFill = Hud.box(hud, "SabbathIntent", INTENT_X, INTENT_Y, INTENT_W, INTENT_H, Night.Banner)
 	intentBox.BackgroundColor3 = Night.Gold
-	local intentIcon = chip(intentFill, "Icon", 2, 2, 13, 15, "!", Colors.Heavy)
-	local intentLine1 = Hud.label(intentFill, "Move", 17, 1, 136, 9, "", Colors.Victory)
-	local intentLine2 = Hud.label(intentFill, "Detail", 17, 10, 136, 9, "", Colors.Text)
+	local intentIcon = chip(intentFill, "Icon", 2, 2, 13, 13, "!", Colors.Heavy)
+	local intentLine1 = Hud.label(intentFill, "Move", 17, 0, 136, 9, "", Colors.Victory)
+	local intentLine2 = Hud.label(intentFill, "Detail", 17, 8, 136, 9, "", Colors.Text)
 	local _ = intentIcon
 	intentBox.Visible = false
-	local fadeBox, _fadeFill, fadeLabel = chip(hud, "FadeBadge", 150, 25, 76, 10, "", Night.Shadow)
+	local fadeBox, _fadeFill, fadeLabel = chip(hud, "FadeBadge", 150, 35, 76, 10, "", Night.Shadow)
 	fadeBox.Visible = false
 
 	-- Dock -------------------------------------------------------------------------
@@ -381,9 +425,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local menuPanel, menuFill = Hud.box(dock, "Menu", 0, 1, MENU_W, DOCK_H, Night.Dock)
 	local centerPanel, centerFill = Hud.box(dock, "Center", CENTER_X, 1, CENTER_W, DOCK_H, Night.Dock)
 	local rightPanel, rightFill = Hud.box(dock, "Side", RIGHT_X, 1, RIGHT_W, DOCK_H, Night.Dock)
-	local _ = menuPanel
-	local _ = centerPanel
-	local _ = rightPanel
+	menuPanel.BackgroundColor3 = Night.Gold
+	centerPanel.BackgroundColor3 = Night.Gold
+	rightPanel.BackgroundColor3 = Night.Gold
 
 	-- Left: who is acting, the four entries, QTE mode.
 	local actorLabel = Hud.label(menuFill, "Actor", 2, 0, 46, 9, "", Colors.Active)
@@ -470,16 +514,32 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local foesTabButton = Hud.button(foesTabBox, "Press", 0, 0, 44, 9, "")
 
 	local foesBody = Hud.frame(rightFill, "Foes", 0, 11, RIGHT_W - 2, DOCK_H - 13)
-	local foeName = Hud.label(foesBody, "Name", 2, 0, 86, 8, "", Colors.Text)
-	local foeLevel = Hud.label(foesBody, "Level", 60, 0, 28, 8, "", Colors.TextDim, Enum.TextXAlignment.Right)
-	local foeHpOuter, setFoeHp = Hud.bar(foesBody, "Hp", 2, 8, 86, 4, Colors.Hp, Colors.HpBack)
-	local foeHpText = Hud.label(foesBody, "HpText", 2, 12, 86, 8, "", Colors.Text, Enum.TextXAlignment.Right)
-	local foeStatus = Hud.label(foesBody, "Status", 2, 12, 60, 8, "", Colors.TextDim)
-	local nextBox, nextFill = Hud.box(foesBody, "Next", 1, 21, 88, 19, Night.Banner)
+	local singleFoeBody = Hud.frame(foesBody, "SingleFoe", 0, 0, RIGHT_W - 2, DOCK_H - 13)
+	local foeName = Hud.label(singleFoeBody, "Name", 2, 0, 86, 8, "", Colors.Text)
+	local foeLevel = Hud.label(singleFoeBody, "Level", 60, 0, 28, 8, "", Colors.TextDim, Enum.TextXAlignment.Right)
+	local foeHpOuter, setFoeHp = Hud.bar(singleFoeBody, "Hp", 2, 8, 86, 4, Colors.Hp, Colors.HpBack)
+	local foeHpText = Hud.label(singleFoeBody, "HpText", 2, 12, 86, 8, "", Colors.Text, Enum.TextXAlignment.Right)
+	local foeStatus = Hud.label(singleFoeBody, "Status", 2, 12, 60, 8, "", Colors.TextDim)
+	local nextBox, nextFill = Hud.box(singleFoeBody, "Next", 1, 21, 88, 19, Night.Banner)
 	nextBox.BackgroundColor3 = Colors.Heavy
 	local nextLine1 = Hud.label(nextFill, "Line1", 1, 0, 84, 9, "", Colors.Heavy)
 	local nextLine2 = Hud.label(nextFill, "Line2", 1, 8, 84, 9, "", Colors.Text)
 	local _ = foeHpOuter
+
+	-- Multi-foe list (used when 2+ enemies fight together, e.g. Bruford & Tarkus).
+	local multiFoeBody = Hud.frame(foesBody, "MultiFoe", 0, 0, RIGHT_W - 2, DOCK_H - 13)
+	multiFoeBody.Visible = false
+	type FoeRowView = { box: Frame, fill: Frame, name: TextLabel, hp: TextLabel, setHp: (number) -> (), button: TextButton, actorId: string? }
+	local foeRows: { FoeRowView } = {}
+	for i = 1, 3 do
+		local y = (i - 1) * 13
+		local box, fill = Hud.box(multiFoeBody, `FoeRow{i}`, 1, y, 88, 12, Night.Dock)
+		local name = Hud.label(fill, "Name", 2, 0, 56, 7, "", Colors.Text)
+		local hp = Hud.label(fill, "Hp", 56, 0, 28, 7, "", Colors.TextDim, Enum.TextXAlignment.Right)
+		local _bar, setHp = Hud.bar(fill, "HpBar", 2, 7, 82, 3, Colors.Hp, Colors.HpBack)
+		local button = Hud.button(box, "Press", 0, 0, 88, 12, "")
+		table.insert(foeRows, { box = box, fill = fill, name = name, hp = hp, setHp = setHp, button = button, actorId = nil })
+	end
 
 	local partyBody = Hud.frame(rightFill, "Party", 0, 11, RIGHT_W - 2, DOCK_H - 13)
 	type PartyView = { name: TextLabel, hp: TextLabel, setHp: (number) -> () }
@@ -786,7 +846,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local function renderStage(snapshot: Snapshot)
 		local night = snapshot.stageTag == "Night"
 		local key = snapshot.stageAssetKey or "BlackSabbathStage"
-		local drawnKey = `{key}:{night}`
+		local drawnKey = `{key}:{snapshot.stageTag or ""}`
 		if stageNight == drawnKey then
 			return
 		end
@@ -794,10 +854,14 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		stageLayer:ClearAllChildren()
 		local id = (AssetManifest :: any)[key]
 		if type(id) == "string" and id ~= PixelUi.UNSET_ASSET then
-			PixelUi.image(stageLayer, "Stage", 0, 0, PixelUi.NATIVE_WIDTH, ARENA_H, id)
+			local img = PixelUi.image(stageLayer, "Stage", 0, 0, PixelUi.NATIVE_WIDTH, ARENA_H, id)
+			img.ZIndex = 1
 		else
 			drawPlaceholderNight(stageLayer, night)
 		end
+		-- Location-matched pixel ground stretches all the way to the bottom (y = 180)
+		-- so the screen is never a black void below the stage.
+		BattleGround.draw(stageLayer, key, snapshot.stageTag, GROUND_Y)
 	end
 
 	-- Fighters -------------------------------------------------------------------
@@ -805,7 +869,11 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 
 	local function makeFighter(actor: Actor): FighterView
 		local facingLeft = actor.team == "Enemy"
+		local isBoss = actor.enemyTier == "Boss"
+		local isMiniboss = actor.enemyTier == "Miniboss"
+		local plateW = if isMiniboss then MINIBOSS_PLATE_W else PLATE_W
 		local holder = PixelUi.frame(fighterLayer, actor.id, 0, FEET_Y - FighterSprite.FEET_ROW, 96, 96)
+		local shadow = BattleGround.shadow(holder, FighterSprite.FEET_ROW, isBoss or isMiniboss)
 		local aura = PixelUi.frame(holder, "FireAura", 30, 24, 36, 66, Night.Fire)
 		aura.BackgroundTransparency = 0.55
 		aura.ZIndex = 0
@@ -813,7 +881,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local isPlayer = actor.spriteKey == "PlayerIdle"
 		local look = if isPlayer then callbacks.playerAppearance else nil
 		local layers = if isPlayer then callbacks.playerSprites else nil
-		local sprite = FighterSprite.create(holder, actor.spriteKey, facingLeft, look, layers)
+		local sprite = FighterSprite.create(holder, actor.spriteKey, facingLeft, look, layers, actor.silhouette)
 		local flash = PixelUi.frame(holder, "HitFlash", 34, 28, 28, 60, Colors.Hp)
 		flash.BackgroundTransparency = 1
 
@@ -821,9 +889,20 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local hudHolder = Hud.frame(fighterHud, actor.id, 0, FEET_Y - FighterSprite.FEET_ROW, 96, 96)
 
 		-- Small plate over the head: name, HP bar, HP + Stamina pips, Resolve.
-		local plateX = (96 - PLATE_W) // 2 - 1
-		local plateOutline, plate = Hud.box(hudHolder, "Plate", plateX, -6, PLATE_W + 2, 25, Colors.Panel)
+		-- Minibosses get a slightly wider plate, gold trim, taller HP bar, and a MINIBOSS tag.
+		-- Castle Bosses use the wide top-of-screen boss bar instead of a floating HP plate.
+		local plateX = (96 - plateW) // 2 - 1
+		local plateH = if isMiniboss then 28 else 25
+		local plateY = if isMiniboss then -9 else -6
+		local plateOutline, plate = Hud.box(hudHolder, "Plate", plateX, plateY, plateW + 2, plateH, Colors.Panel)
 		plateOutline.ZIndex = 2
+		local minibossTag: Frame? = nil
+		if isMiniboss then
+			local tag = chip(hudHolder, "MinibossTag", plateX + (plateW - 38) // 2 + 1, plateY - 8, 38, 8, "MINIBOSS", Night.Miniboss, Night.GoldHi)
+			tag.BackgroundColor3 = Night.Gold
+			tag.ZIndex = 3
+			minibossTag = tag
+		end
 		if actor.team == "Enemy" then
 			-- Tap a foe to aim at it when a wave has more than one.
 			local pick = Hud.button(hudHolder, "Pick", 24, 20, 48, 76, "")
@@ -847,12 +926,14 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				end
 			end)
 		end
-		local nameLabel = Hud.label(plate, "Name", 0, 0, PLATE_W, 8, "", Colors.Text, Enum.TextXAlignment.Center)
-		local _, setHp = Hud.bar(plate, "Hp", 0, 8, PLATE_W, 4, Colors.Hp, Colors.HpBack)
-		local hpText = Hud.label(plate, "HpText", 1, 12, 30, 8, "", Colors.Text)
-		local pipRow = Hud.frame(plate, "Stamina", 30, 14, 20, 3)
-		local resolveOuter, setResolve = Hud.bar(plate, "Resolve", 0, 20, PLATE_W, 3, Night.Resolve, Night.ResolveBack)
-		local statusRow = Hud.frame(hudHolder, "Statuses", plateX, 19, PLATE_W + 2, 8)
+		local nameLabel = Hud.label(plate, "Name", 0, 0, plateW, 8, "", Colors.Text, Enum.TextXAlignment.Center)
+		local hpBarH = if isMiniboss then 6 else 4
+		local _, setHp = Hud.bar(plate, "Hp", 0, 8, plateW, hpBarH, if isMiniboss then Night.BossHp else Colors.Hp, Colors.HpBack)
+		local hpTextY = 8 + hpBarH
+		local hpText = Hud.label(plate, "HpText", 1, hpTextY, 30, 8, "", Colors.Text)
+		local pipRow = Hud.frame(plate, "Stamina", 30, hpTextY + 2, 20, 3)
+		local resolveOuter, setResolve = Hud.bar(plate, "Resolve", 0, hpTextY + 8, plateW, 3, Night.Resolve, Night.ResolveBack)
+		local statusRow = Hud.frame(hudHolder, "Statuses", plateX, plateY + plateH, plateW + 2, 8)
 		statusRow.ZIndex = 2
 		-- Active-fighter marker beside the plate.
 		local marker = Hud.frame(hudHolder, "Marker", plateX - 4, 0, 3, 7, Colors.Victory)
@@ -872,11 +953,13 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		return {
 			root = holder,
 			hudRoot = hudHolder,
+			shadow = shadow,
 			sprite = sprite,
 			aura = aura,
 			flash = flash,
 			marker = marker,
 			plateOutline = plateOutline,
+			minibossTag = minibossTag,
 			nameLabel = nameLabel,
 			setHp = setHp,
 			hpText = hpText,
@@ -886,6 +969,8 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			resolveOuter = resolveOuter,
 			statusRow = statusRow,
 			callouts = callouts,
+			tier = actor.enemyTier,
+			silhouette = actor.silhouette,
 		}
 	end
 
@@ -980,7 +1065,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				end
 			end
 		end
-		local enemySlots = ENEMY_SLOTS_X[math.clamp(enemyCount, 1, 3)]
+		local enemySlots = ENEMY_SLOTS[math.clamp(enemyCount, 1, 4)]
 		local enemyIndex = 0
 		local chosen = chosenFoe
 		if chosen and (actors[chosen] == nil or actors[chosen].hp <= 0) then
@@ -989,13 +1074,20 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		-- Slots first, so each callout row can take the space up to the halfway
 		-- point to its nearest neighbour (and the screen edge) without colliding.
 		local slotX: { [string]: number } = {}
+		local slotDy: { [string]: number } = {}
 		for _, actor in snapshot.actors do
 			if actor.team == "Player" then
+				-- Player 1 always stands in slot 1 (center-left); companions behind.
+				local idx = if actor.id == snapshot.playerActorId then 1 else math.max(2, partyIndex + 1)
 				partyIndex += 1
-				slotX[actor.id] = PARTY_SLOTS_X[math.min(partyIndex, #PARTY_SLOTS_X)]
+				local pos = PARTY_SLOTS[math.min(idx, #PARTY_SLOTS)]
+				slotX[actor.id] = pos[1]
+				slotDy[actor.id] = pos[2]
 			else
 				enemyIndex += 1
-				slotX[actor.id] = enemySlots[math.min(enemyIndex, #enemySlots)]
+				local pos = enemySlots[math.min(enemyIndex, #enemySlots)]
+				slotX[actor.id] = pos[1]
+				slotDy[actor.id] = pos[2]
 			end
 		end
 		local half = FighterSprite.CANVAS // 2
@@ -1007,8 +1099,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			end
 			assert(view)
 			local x = slotX[actor.id]
-			view.root.Position = UDim2.fromOffset(x, FEET_Y - FighterSprite.FEET_ROW)
-			view.hudRoot.Position = Hud.offset(x, FEET_Y - FighterSprite.FEET_ROW)
+			local dy = slotDy[actor.id] or 0
+			view.root.Position = UDim2.fromOffset(x, FEET_Y + dy - FighterSprite.FEET_ROW)
+			view.hudRoot.Position = Hud.offset(x, FEET_Y + dy - FighterSprite.FEET_ROW)
 			local centre = x + half
 			local room = math.min(centre, PixelUi.NATIVE_WIDTH - centre) * 2
 			for otherId, otherX in slotX do
@@ -1021,15 +1114,27 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			view.callouts.Position = UDim2.fromOffset((FighterSprite.CANVAS * Hud.scale - rowW) // 2, CALLOUT_Y * Hud.scale)
 
 			local down = actor.hp <= 0
+			local isBoss = actor.enemyTier == "Boss"
+			local isMiniboss = actor.enemyTier == "Miniboss"
 			local onFire = actor.onFireTurnsRemaining > 0
 			local active = actor.id == snapshot.activeActorId
 			view.sprite.Visible = not down
+			view.shadow.Visible = not down
 			view.aura.Visible = onFire and not down
-			view.marker.Visible = active and snapshot.outcome == "InProgress"
+			view.marker.Visible = active and snapshot.outcome == "InProgress" and not isBoss
+			-- Castle bosses display their HP on the huge top boss bar instead of a floating plate.
+			view.plateOutline.Visible = not isBoss
+			if view.minibossTag then
+				view.minibossTag.Visible = isMiniboss and not down
+			end
 			view.nameLabel.Text = if down then `{shortName(snapshot, actor.id)} DOWN` else shortName(snapshot, actor.id)
-			view.nameLabel.TextColor3 = if actor.finisherReady then Colors.Victory elseif active then Colors.Active else Colors.Text
+			view.nameLabel.TextColor3 = if isMiniboss then Night.GoldHi elseif actor.finisherReady then Colors.Victory elseif active then Colors.Active else Colors.Text
 			local aimed = livingFoes > 1 and actor.id == chosenFoe
-			view.plateOutline.BackgroundColor3 = if onFire then Night.Fire elseif active then Colors.Active elseif aimed then Night.Gold else Colors.Ink
+			view.plateOutline.BackgroundColor3 = if onFire then Night.Fire
+				elseif aimed then Night.GoldHi
+				elseif isMiniboss then Night.Gold
+				elseif active then Colors.Active
+				else Colors.Ink
 			view.setHp(if actor.maxHp > 0 then actor.hp / actor.maxHp else 0)
 			view.hpText.Text = `{actor.hp}/{actor.maxHp}`
 			renderPips(view, actor)
@@ -1085,11 +1190,12 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		stageFill.BackgroundColor3 = if night then Night.Tag else Colors.PanelLight
 		local step = snapshot.blackSabbathStep
 		local waves = snapshot.waveCount
-		-- Act fights show the wave in the second corner chip. The sandbox shows
-		-- the Black Sabbath step there.
-		stepBox.Visible = step ~= nil or (waves ~= nil and waves > 1)
+		-- Act fights show the wave in the second corner chip (Castles show PHASE
+		-- on the boss bar instead). The sandbox shows the Black Sabbath step there.
+		local isCastle = snapshot.bossPhaseCount ~= nil and snapshot.bossPhaseCount > 1
+		stepBox.Visible = step ~= nil or (not isCastle and waves ~= nil and waves > 1)
 		if step == nil then
-			stepLabel.Text = if waves and waves > 1 then `WAVE {snapshot.waveIndex or 1}/{waves}` else ""
+			stepLabel.Text = if not isCastle and waves and waves > 1 then `WAVE {snapshot.waveIndex or 1}/{waves}` else ""
 			stepFill.BackgroundColor3 = Colors.Panel
 		end
 		local retreat = snapshot.retreatLegality
@@ -1145,13 +1251,65 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		return line1, table.concat(parts, " - ")
 	end
 
-	local function renderIntent(snapshot: Snapshot, actors: { [string]: Actor })
+	local function renderTurnQueue(snapshot: Snapshot, actors: { [string]: Actor })
+		for _, chipFrame in turnChips do
+			chipFrame:Destroy()
+		end
+		table.clear(turnChips)
+		local list = snapshot.turnOrder
+		local visibleCount = math.min(#list, 4)
+		turnBar.Visible = visibleCount > 0 and snapshot.outcome == "InProgress"
+		if not turnBar.Visible then
+			return
+		end
+		local slotW = math.floor((TURN_BAR_W - 4 - (visibleCount - 1) * 2) / visibleCount)
+		local x = 1
+		for index = 1, visibleCount do
+			local entry = list[index]
+			local actor = actors[entry.actorId]
+			local isActive = entry.actorId == snapshot.activeActorId
+			local isEnemy = actor ~= nil and actor.team == "Enemy"
+			local fillCol = if isActive then Night.GoldHi elseif isEnemy then Night.Banner else Night.Select
+			local textCol = if isActive then Colors.Ink elseif isEnemy then Colors.Heavy else Colors.Text
+			local outline = chip(turnBarFill, `Turn{index}`, x, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, entry.actorId), fillCol, textCol)
+			outline.BackgroundColor3 = if isActive then Night.Gold else Night.Dock
+			table.insert(turnChips, outline)
+			x += slotW + 2
+		end
+	end
+
+	local function renderBossBar(snapshot: Snapshot): boolean
+		local boss: Actor? = nil
+		for _, actor in snapshot.actors do
+			if actor.team == "Enemy" and actor.enemyTier == "Boss" then
+				boss = actor
+				break
+			end
+		end
+		if not boss then
+			bossBar.Visible = false
+			return false
+		end
+		bossBar.Visible = true
+		local phaseNum = snapshot.bossPhase or 1
+		local phaseTotal = snapshot.bossPhaseCount or 2
+		bossPhaseLabel.Text = `PHASE {phaseNum}/{phaseTotal}`
+		bossNameLabel.Text = string.upper(boss.displayName)
+		bossHpLabel.Text = `{boss.hp} / {boss.maxHp}`
+		bossIconLabel.Text = if boss.silhouette then "?" else "B"
+		setBossHp(if boss.maxHp > 0 then boss.hp / boss.maxHp else 0)
+		bossPhaseNotch.Visible = phaseTotal > 1 and phaseNum < phaseTotal
+		return true
+	end
+
+	local function renderIntent(snapshot: Snapshot, actors: { [string]: Actor }, hasBossBar: boolean)
 		local intent: Intent? = snapshot.enemyIntents[1]
 		if intent and snapshot.outcome == "InProgress" then
 			local color = if intent.telegraphKind == "Heavy" then Colors.Heavy
 				elseif intent.telegraphKind == "Guard" then Night.Shadow
 				else Colors.Attack
 			intentBox.Visible = true
+			intentBox.Position = Hud.offset(INTENT_X, if hasBossBar then INTENT_BOSS_Y else INTENT_Y)
 			local line1, line2 = intentTexts(snapshot, intent)
 			intentLine1.Text = line1
 			intentLine1.TextColor3 = if intent.telegraphKind == "Heavy" then Colors.Victory else color
@@ -1627,9 +1785,24 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	end
 
 	-- Dock: right pane ----------------------------------------------------------------
+	for _, row in foeRows do
+		row.button.Activated:Connect(function()
+			local snapshot = lastSnapshot
+			local id = row.actorId
+			if not snapshot or not id then return end
+			local target = actorMap(snapshot)[id]
+			if target and target.hp > 0 then
+				chosenFoe = id
+				toast(`Target: {shortName(snapshot, id)}`)
+				renderFighters(snapshot, actorMap(snapshot))
+				rerender()
+			end
+		end)
+	end
+
 	local function renderSide(snapshot: Snapshot, actors: { [string]: Actor })
 		local partyCount, foeCount = 0, 0
-		local foe: Actor? = nil
+		local foes: { Actor } = {}
 		local party: { Actor } = {}
 		for _, actor in snapshot.actors do
 			if actor.team == "Player" then
@@ -1637,45 +1810,73 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 					partyCount += 1
 				end
 				table.insert(party, actor)
-			elseif actor.hp > 0 or foe == nil then
+			else
 				if actor.hp > 0 then
 					foeCount += 1
 				end
-				foe = actor
+				table.insert(foes, actor)
 			end
 		end
 		partyTabLabel.Text = `PARTY {partyCount}`
 		foesTabLabel.Text = `FOES {foeCount}`
 		local onParty = rightTab == "Party"
-		partyTabFill.BackgroundColor3 = if onParty then Night.Select else Colors.PanelLight
-		foesTabFill.BackgroundColor3 = if onParty then Colors.PanelLight else Colors.Heavy
-		partyTabLabel.TextColor3 = if onParty then Colors.Text else Colors.TextDim
-		foesTabLabel.TextColor3 = if onParty then Colors.TextDim else Colors.Text
+		-- Gold active tab (Pixel Lineage style in our purple/gold palette).
+		partyTabFill.BackgroundColor3 = if onParty then Night.Gold else Night.Dock
+		foesTabFill.BackgroundColor3 = if onParty then Night.Dock else Night.Gold
+		partyTabLabel.TextColor3 = if onParty then Colors.Ink else Colors.TextDim
+		foesTabLabel.TextColor3 = if onParty then Colors.TextDim else Colors.Ink
 		partyBody.Visible = onParty
 		foesBody.Visible = not onParty
 
-		-- Foes.
-		if foe then
-			foeName.Text = string.upper(foe.displayName)
-			foeLevel.Text = ""
-			setFoeHp(if foe.maxHp > 0 then foe.hp / foe.maxHp else 0)
-			foeHpText.Text = `{foe.hp}/{foe.maxHp}`
-			local codes: { string } = {}
-			for _, status in foe.statuses do
-				table.insert(codes, STATUS_SHORT[status.id] or status.id)
+		-- Foes: show multi-foe list when 2+ enemies share the wave, else rich single-foe view.
+		local multi = #foes > 1
+		singleFoeBody.Visible = not multi
+		multiFoeBody.Visible = multi
+		if multi then
+			for i, row in foeRows do
+				local enemy = foes[i]
+				if enemy then
+					row.box.Visible = true
+					row.actorId = enemy.id
+					local down = enemy.hp <= 0
+					local aimed = not down and enemy.id == chosenFoe
+					local prefix = if aimed then "> " else ""
+					row.name.Text = prefix .. string.upper(enemy.displayName)
+					row.name.TextColor3 = if down then Colors.TextDim elseif enemy.enemyTier == "Miniboss" then Night.GoldHi else Colors.Text
+					row.hp.Text = if down then "DOWN" else `{enemy.hp}/{enemy.maxHp}`
+					row.setHp(if enemy.maxHp > 0 then enemy.hp / enemy.maxHp else 0)
+					row.box.BackgroundColor3 = if aimed then Night.GoldHi else Night.Dock
+					row.fill.BackgroundColor3 = if aimed then Night.Select else Night.Dock
+				else
+					row.box.Visible = false
+					row.actorId = nil
+				end
 			end
-			foeStatus.Text = if #codes > 0 then table.concat(codes, " ")
-				elseif snapshot.stageTag == "Night" then "NIGHT"
-				else ""
-		end
-		local intent = snapshot.enemyIntents[1]
-		nextBox.Visible = intent ~= nil and snapshot.outcome == "InProgress"
-		if intent then
-			local when = if intent.landingTurn <= snapshot.turn then "NOW" else `T{intent.landingTurn}`
-			nextLine1.Text = `{string.upper(intent.label)} {when}`
-			local who = if intent.targetId == intent.actorId then "SELF" else shortName(snapshot, intent.targetId)
-			local power = math.round(intent.estimatedPower)
-			nextLine2.Text = if power > 0 then `NEXT > {who} PWR {power}` else `NEXT > {who}`
+		else
+			local foe = foes[1]
+			if foe then
+				foeName.Text = string.upper(foe.displayName)
+				foeLevel.Text = if foe.enemyTier == "Boss" then "BOSS" elseif foe.enemyTier == "Miniboss" then "MINI" else ""
+				foeLevel.TextColor3 = Night.GoldHi
+				setFoeHp(if foe.maxHp > 0 then foe.hp / foe.maxHp else 0)
+				foeHpText.Text = `{foe.hp}/{foe.maxHp}`
+				local codes: { string } = {}
+				for _, status in foe.statuses do
+					table.insert(codes, STATUS_SHORT[status.id] or status.id)
+				end
+				foeStatus.Text = if #codes > 0 then table.concat(codes, " ")
+					elseif snapshot.stageTag == "Night" then "NIGHT"
+					else ""
+			end
+			local intent = snapshot.enemyIntents[1]
+			nextBox.Visible = intent ~= nil and snapshot.outcome == "InProgress"
+			if intent then
+				local when = if intent.landingTurn <= snapshot.turn then "NOW" else `T{intent.landingTurn}`
+				nextLine1.Text = `{string.upper(intent.label)} {when}`
+				local who = if intent.targetId == intent.actorId then "SELF" else shortName(snapshot, intent.targetId)
+				local power = math.round(intent.estimatedPower)
+				nextLine2.Text = if power > 0 then `NEXT > {who} PWR {power}` else `NEXT > {who}`
+			end
 		end
 
 		-- Party.
@@ -2054,8 +2255,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	end)
 
 	-- Feedback from new log events ---------------------------------------------------
-	-- One pop per update: the most important event wins. Dodged and 0/3 are
-	-- deliberately distinct so a perfect-but-dodged attack never reads as a miss.
+	-- One pop per update: the most important event wins. Distinct actor turns in
+	-- one snapshot are spaced by TURN_BEAT_SECONDS so player swings and enemy
+	-- counter-attacks read cleanly instead of flashing on the same frame.
 	local function playEvents(snapshot: Snapshot, from: number)
 		local bestText, bestColor, bestRank = "", Colors.Text, 0
 		local function offer(rank: number, text: string, color: Color3)
@@ -2063,52 +2265,66 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				bestText, bestColor, bestRank = text, color, rank
 			end
 		end
-		-- Sheet fighters: the attacker plays its move once, the target its hit
-		-- frame a beat later, and both return to idle. Static art ignores this.
-		local acted: { [string]: boolean } = {}
-		local function animate(actorId: string?, clip: SpriteSheet.Clip, delay: number?)
+		local function schedule(delay: number, work: () -> ())
+			if delay <= 0 then
+				work()
+			else
+				task.delay(delay, work)
+			end
+		end
+		local function animate(actorId: string?, clip: SpriteSheet.Clip, delay: number)
 			local view = if actorId then fighters[actorId] else nil
 			if not view then
 				return
 			end
 			local sprite = view.sprite
-			if delay then
-				task.delay(delay, function()
-					if sprite.Parent then
-						FighterSprite.play(sprite, clip)
-					end
-				end)
-			else
-				FighterSprite.play(sprite, clip)
-			end
+			schedule(delay, function()
+				if sprite.Parent then
+					FighterSprite.play(sprite, clip)
+				end
+			end)
 		end
+
+		local beat = 0
+		local lastActor: string? = nil
+		local acted: { [string]: boolean } = {}
 		for i = from, #snapshot.log do
 			local event = snapshot.log[i]
+			if event.actorId and event.actorId ~= lastActor and (event.kind == "Action" or event.kind == "Damage" or event.kind == "Guard") then
+				if lastActor ~= nil then
+					beat += 1
+					table.clear(acted)
+				end
+				lastActor = event.actorId
+			end
+			local baseDelay = beat * TURN_BEAT_SECONDS
 			if event.kind == "Action" and event.actorId and event.moveId ~= "Defend" then
 				acted[event.actorId] = true
-				animate(event.actorId, attackClip(event.moveId))
+				animate(event.actorId, attackClip(event.moveId), baseDelay)
 			elseif event.kind == "Guard" then
-				animate(event.actorId, "guard")
-				Audio.sfx("Guard")
+				animate(event.actorId, "guard", baseDelay)
+				schedule(baseDelay, function() Audio.sfx("Guard") end)
 			end
 			if event.kind == "Damage" and event.targetId then
 				if event.actorId and not acted[event.actorId] then
 					acted[event.actorId] = true
-					animate(event.actorId, attackClip(event.moveId))
+					animate(event.actorId, attackClip(event.moveId), baseDelay)
 				end
-				animate(event.targetId, "hit", HIT_DELAY)
+				animate(event.targetId, "hit", baseDelay + HIT_DELAY)
 				local clip = attackClip(event.moveId)
-				Audio.sfx(if clip == "heavy" or clip == "finisher" then "HeavyHit" else "Hit")
-				local view = fighters[event.targetId]
-				if view then
-					flashHit(view)
-				end
+				local targetView = fighters[event.targetId]
+				schedule(baseDelay + HIT_DELAY, function()
+					Audio.sfx(if clip == "heavy" or clip == "finisher" then "HeavyHit" else "Hit")
+					if targetView and targetView.root.Parent then
+						flashHit(targetView)
+					end
+				end)
 			elseif event.kind == "Dodged" then
 				offer(6, "DODGED!", Colors.Guard)
-				Audio.sfx("Dodge")
+				schedule(baseDelay, function() Audio.sfx("Dodge") end)
 			elseif event.kind == "FailedQTE_0of3" then
 				offer(7, "0/3 MISSED TIMING!", Night.Miss)
-				Audio.sfx("QteMiss")
+				schedule(baseDelay, function() Audio.sfx("QteMiss") end)
 			elseif event.kind == "Interrupt" then
 				offer(5, "INTERRUPTED!", Colors.Active)
 			elseif event.kind == "UVCancel" then
@@ -2142,8 +2358,10 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 
 		renderStage(snapshot)
 		renderCorners(snapshot)
+		renderTurnQueue(snapshot, actors)
+		local hasBossBar = renderBossBar(snapshot)
 		renderFighters(snapshot, actors)
-		renderIntent(snapshot, actors)
+		renderIntent(snapshot, actors, hasBossBar)
 		renderDock(snapshot)
 		renderQte(snapshot)
 		renderOutcome(snapshot)
@@ -2156,20 +2374,29 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		end
 		lastLogCount = #snapshot.log
 
-		-- A new wave in the same battle: say so, and forget the old target.
+		-- A new wave (or Castle Boss Phase 2) in the same battle: say so, and forget the old target.
 		local waves = snapshot.waveCount
 		if sameBattle and previous and waves and waves > 1 and (snapshot.waveIndex or 1) > (previous.waveIndex or 1) then
 			chosenFoe = nil
 			waveToken += 1
 			local token = waveToken
-			waveTitle.Text = `WAVE {snapshot.waveIndex}/{waves}`
+			local isCastle = snapshot.bossPhaseCount ~= nil and snapshot.bossPhaseCount > 1
+			if isCastle then
+				waveTitle.Text = `PHASE {snapshot.bossPhase or snapshot.waveIndex}/{snapshot.bossPhaseCount}`
+			else
+				waveTitle.Text = `WAVE {snapshot.waveIndex}/{waves}`
+			end
 			local names: { string } = {}
 			for _, actor in snapshot.actors do
 				if actor.team == "Enemy" and actor.hp > 0 then
-					table.insert(names, shortName(snapshot, actor.id))
+					table.insert(names, if isCastle then string.upper(actor.displayName) else shortName(snapshot, actor.id))
 				end
 			end
-			waveSub.Text = if #names > 0 then table.concat(names, ", ") .. " step in." else ""
+			if isCastle then
+				waveSub.Text = if #names > 0 then `{names[1]} powers up!` else "Phase 2 begins!"
+			else
+				waveSub.Text = if #names > 0 then table.concat(names, ", ") .. " step in." else ""
+			end
 			waveBanner.Visible = true
 			task.delay(1.8, function()
 				if waveToken == token then

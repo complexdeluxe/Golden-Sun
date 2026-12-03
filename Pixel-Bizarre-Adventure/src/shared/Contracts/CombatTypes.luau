@@ -6,6 +6,8 @@ export type ActorId = string
 export type Team = "Player" | "Enemy"
 export type MoveId = "QuickStrike" | "HeavyStrike" | "Defend"
 
+export type EnemyTier = "Normal" | "Miniboss" | "Boss"
+
 export type ActorState = {
 	id: ActorId,
 	displayName: string,
@@ -20,6 +22,10 @@ export type ActorState = {
 	team: Team,
 	-- Which manifest sprite the client draws for this actor. Nil means use a local placeholder.
 	spriteKey: AssetManifest.AssetKey?,
+	-- Optional tier for enemies: Normal (default), Miniboss (Dungeons), Boss (Castles).
+	enemyTier: EnemyTier?,
+	-- When true, the client renders the fighter as a hidden dark silhouette.
+	silhouette: boolean?,
 }
 
 export type EnemyIntent = {
@@ -272,6 +278,9 @@ export type BattleHudSnapshot = {
 	qteMode: QteMode,
 	qtePrompt: QtePrompt?,
 	log: { SandboxLogEvent },
+	-- Present in multi-phase Castle boss fights (e.g. phase 1 of 2).
+	bossPhase: number?,
+	bossPhaseCount: number?,
 }
 
 export type SandboxSnapshot = BattleHudSnapshot & {

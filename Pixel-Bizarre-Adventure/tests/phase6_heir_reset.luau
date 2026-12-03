@@ -104,7 +104,7 @@ local function finish(user: number, battleId: string, lose: boolean): Hub.Campai
 		local actor = assert(battle.activeActorId)
 		local target = actor
 		if not lose then
-			for _, enemy in battle.actors do if enemy.team == "Enemy" then target = enemy.id end end
+			for _, enemy in battle.actors do if enemy.team == "Enemy" and enemy.hp > 0 then target = enemy.id end end
 		end
 		local nextTurn = campaign.battle(user, { kind = "Primary", request = {
 			battleId = battleId, expectedRevision = battle.revision, actorId = actor, slot = "Primary",

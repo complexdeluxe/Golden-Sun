@@ -26,6 +26,9 @@ export type ActOpponent = {
 	jabPower: number?,
 	heavyPower: number?,
 	heavyStatus: ("Bleed" | "Stun")?,
+	spriteKey: Assets.AssetKey?,
+	enemyTier: Combat.EnemyTier?,
+	silhouette: boolean?,
 }
 
 export type ActCompanion = {
@@ -70,7 +73,9 @@ export type State = {
 	act: number,
 	stage: "Night" | "Neutral",
 	enemyId: string,
+	enemyIds: { string },
 	actOpponent: ActOpponent?,
+	actOpponents: { [string]: ActOpponent }?,
 	waveStartsOn: number?,
 	mode: Combat.QteMode,
 	revision: number,
@@ -84,6 +89,7 @@ export type State = {
 	outcome: Combat.CombatOutcome,
 	log: { Combat.SandboxLogEvent },
 	intent: Combat.SandboxIntent?,
+	intents: { [string]: Combat.SandboxIntent },
 	exposed: boolean,
 	qte: Challenge?,
 	random: () -> number,
@@ -155,6 +161,40 @@ local function stopFire(actor: Actor)
 	actor.fireStartedAfterPrimary = false
 end
 
+local function firstLivingEnemyId(state: State): string
+	for _, id in state.enemyIds do
+		local enemy = state.actors[id]
+		if enemy and enemy.view.hp > 0 then return id end
+	end
+	return state.enemyId
+end
+
+local function allEnemiesDown(state: State): boolean
+	for _, id in state.enemyIds do
+		local enemy = state.actors[id]
+		if enemy and enemy.view.hp > 0 then return false end
+	end
+	return true
+end
+
+local function syncPrimaryEnemy(state: State)
+	local primary = firstLivingEnemyId(state)
+	state.enemyId = primary
+	if state.actOpponents then
+		state.actOpponent = state.actOpponents[primary] or state.actOpponent
+		local nextIntent = state.intents[primary]
+		if not nextIntent then
+			for _, id in state.enemyIds do
+				if state.intents[id] then
+					nextIntent = state.intents[id]
+					break
+				end
+			end
+		end
+		state.intent = nextIntent
+	end
+end
+
 local function applyDamage(state: State, source: Actor, target: Actor, damage: number, moveId: string, grade: number?)
 	local view = target.view
 	local before = view.hp
@@ -170,14 +210,20 @@ local function applyDamage(state: State, source: Actor, target: Actor, damage: n
 		local surrender = view.team == "Enemy" and state.actOpponent ~= nil
 		note(state, "Defeated", view.displayName .. (if surrender then " yields." else " falls."), view.id)
 		local companion = state.actors[COMPANION]
-		if view.id == state.enemyId then
-			state.outcome = "Victory"
+		if view.team == "Enemy" then
+			state.intents[view.id] = nil
+			if allEnemiesDown(state) then
+				state.outcome = "Victory"
+			else
+				syncPrimaryEnemy(state)
+			end
 		elseif state.actors[PLAYER].view.hp == 0 and (not companion or companion.view.hp == 0) then
 			state.outcome = "Defeat"
 		end
 		if state.outcome ~= "InProgress" then
 			state.active = nil
 			state.intent = nil
+			table.clear(state.intents)
 			if not surrender then
 				note(state, "Outcome", if state.outcome == "Victory" then view.displayName .. " is defeated." else "The party falls.")
 			end
@@ -189,18 +235,29 @@ local function applyDamage(state: State, source: Actor, target: Actor, damage: n
 end
 
 local function canInterrupt(state: State, target: Actor): boolean
-	local intent = state.intent
-	return intent ~= nil and intent.offensiveInterruptible and target.view.id == state.enemyId
+	local intent = state.intents[target.view.id] or (if target.view.id == state.enemyId then state.intent else nil)
+	return intent ~= nil and intent.offensiveInterruptible
 end
 
-local function cancelGrab(state: State, sourceId: string, offensive: boolean)
-	local intent = assert(state.intent)
-	state.intent = nil
+local function anyInterruptible(state: State): boolean
+	for _, id in state.enemyIds do
+		local enemy = state.actors[id]
+		if enemy and enemy.view.hp > 0 and canInterrupt(state, enemy) then return true end
+	end
+	return false
+end
+
+local function cancelGrab(state: State, sourceId: string, offensive: boolean, targetId: string?)
+	local id = targetId or state.enemyId
+	local intent = assert(state.intents[id] or state.intent)
+	state.intents[id] = nil
+	if state.intent == intent then state.intent = nil end
+	syncPrimaryEnemy(state)
 	state.exposed = offensive
 	raise(state, {
 		turn = state.round, kind = if offensive then "Interrupt" else "UVCancel", actorId = sourceId,
-		targetId = state.enemyId, intentId = intent.id,
-		message = if offensive then intent.label .. " breaks. " .. state.actors[state.enemyId].view.displayName .. " is Exposed (-15 Mitigation)."
+		targetId = id, intentId = intent.id,
+		message = if offensive then intent.label .. " breaks. " .. state.actors[id].view.displayName .. " is Exposed (-15 Mitigation)."
 			else "UV Flash cancels Shadow Grab.",
 	})
 end
@@ -264,7 +321,7 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 		})
 	end
 	if state.outcome ~= "InProgress" then return end
-	if interrupted then cancelGrab(state, actor.view.id, true) end
+	if interrupted then cancelGrab(state, actor.view.id, true, target.view.id) end
 
 	local partner = state.actors[if actor.view.id == PLAYER then COMPANION else PLAYER]
 	if manualPerfect and not state.assistUsed and partner and partner.view.hp > 0 and not partner.stunned then
@@ -288,22 +345,25 @@ local function setIntent(state: State, targetId: string, grab: boolean)
 	}
 end
 
-local function enemyTurn(state: State)
-	local intent = state.intent
+local function enemyTurn(state: State, enemyId: string)
+	local intent = state.intents[enemyId] or (if enemyId == state.enemyId then state.intent else nil)
 	if not intent or intent.landingTurn ~= state.round then return end
-	local enemy = state.actors[state.enemyId]
+	local enemy = state.actors[enemyId]
+	if not enemy or enemy.view.hp == 0 then return end
 	local target = state.actors[intent.targetId]
 	local grab = intent.moveId == "ShadowGrab"
-	local flag = state.actOpponent
+	local flag = if state.actOpponents then state.actOpponents[enemyId] else state.actOpponent
 	local status = if grab then "Stun" elseif flag and intent.moveId == "FlagHeavy" then flag.heavyStatus else nil
-	state.intent = nil
+	state.intents[enemyId] = nil
+	if state.intent == intent then state.intent = nil end
+	syncPrimaryEnemy(state)
 	if target.view.hp == 0 then
-		note(state, "Action", intent.label .. " loses its target.", state.enemyId)
+		note(state, "Action", intent.label .. " loses its target.", enemyId)
 		return
 	end
 	if not chance(state, 100 - dodge(target)) then
 		raise(state, {
-			turn = state.round, kind = "Dodged", actorId = state.enemyId, targetId = target.view.id,
+			turn = state.round, kind = "Dodged", actorId = enemyId, targetId = target.view.id,
 			moveId = intent.moveId, message = target.view.displayName .. " dodges " .. intent.label .. ".",
 		})
 		return
@@ -331,27 +391,34 @@ local function startRound(state: State)
 	state.assistUsed = false
 	local target = if state.actors[PLAYER].view.hp > 0 then PLAYER else COMPANION
 	local beat = step(state)
-	local flag = state.actOpponent
-	if flag then
-		local flagBeat = (state.round - (state.waveStartsOn or 1)) % 4
-		if flagBeat == 2 then
-			if state.intent then
-				state.intent.stage = "Landing"
-				state.intent.offensiveInterruptible = false
+	local opponents = state.actOpponents
+	if opponents then
+		for index, id in state.enemyIds do
+			local enemy = state.actors[id]
+			local flag = opponents[id]
+			if not enemy or enemy.view.hp == 0 or not flag then
+				state.intents[id] = nil
+				continue
 			end
-		else
-			local windup = flagBeat == 1
-			local landing = state.round + (if windup then 1 else 0)
-			state.intent = {
-				id = state.id .. ":" .. tostring(landing), actorId = flag.id,
-				moveId = if windup then "FlagHeavy" else "FlagJab",
-				label = if windup then flag.heavyLabel else flag.jabLabel, targetId = target, landingTurn = landing,
-				telegraphKind = if windup then "Heavy" else "Attack",
-				estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
-				targeting = "Single", stage = if windup then "Windup" else "Scheduled",
-				offensiveInterruptible = windup, uvCancelable = false,
-			}
+			local flagBeat = (state.round - (state.waveStartsOn or 1) + (index - 1)) % 4
+			if flagBeat == 2 and state.intents[id] then
+				state.intents[id].stage = "Landing"
+				state.intents[id].offensiveInterruptible = false
+			else
+				local windup = flagBeat == 1
+				local landing = state.round + (if windup then 1 else 0)
+				state.intents[id] = {
+					id = state.id .. ":" .. id .. ":" .. tostring(landing), actorId = flag.id,
+					moveId = if windup then "FlagHeavy" else "FlagJab",
+					label = if windup then flag.heavyLabel else flag.jabLabel, targetId = target, landingTurn = landing,
+					telegraphKind = if windup then "Heavy" else "Attack",
+					estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
+					targeting = "Single", stage = if windup then "Windup" else "Scheduled",
+					offensiveInterruptible = windup, uvCancelable = false,
+				}
+			end
 		end
+		syncPrimaryEnemy(state)
 	elseif beat == "LighterStrike" then
 		setIntent(state, target, false)
 	elseif beat == "ShadowGrabWindup" then
@@ -364,7 +431,7 @@ local function startRound(state: State)
 	elseif beat == "FadeIntoShadow" then
 		note(state, "Status", "Black Sabbath fades (+20 Dodge).", SABBATH)
 	end
-	if not flag then
+	if not opponents then
 		state.actors[SABBATH].baseDodge = if beat == "FadeIntoShadow" then Limits.FadeDodgePp else 0
 	end
 
@@ -391,7 +458,7 @@ local function nextTurn(state: State)
 		local view = actor.view
 		if view.hp == 0 then continue end
 		if view.team == "Enemy" then
-			enemyTurn(state)
+			enemyTurn(state, view.id)
 			continue
 		end
 		if state.actOpponent then
@@ -472,7 +539,7 @@ local function primaryLegality(state: State, actor: Actor, move: Encounter.Move,
 	end
 	if view.stamina < move.cost then return blocked("Not enough Stamina.") end
 	if move.id == "Finisher" and not view.finisherReady then return blocked("Finisher requires On Fire.") end
-	if move.id == "HamonInterrupt" and not canInterrupt(state, state.actors[state.enemyId]) then return blocked("No interruptible windup.") end
+	if move.id == "HamonInterrupt" and not anyInterruptible(state) then return blocked("No interruptible windup.") end
 	return ALLOWED
 end
 
@@ -502,10 +569,23 @@ local function viewOptions(state: State, actor: Actor?): { Combat.PrimaryOption 
 	if actor then
 		local slot = availablePrimarySlot(actor) or "Primary"
 		for _, move in Encounter.Moves do
-			local target = if move.id == "Defend" then actor else state.actors[state.enemyId]
+			local targets: { Combat.TargetOdds } = {}
+			if move.id == "Defend" then
+				table.insert(targets, targetOdds(state, actor, move, actor))
+			else
+				for _, id in state.enemyIds do
+					local enemy = state.actors[id]
+					if enemy and enemy.view.hp > 0 then
+						table.insert(targets, targetOdds(state, actor, move, enemy))
+					end
+				end
+				if #targets == 0 then
+					table.insert(targets, targetOdds(state, actor, move, state.actors[state.enemyId]))
+				end
+			end
 			table.insert(options, {
 				moveId = move.id, label = move.label, scalingTag = move.tag, staminaCost = move.cost, slot = slot,
-				legality = primaryLegality(state, actor, move, slot), targets = { targetOdds(state, actor, move, target) },
+				legality = primaryLegality(state, actor, move, slot), targets = targets,
 				qte = move.qte, effectiveQteMode = qteMode(state, move),
 			})
 		end
@@ -668,10 +748,19 @@ function Battle.hudSnapshot(state: State): Combat.BattleHudSnapshot
 			end
 		end
 	end
+	local enemyIntents: { Combat.SandboxIntent } = {}
+	if state.actOpponents then
+		for _, id in state.enemyIds do
+			local intent = state.intents[id]
+			if intent then table.insert(enemyIntents, table.clone(intent)) end
+		end
+	elseif state.intent then
+		table.insert(enemyIntents, table.clone(state.intent))
+	end
 	return {
 		battleId = state.id, revision = state.revision, turn = state.round, playerActorId = PLAYER,
 		activeActorId = state.active, actors = actors, turnOrder = table.clone(state.queue),
-		enemyIntents = if state.intent then { table.clone(state.intent) } else {}, primaryOptions = viewOptions(state, active),
+		enemyIntents = enemyIntents, primaryOptions = viewOptions(state, active),
 		endTurnLegality = endTurnLegality(state, active), belt = beltView(state, active),
 		companion = if companion then {
 			actorId = COMPANION, tacticMode = state.tactic,
@@ -722,7 +811,8 @@ function Battle.new(id: string, request: Remote.StartSandboxRequest, random: () 
 	local stock: { [Combat.BeltItemId]: number } = {}
 	for _, item in Encounter.Items do stock[item.id] = item.stock end
 	local state: State = {
-		id = id, level = level, act = act, stage = request.stageTag, mode = request.qteMode, revision = 1, round = 1, enemyId = SABBATH,
+		id = id, level = level, act = act, stage = request.stageTag, mode = request.qteMode, revision = 1, round = 1,
+		enemyId = SABBATH, enemyIds = { SABBATH }, intents = {},
 		actors = {
 			[PLAYER] = newActor(PLAYER, "You", level, act), [COMPANION] = newActor(COMPANION, "Companion", level, act),
 			[SABBATH] = newActor(SABBATH, "Black Sabbath", level, act),
@@ -743,6 +833,8 @@ export type ActSetup = {
 	stageTag: ("Night" | "Neutral")?,
 	level: number,
 	opponent: ActOpponent,
+	-- Optional multi-enemy wave 1 group. When provided, overrides `opponent`.
+	opponents: { ActOpponent }?,
 	stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number,
 	focus: number,
@@ -755,13 +847,15 @@ local function actEnemy(opponent: ActOpponent, level: number, act: number): Acto
 	local enemy = newActor(opponent.id, opponent.label, level, act)
 	local hp = opponent.hp or 46
 	enemy.view.hp, enemy.view.maxHp = hp, hp
-	enemy.view.spriteKey = nil
+	enemy.view.spriteKey = opponent.spriteKey
+	enemy.view.enemyTier = opponent.enemyTier
+	enemy.view.silhouette = opponent.silhouette
 	enemy.defense = 14
 	return enemy
 end
 
 function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> number, clock: () -> number): State
-		local act = setup.act or 1
+	local act = setup.act or 1
 	local player = newActor(PLAYER, "You", setup.level, act)
 	local bonus = setup.bonus
 	if bonus then
@@ -776,13 +870,26 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 	player.view.power = math.max(player.physical, player.special)
 	player.focus = setup.focus
 	player.view.precisionPercent = Math.focusPrecision(player.focus)
-	local opponent = setup.opponent
-	local enemy = actEnemy(opponent, setup.level, act)
+	local group = if setup.opponents and #setup.opponents > 0 then setup.opponents else { setup.opponent }
+	local primary = group[1]
+	local actors: { [string]: Actor } = { [PLAYER] = player }
+	local roster: { string } = { PLAYER }
+	local tieOrder: { [string]: number } = { [PLAYER] = 1 }
+	local enemyIds: { string } = {}
+	local actOpponents: { [string]: ActOpponent } = {}
+	for index, opponent in group do
+		local enemy = actEnemy(opponent, setup.level, act)
+		actors[opponent.id] = enemy
+		table.insert(roster, opponent.id)
+		table.insert(enemyIds, opponent.id)
+		actOpponents[opponent.id] = opponent
+		tieOrder[opponent.id] = 1 + index
+	end
 	local state: State = {
 		id = id, level = setup.level, act = act, stage = setup.stageTag or "Neutral", mode = "Manual", revision = 1, round = 1,
-		enemyId = opponent.id, actOpponent = opponent, actors = { [PLAYER] = player, [opponent.id] = enemy },
-		roster = { PLAYER, opponent.id }, tieOrder = { [PLAYER] = 1, [opponent.id] = 2 },
-		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, exposed = false,
+		enemyId = primary.id, enemyIds = enemyIds, actOpponent = primary, actOpponents = actOpponents,
+		actors = actors, roster = roster, tieOrder = tieOrder,
+		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, intents = {}, exposed = false,
 		random = random, clock = clock, charges = Limits.PartyBeltCharges, heals = Limits.DirectHealsPerFight,
 		medKit = false, stock = table.clone(setup.stock), tactic = "Aggressive", redirects = 0, assistUsed = false,
 	}
@@ -804,30 +911,52 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		companion.view.speed = setup.companion.speed or companion.view.speed
 		state.actors[COMPANION] = companion
 		table.insert(state.roster, 2, COMPANION)
-		state.tieOrder[COMPANION] = 3
+		state.tieOrder[COMPANION] = 10
 	end
 	startRound(state)
 	nextTurn(state)
 	return state
 end
 
-function Battle.startNextWave(state: State, opponent: ActOpponent, waveIndex: number)
-	assert(state.outcome == "Victory" and state.actOpponent ~= nil and state.qte == nil)
-	local previousEnemy = state.enemyId
-	state.actors[previousEnemy] = nil
-	state.enemyId = opponent.id
-	state.actOpponent = opponent
-	state.actors[opponent.id] = actEnemy(opponent, state.level, state.act)
-	state.roster[#state.roster] = opponent.id
-	state.tieOrder[previousEnemy] = nil
-	state.tieOrder[opponent.id] = 2
+function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, waveIndex: number)
+	assert(state.outcome == "Victory" and state.actOpponent ~= nil and state.qte == nil and #opponents > 0)
+	for _, previousEnemy in state.enemyIds do
+		state.actors[previousEnemy] = nil
+		state.tieOrder[previousEnemy] = nil
+		state.intents[previousEnemy] = nil
+	end
+	for i = #state.roster, 1, -1 do
+		local id = state.roster[i]
+		if id ~= PLAYER and id ~= COMPANION then
+			table.remove(state.roster, i)
+		end
+	end
+	local enemyIds: { string } = {}
+	local actOpponents: { [string]: ActOpponent } = {}
+	local names: { string } = {}
+	for index, opponent in opponents do
+		state.actors[opponent.id] = actEnemy(opponent, state.level, state.act)
+		table.insert(state.roster, opponent.id)
+		table.insert(enemyIds, opponent.id)
+		actOpponents[opponent.id] = opponent
+		state.tieOrder[opponent.id] = 1 + index
+		table.insert(names, opponent.label)
+	end
+	state.enemyIds = enemyIds
+	state.enemyId = opponents[1].id
+	state.actOpponent = opponents[1]
+	state.actOpponents = actOpponents
 	state.round += 1
 	state.waveStartsOn = state.round
 	state.outcome = "InProgress"
 	state.exposed = false
-	note(state, "Action", string.format("Wave %d: %s enters.", waveIndex, opponent.label), opponent.id)
+	note(state, "Action", string.format("Wave %d: %s enters.", waveIndex, table.concat(names, " & ")), opponents[1].id)
 	startRound(state)
 	nextTurn(state)
+end
+
+function Battle.startNextWave(state: State, opponent: ActOpponent, waveIndex: number)
+	Battle.startNextWaveGroup(state, { opponent }, waveIndex)
 end
 
 local function reject(state: State, code: Remote.SandboxErrorCode, message: string): Remote.SandboxResponse

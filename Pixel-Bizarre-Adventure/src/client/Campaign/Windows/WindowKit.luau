@@ -203,7 +203,7 @@ export type Window = {
 -- close button or the veil outside the window is pressed.
 function WindowKit.window(layer: Frame, name: string, title: string, onClose: () -> ()): Window
 	local veil = PixelUi.frame(layer, name, 0, 0, WindowKit.W, WindowKit.H, Colors.Veil)
-	veil.BackgroundTransparency = 0.45
+	veil.BackgroundTransparency = 0.68
 	veil.Active = true
 	local outside = PixelUi.button(veil, "Outside", 0, 0, WindowKit.W, WindowKit.H, "")
 	outside.Activated:Connect(onClose)
@@ -368,7 +368,7 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 	stage.ImageRectSize = Vector2.new(w // 2, h // 2)
 	stage.ImageRectOffset = Vector2.new(160 - w // 4, math.max(0, 180 - h // 2 - 8))
 	local shade = PixelUi.frame(frame, "Shade", 0, h - 34, w, 34, Colors.Ink)
-	shade.BackgroundTransparency = 0.45
+	shade.BackgroundTransparency = 0.65
 	-- 96 x 96 art canvas at 2x, feet (row 88) on the floor line.
 	local floorY = floor or (h - 10)
 	local holder = PixelUi.frame(frame, "Fighter", (w - 192) // 2, floorY - 176, 96, 96)

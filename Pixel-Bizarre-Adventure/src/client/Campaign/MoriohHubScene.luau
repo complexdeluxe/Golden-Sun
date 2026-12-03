@@ -139,27 +139,33 @@ local function new(
 		button.Parent = label
 		return button
 	end
-	local function comingSoon(key: string, label: ImageLabel, z: number)
+	local function comingSoon(key: string, label: ImageLabel, z: number, name: string)
 		local sprite = Art.Sprites[key]
-		local flash = PixelUi.label(root, key .. "Soon", sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 8, sprite.w + 40, 16,
-			"COMING SOON", HOVER_YELLOW, Enum.TextXAlignment.Center)
+		local flash = PixelUi.label(root, key .. "Soon", sprite.x - 24, sprite.y + math.round(sprite.h / 2) - 8, sprite.w + 48, 16,
+			"COMING SOON", Color3.fromRGB(16, 12, 24), Enum.TextXAlignment.Center)
 		flash.TextSize = NAME_TEXT
-		flash.TextStrokeTransparency = 0
+		flash.TextStrokeColor3 = Color3.fromRGB(245, 240, 255)
 		flash.ZIndex = NAME_Z
 		flash.TextTransparency = 1
 		flash.TextStrokeTransparency = 1
 		local shownAt = -math.huge
-		hitArea(label, z).MouseEnter:Connect(function()
+		local function showFlash(ignoreCooldown: boolean)
 			local now = os.clock()
-			if now - shownAt < SOON_COOLDOWN then return end
+			if not ignoreCooldown and now - shownAt < SOON_COOLDOWN then return end
 			shownAt = now
-			flash.TextTransparency, flash.TextStrokeTransparency = 0, 0
-			flash.Position = UDim2.fromOffset(sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 8)
+			flash.TextTransparency, flash.TextStrokeTransparency = 0, 0.15
+			flash.Position = UDim2.fromOffset(sprite.x - 24, sprite.y + math.round(sprite.h / 2) - 8)
 			TweenService:Create(flash, TweenInfo.new(SOON_FADE, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, SOON_HOLD), {
 				TextTransparency = 1,
 				TextStrokeTransparency = 1,
-				Position = UDim2.fromOffset(sprite.x - 20, sprite.y + math.round(sprite.h / 2) - 16),
+				Position = UDim2.fromOffset(sprite.x - 24, sprite.y + math.round(sprite.h / 2) - 16),
 			}):Play()
+		end
+		local button = hitArea(label, z)
+		button.MouseEnter:Connect(function() showFlash(false) end)
+		button.Activated:Connect(function()
+			showFlash(true)
+			onStation("Closed", name)
 		end)
 	end
 	local function building(key: string, z: number)
@@ -168,7 +174,7 @@ local function new(
 		local action, name = sprite.action, sprite.label
 		if not action or not name then return end
 		if Art.Construction[key] or Art.Inactive[key] then
-			comingSoon(key, label, z)
+			comingSoon(key, label, z, name)
 			return
 		end
 		local pad = Art.OutlinePad

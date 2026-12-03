@@ -22,6 +22,7 @@ local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
+local BattleGround = require(script.Parent.Parent.Battle.BattleGround)
 local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local Audio = require(script.Parent.Parent.Audio.Audio)
 
@@ -53,9 +54,10 @@ TutorialScene.CONFIG = {
 
 -- Where the combat HUD draws its stage and fighters (CombatHudV2).
 TutorialScene.ARENA_H = 126
+TutorialScene.GROUND_Y = 108
 TutorialScene.FEET_Y = 118
-TutorialScene.PLAYER_X = 16
-TutorialScene.FOE_X = 206
+TutorialScene.PLAYER_X = 72
+TutorialScene.FOE_X = 160
 
 local CONFIG = TutorialScene.CONFIG
 local Colors = MenuKit.Colors
@@ -113,12 +115,14 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local letterbox = world.Parent :: Frame
 	local backdrop = gui:FindFirstChild("Backdrop") :: Frame
 
-	local stage = PixelUi.frame(world, "Stage", 0, 0, W, TutorialScene.ARENA_H, Color3.new(0, 0, 0))
+	local stage = PixelUi.frame(world, "Stage", 0, 0, W, H, Color3.new(0, 0, 0))
 	stage.ClipsDescendants = true
 	local stageId = (AssetManifest :: any).TutorialStage
 	local stageImage = PixelUi.image(stage, "Art", 0, 0, W, TutorialScene.ARENA_H, stageId)
 	stageImage.ImageTransparency = 1
-	local actors = PixelUi.frame(world, "Actors", 0, 0, W, TutorialScene.ARENA_H)
+	local stageGround = BattleGround.draw(stage, "TutorialStage", "WaterRain", TutorialScene.GROUND_Y)
+	stageGround.Visible = false
+	local actors = PixelUi.frame(world, "Actors", 0, 0, W, H)
 	actors.ClipsDescendants = true
 	actors.ZIndex = 2
 	local rain = PixelUi.frame(world, "Rain", 0, 0, W, H)
@@ -275,10 +279,12 @@ function TutorialScene.new(displayOrder: number?): Scene
 		end
 		if visible then
 			stageImage.ImageTransparency = 0
+			stageGround.Visible = true
 		end
 	end
 
 	function scene.fadeStageIn(seconds: number)
+		stageGround.Visible = true
 		local tween = TweenService:Create(stageImage, TweenInfo.new(seconds, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ImageTransparency = 0 })
 		tween:Play()
 		tween.Completed:Wait()
@@ -290,6 +296,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 			old:Destroy()
 		end
 		local holder = PixelUi.frame(actors, id, x, TutorialScene.FEET_Y - FighterSprite.FEET_ROW, FighterSprite.CANVAS, FighterSprite.CANVAS)
+		BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
 		FighterSprite.create(holder, spriteKey :: any, facingLeft, appearance, layers)
 		sprites[id] = holder
 	end
