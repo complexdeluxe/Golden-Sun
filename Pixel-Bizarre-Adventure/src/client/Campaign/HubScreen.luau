@@ -677,7 +677,24 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local function renderParty(current: Snapshot)
 		local companion = current.companion
 		local key: string? = nil
-		if companion.state == "Locked" then
+		-- Before the Dungeon 1 recruit, show who is already in the party
+		-- (Danny joins after the tutorial), so this agrees with the Party window.
+		local partyView = current.party
+		local member: HubTypes.CompanionCardView? = nil
+		if companion.state == "Locked" and partyView and partyView.members[1] then
+			for _, card in partyView.roster do
+				if card.companionId == partyView.members[1] then member = card end
+			end
+		end
+		if member then
+			key = member.spriteKey or "CompanionIdle"
+			companionName.Text = string.upper(member.label)
+			companionText.Text = member.description
+			companionState.Text = "IN YOUR PARTY"
+			companionState.TextColor3 = Colors.Active
+			recruitButton.outline.Visible = false
+			partyHint.Text = ""
+		elseif companion.state == "Locked" then
 			companionName.Text = "NO COMPANION YET"
 			companionState.Text = "Clear Dungeon 1 on the campaign map."
 			companionText.Text = "Someone you meet on the road may want to join you."
