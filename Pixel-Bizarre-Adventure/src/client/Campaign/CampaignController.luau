@@ -5,8 +5,10 @@
 --   Creator      -> CreatorScreen, or, when the title's Character Creator
 --                   already chose a look (options.appearance), that look is
 --                   committed straight away instead
---   Tutorial     -> the existing Phase 1 tutorial (TutorialFlow), then refresh
---   OriginSelect -> the existing Origin picker (TutorialFlow), then refresh
+--   Tutorial     -> the rain cutscene, the tutorial fight on the compact
+--                   combat HUD, George's thanks and Danny (TutorialFlow),
+--                   then refresh
+--   OriginSelect -> the Origin picker (TutorialFlow), then refresh
 --   Hub          -> HubScreen (Shop, Bag, Party, Set Out)
 --   ActMap       -> ActMapScreen
 --   ActEncounter -> the compact combat HUD over ActBattleRemotes (ActBattle).
@@ -177,7 +179,13 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		local current = snapshot
 		local appearance = if current then current.character.appearance else nil
 		local sprites = if current then current.character.appearanceSprites else nil
-		local origin = TutorialFlow.run(battleGui, mode, appearance, sprites, if options then options.origin else nil)
+		local identity = if options then options.identity else nil
+		local origin = TutorialFlow.run(battleGui, mode, {
+			playerName = if identity then identity.name else nil,
+			appearance = appearance,
+			sprites = sprites,
+			preferred = if options then options.origin else nil,
+		})
 		battleGui:ClearAllChildren()
 		battleGui.Enabled = false
 		campaignGui.Enabled = true
@@ -187,6 +195,16 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 			note(origin)
 		end
 		refresh()
+		-- Danny was recruited at the end of the tutorial: put him in the party.
+		local latest = snapshot
+		local party = if latest then latest.party else nil
+		if TutorialFlow.takeDannyRecruit() and party and not table.find(party.members, "danny") then
+			local members = table.clone(party.members)
+			if #members < party.maxMembers then
+				table.insert(members, 1, "danny")
+				actions.submit({ kind = "SetParty", companionIds = members })
+			end
+		end
 	end
 
 	-- Leaves the fight: the HUD keeps its outcome banner for a moment, then the

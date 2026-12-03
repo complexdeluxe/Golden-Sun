@@ -67,6 +67,15 @@ end
 
 -- claimFirstDay asks the server whether this is the player's first daytime
 -- ever (and records it); it may yield.
+-- Set by playDayTrackNext(): the next scene opens on Morioh Cho Radio
+-- (the first day track) whatever the time of day, then carries on as usual.
+local dayTrackNext = false
+
+-- The tutorial calls this just before the first hub visit.
+local function playDayTrackNext()
+	dayTrackNext = true
+end
+
 local function new(
 	parent: GuiObject,
 	onStation: (HubTypes.PublicHubStation, string) -> (),
@@ -365,10 +374,21 @@ local function new(
 		sound:Play()
 		if old then TweenService:Create(sound, TweenInfo.new(MUSIC_FADE), { Volume = MUSIC_VOLUME }):Play() end
 	end
+	local openOnDayTrack = dayTrackNext
+	dayTrackNext = false
 	local function updateMusic(night: number)
 		local which: Phase = if night >= 0.5 then "Night" else "Day"
 		if which == phase then return end
 		phase = which
+		if openOnDayTrack then
+			-- Straight from the tutorial: Morioh Cho Radio, then the rotation
+			-- for the real time of day.
+			openOnDayTrack = false
+			askedFirstDay = true
+			turn.Day = 1
+			playNext(which, Art.Music.Day[1])
+			return
+		end
 		if which == "Day" and not askedFirstDay and claimFirstDay then
 			askedFirstDay = true
 			local claim = claimFirstDay
@@ -446,4 +466,4 @@ local function new(
 	})
 end
 
-return table.freeze({ new = new })
+return table.freeze({ new = new, playDayTrackNext = playDayTrackNext })

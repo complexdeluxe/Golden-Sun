@@ -48,4 +48,18 @@ return table.freeze({
 	joinAt = 20,
 	darioFleeAt = 6,
 	wifeFleeAt = 3,
+	-- The tutorial on the current combat rules (TutorialFight): the same HUD,
+	-- QTEs, belt and turn order as an Act fight, at level 1 against two waves.
+	-- Dario steps up first; his wife takes over once he's down.
+	Fight = table.freeze({
+		level = 1,
+		stageAssetKey = "TutorialStage" :: Assets.AssetKey,
+		stock = table.freeze({ MineralWater = 2 } :: { [string]: number }),
+		waves = table.freeze({
+			table.freeze({ id = "dario", label = "Dario Brando", jabLabel = "Dirty Jab", heavyLabel = "Bottle Swing",
+				hp = 52, jabPower = 8, heavyPower = 14, spriteKey = "DarioIdle" :: Assets.AssetKey }),
+			table.freeze({ id = "wife", label = "Dario's Wife", jabLabel = "Slap", heavyLabel = "Umbrella Whack",
+				hp = 32, jabPower = 7, heavyPower = 12, spriteKey = "DarioWifeIdle" :: Assets.AssetKey }),
+		}),
+	}),
 })

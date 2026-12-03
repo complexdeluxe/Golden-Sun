@@ -1,199 +1,91 @@
 --!strict
--- Runs the existing Phase 1 tutorial (or just its Origin picker) for the
--- campaign's Tutorial and OriginSelect scenes, over TutorialRemotes.
+-- The campaign's Tutorial and OriginSelect scenes.
+--
+-- Tutorial, the Raining Carriage Crash, on the current combat rules:
+--   1. Rain on black. Lightning, a flash, and the crashed carriage fades in
+--      with nobody in sight.
+--   2. Dialogue: Dario Brando loots the carriage, the player calls out, his
+--      wife spots the player, Dario says he'll handle it.
+--   3. A second lightning strike reveals the fight (the combat HUD's stage and
+--      fighters), then the HUD slides in like the title's slot cards.
+--   4. The fight: Dario, then his wife as wave 2 (TutorialBattle).
+--   5. After the win the Brandos run off. George Joestar thanks the player and
+--      invites them to his mansion. Fade to black.
+--   6. Danny joins (the recruit card), the Origin is saved, and the hub fades
+--      in on Morioh Cho Radio.
 --
 -- run() yields until the Origin is saved, then returns it. A profile that
--- already finished the tutorial and saved an Origin returns at once. The
+-- already finished the tutorial skips straight to the Origin step. The
 -- campaign controller fetches a fresh campaign snapshot afterwards.
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local RemoteContract = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local SaveTypes = require(ReplicatedStorage.Shared.Contracts.SaveTypes)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
+local CompanionCatalog = require(ReplicatedStorage.Shared.Data.CompanionCatalog)
 local TutorialConnection = require(script.Parent.Parent.Tutorial.TutorialConnection)
-local BattleViewport = require(script.Parent.Parent.Battle.BattleViewport)
+local TutorialBattle = require(script.Parent.Parent.Tutorial.TutorialBattle)
+local TutorialScene = require(script.Parent.Parent.Tutorial.TutorialScene)
 local OriginSelect = require(script.Parent.Parent.Battle.OriginSelect)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local MenuKit = require(script.Parent.Parent.Title.MenuKit)
+local Audio = require(script.Parent.Parent.Audio.Audio)
+local RecruitCard = require(script.Parent.RecruitCard)
+local MoriohHubScene = require(script.Parent.MoriohHubScene)
 
 type Origin = SaveTypes.Origin
 
 local START_RETRY_SECONDS = 2
 local START_ATTEMPTS = 5
-local SAVED_PAUSE_SECONDS = 1.5
+
+-- Speaker colours on the nameplate.
+local DARIO = Color3.fromRGB(214, 150, 96)
+local WIFE = Color3.fromRGB(226, 150, 190)
+local GEORGE = Color3.fromRGB(120, 196, 255)
 
 local TutorialFlow = {}
 
-local function waitFor(start: (finish: (Origin?) -> ()) -> ()): Origin?
-	local thread = coroutine.running()
-	local finished = false
-	local function finish(origin: Origin?)
-		if finished then
-			return
-		end
-		finished = true
-		task.spawn(thread, origin)
-	end
-	task.spawn(start, finish)
-	return coroutine.yield()
+-- Set when RECRUIT is pressed on Danny's card. The campaign controller puts
+-- him in the party once the hub's snapshot arrives (takeDannyRecruit).
+TutorialFlow.dannyRecruited = false
+
+function TutorialFlow.takeDannyRecruit(): boolean
+	local value = TutorialFlow.dannyRecruited
+	TutorialFlow.dannyRecruited = false
+	return value
 end
 
--- Seconds the victory banner shows before an Origin picked in the Creator
--- is saved for the player.
-local AUTO_ORIGIN_PAUSE = 1
-
--- The full Raining Carriage Crash tutorial, then the Origin picker. When the
--- player already picked an Origin in the title's Character Creator
--- (`preferred`), the victory saves that one instead of asking again.
-local function runTutorial(
-	screenGui: ScreenGui,
-	connection: TutorialConnection.Connection,
+export type Story = {
+	playerName: string?,
 	appearance: AppearanceTypes.Appearance?,
 	sprites: AppearanceTypes.AppearanceSprites?,
+	-- The Origin picked in the title's Character Creator: saved without asking.
 	preferred: Origin?,
-	finish: (Origin?) -> ()
-)
-	local snapshot: CombatTypes.CombatSnapshot? = nil
-	local profile: SaveTypes.Profile? = nil
-	local busy = false
-	local done = false
-	local autoChosen = false
-	local view: BattleViewport.BattleViewport
-	local chooseOrigin: (origin: Origin) -> ()
+}
 
-	local function close(origin: Origin?)
-		if done then
-			return
-		end
-		done = true
-		view:destroy()
-		finish(origin)
+local function firstName(story: Story): string
+	local name = story.playerName
+	if not name or name == "" then
+		return "You"
 	end
-
-	local function redraw()
-		if snapshot and profile and not done then
-			view:render(snapshot, profile)
-		end
-	end
-
-	local function apply(response: RemoteContract.TutorialResponse)
-		if response.ok == true then
-			snapshot = response.snapshot
-			profile = response.profile
-			local wanted: Origin? = preferred
-			if wanted and not autoChosen and response.snapshot.outcome == "Victory" and response.profile.origin == nil then
-				autoChosen = true
-				task.delay(AUTO_ORIGIN_PAUSE, function()
-					chooseOrigin(wanted :: Origin)
-				end)
-			end
-		else
-			local rejected = response :: RemoteContract.Rejected
-			view:toast(rejected.message)
-			if rejected.snapshot then
-				snapshot = rejected.snapshot
-			end
-		end
-		redraw()
-	end
-
-	local function request(work: () -> ())
-		if busy or done then
-			return
-		end
-		busy = true
-		view:setBusy(true)
-		work()
-		busy = false
-		if not done then
-			view:setBusy(false)
-		end
-	end
-
-	view = BattleViewport.new(screenGui, {
-		onAction = function(moveId, targetId)
-			request(function()
-				local current = snapshot
-				if not current then
-					return
-				end
-				apply(connection.submitPrimaryAction({
-					battleId = current.battleId,
-					expectedRevision = current.revision,
-					moveId = moveId,
-					targetId = targetId,
-				}))
-			end)
-		end,
-		onRetry = function()
-			request(function()
-				local current = snapshot
-				if not current then
-					return
-				end
-				apply(connection.retryTutorial(current.battleId, current.revision))
-			end)
-		end,
-		onChooseOrigin = function(origin)
-			chooseOrigin(origin)
-		end,
-		onOpenSandbox = nil,
-		playerAppearance = appearance,
-		playerSprites = sprites,
-	})
-	view:setMock(connection.isMock)
-
-	function chooseOrigin(origin: Origin)
-		request(function()
-			local response = connection.chooseOrigin(origin)
-			if response.ok == true then
-				profile = response.profile
-				redraw()
-				view:toast(`Origin saved: {OriginSelect.displayName(origin)}. Heading to the Hub...`)
-				task.wait(SAVED_PAUSE_SECONDS)
-				close(origin)
-			elseif (response :: any).code == "OriginAlreadyChosen" then
-				close(nil)
-			else
-				view:toast((response :: RemoteContract.Rejected).message)
-				redraw()
-			end
-		end)
-	end
-
-	request(function()
-		for attempt = 1, START_ATTEMPTS do
-			local response = connection.startTutorial()
-			apply(response)
-			if response.ok == true then
-				local saved = response.profile
-				if saved.tutorialCompleted and saved.origin ~= nil then
-					-- Finished earlier: go straight on.
-					task.defer(close, saved.origin)
-				end
-				return
-			end
-			if attempt < START_ATTEMPTS then
-				task.wait(START_RETRY_SECONDS)
-			end
-		end
-	end)
+	return name
 end
 
--- Only the Origin picker, for a session that resumes between the tutorial
--- clear and the Origin choice.
-local function runOriginSelect(screenGui: ScreenGui, connection: TutorialConnection.Connection, preferred: Origin?, finish: (Origin?) -> ())
-	-- Picked in the Creator already: save it without asking again.
+-- Saves the Origin: the Creator's pick, or the picker on a black screen.
+local function saveOrigin(screenGui: ScreenGui, connection: TutorialConnection.Connection, preferred: Origin?): Origin?
 	if preferred then
-		local response = connection.chooseOrigin(preferred)
-		if response.ok == true then
-			finish(preferred)
-			return
-		elseif (response :: any).code == "OriginAlreadyChosen" then
-			finish(nil)
-			return
+		for _ = 1, START_ATTEMPTS do
+			local response = connection.chooseOrigin(preferred)
+			if response.ok == true then
+				return preferred
+			elseif (response :: any).code == "OriginAlreadyChosen" then
+				return nil
+			end
+			task.wait(START_RETRY_SECONDS)
 		end
 	end
+	local thread = coroutine.running()
 	local root = PixelUi.integerScaledRoot(screenGui)
 	local status = PixelUi.label(root, "Status", 0, 156, 320, 10, "", PixelUi.Colors.TextDim, Enum.TextXAlignment.Center)
 	local picker: OriginSelect.OriginSelect
@@ -203,38 +95,190 @@ local function runOriginSelect(screenGui: ScreenGui, connection: TutorialConnect
 		local response = connection.chooseOrigin(origin)
 		if response.ok == true then
 			screenGui:ClearAllChildren()
-			finish(origin)
+			task.spawn(thread, origin)
 		elseif (response :: any).code == "OriginAlreadyChosen" then
 			-- Saved in an earlier session: let the campaign snapshot catch up.
 			screenGui:ClearAllChildren()
-			finish(nil)
+			task.spawn(thread, nil)
 		else
 			picker:setBusy(false)
 			status.Text = (response :: RemoteContract.Rejected).message
 		end
 	end)
 	picker:show()
+	return coroutine.yield()
 end
 
--- `appearance` is the look committed in the Creator, drawn on the player.
--- `sprites` is the snapshot's appearanceSprites for the layered player sprite.
--- `preferred` is the Origin picked in the title's Creator: it is saved for the
--- player instead of showing the picker a second time.
-function TutorialFlow.run(
-	screenGui: ScreenGui,
-	mode: "Tutorial" | "OriginSelect",
-	appearance: AppearanceTypes.Appearance?,
-	sprites: AppearanceTypes.AppearanceSprites?,
-	preferred: Origin?
-): Origin?
-	local connection = TutorialConnection.connect()
-	return waitFor(function(finish)
-		if mode == "OriginSelect" then
-			runOriginSelect(screenGui, connection, preferred, finish)
-		else
-			runTutorial(screenGui, connection, appearance, sprites, preferred, finish)
+-- Danny's card on black. Yields until RECRUIT is pressed.
+local function recruitDanny(scene: TutorialScene.Scene)
+	local danny = CompanionCatalog.ById.danny
+	local layer = PixelUi.frame(scene.gui, "RecruitLayer", 0, 0, 640, 360)
+	layer.AnchorPoint = Vector2.new(0.5, 0.5)
+	layer.Position = UDim2.fromScale(0.5, 0.5)
+	layer.ZIndex = 30
+	-- Match the scene's integer scale (half of it, on the 640 x 360 layer).
+	local overlay = scene.gui:FindFirstChild("HudOverlay", true)
+	local overlayScale = if overlay then overlay:FindFirstChildOfClass("UIScale") else nil
+	local scale = Instance.new("UIScale")
+	scale.Scale = if overlayScale then overlayScale.Scale else 1
+	scale.Parent = layer
+	if overlayScale then
+		overlayScale:GetPropertyChangedSignal("Scale"):Connect(function()
+			scale.Scale = overlayScale.Scale
+		end)
+	end
+	local thread = coroutine.running()
+	local done = false
+	-- Only a fresh press on RECRUIT counts: nothing carried over from the
+	-- dialogue, and no keyboard or gamepad selection firing it.
+	GuiService.SelectedObject = nil
+	local armedAt = os.clock() + 0.8
+	local pressStartedAt: number? = nil
+	local card: RecruitCard.Card
+	card = RecruitCard.new(layer, (640 - RecruitCard.W) // 2, 92, function()
+		local started = pressStartedAt
+		pressStartedAt = nil
+		if done or not started or started < armedAt then
+			return
+		end
+		done = true
+		TutorialFlow.dannyRecruited = true
+		Audio.sfx("Victory")
+		task.spawn(thread)
+	end)
+	card.set({
+		companionId = "danny",
+		label = if danny then danny.label else "Danny",
+		description = "The Joestars' loyal dog took a liking to you on the way to the mansion. Add him to your party.",
+		spriteKey = if danny then danny.spriteKey else nil,
+	}, "Offered")
+	card.button.button.Selectable = false
+	card.button.button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			pressStartedAt = os.clock()
 		end
 	end)
+	MenuKit.label(layer, "Lead", 0, 52, 640, 20, "DANNY WANTS TO JOIN YOU!", MenuKit.TITLE, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Center)
+	coroutine.yield()
+	task.wait(0.35)
+	layer:Destroy()
+end
+
+-- The whole story, from the rain to the hub.
+local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Connection, story: Story): Origin?
+	local name = firstName(story)
+	Audio.stopMusic()
+	local scene = TutorialScene.new(battleGui.DisplayOrder + 10)
+	-- The fight loads underneath while the intro plays.
+	battleGui.Enabled = true
+	local battle = TutorialBattle.open(battleGui, connection, {
+		appearance = story.appearance,
+		appearanceSprites = story.sprites,
+	})
+
+	-- 1. Rain, lightning, the empty crash site.
+	scene.startRain()
+	task.wait(1.6)
+	scene.lightning(1)
+	task.wait(0.3)
+	scene.fadeStageIn(2.6)
+	task.wait(0.6)
+
+	-- 2. Dario at the carriage, unseen.
+	scene.say("Dario Brando", "Ohh... what a fine ring these rich folks had on.", DARIO)
+	scene.say("Dario Brando", "And a gold pocket watch too! Heh heh... what a lucky day!", DARIO)
+	scene.say(name, "Hey! What are you doing over there?!")
+	scene.say("Dario Brando", "Huh?", DARIO)
+	scene.say("Dario's Wife", "Dario! Over there, someone saw us!", WIFE)
+	scene.say("Dario Brando", "Stay back, dear. I'll handle this.", DARIO)
+	scene.hideDialogue()
+
+	-- 3. Lightning reveals the standoff, then the HUD comes in.
+	battle.waitUntilReady()
+	scene.lightning(2, function()
+		scene.setBackdrop(false)
+		scene.showRainStreaks(false)
+	end)
+	battle.introduceChrome()
+
+	-- 4. The fight.
+	Audio.music("Battle")
+	battle.waitForWin()
+	task.wait(1.6)
+
+	-- 5. The Brandos run; George thanks the player.
+	battle.hideChrome(true)
+	scene.addSprite("player", "PlayerIdle", TutorialScene.PLAYER_X, false, story.appearance, story.sprites)
+	scene.addSprite("wife", "DarioWifeIdle", TutorialScene.FOE_X, true)
+	scene.addSprite("dario", "DarioIdle", TutorialScene.FOE_X + 46, true)
+	scene.setBackdrop(true)
+	scene.showRainStreaks(true)
+	Audio.stopMusic()
+	scene.say("Dario Brando", "Tch... this one's more trouble than a few trinkets are worth!", DARIO)
+	scene.say("Dario Brando", "Come on, woman, we're leaving!", DARIO)
+	scene.hideDialogue()
+	scene.run("dario", PixelUi.NATIVE_WIDTH + 20, 1.1)
+	task.wait(0.25)
+	scene.run("wife", PixelUi.NATIVE_WIDTH + 20, 1.3)
+	task.wait(1.2)
+	-- George comes over from the wrecked carriage.
+	scene.addSprite("george", nil, PixelUi.NATIVE_WIDTH + 10, true)
+	scene.walk("george", TutorialScene.FOE_X - 30, 1.6)
+	task.wait(1.8)
+	scene.say("George Joestar", "You there... thank you. You saved my life.", GEORGE)
+	scene.say("George Joestar", "I am George Joestar. Please, come back to my mansion. I insist.", GEORGE)
+	scene.say("George Joestar", "My family owes you a debt, and the night is no place to stay.", GEORGE)
+	scene.hideDialogue()
+	scene.stopRain(2)
+	scene.fade(0, TutorialScene.CONFIG.fadeSeconds)
+	battle.destroy()
+	battleGui:ClearAllChildren()
+	task.wait(0.6)
+
+	-- 6. Danny joins, the Origin is saved.
+	recruitDanny(scene)
+	if not story.preferred then
+		-- The picker draws on the battle screen under the scene.
+		scene.setBackdrop(false)
+		scene.fade(1, 0)
+	end
+	local origin = saveOrigin(battleGui, connection, story.preferred)
+
+	-- Fade into the hub on Morioh Cho Radio once the controller draws it.
+	MoriohHubScene.playDayTrackNext()
+	task.delay(0.4, function()
+		scene.fade(1, 1.2)
+		scene.destroy()
+	end)
+	return origin
+end
+
+-- `mode` comes from the campaign scene. `story` carries the player's name and
+-- look and the Creator's Origin.
+function TutorialFlow.run(battleGui: ScreenGui, mode: "Tutorial" | "OriginSelect", story: Story): Origin?
+	local connection = TutorialConnection.connect()
+	if mode == "Tutorial" then
+		local profile: SaveTypes.Profile? = nil
+		for attempt = 1, START_ATTEMPTS do
+			local response = connection.startTutorial()
+			if response.ok == true then
+				profile = response.profile
+				break
+			end
+			if attempt < START_ATTEMPTS then
+				task.wait(START_RETRY_SECONDS)
+			end
+		end
+		if profile and profile.tutorialCompleted and profile.origin ~= nil then
+			return profile.origin
+		end
+		if not profile or not profile.tutorialCompleted then
+			return runStory(battleGui, connection, story)
+		end
+	end
+	-- Between the clear and the Origin (or the tutorial was already won).
+	battleGui.Enabled = true
+	return saveOrigin(battleGui, connection, story.preferred)
 end
 
 return TutorialFlow
