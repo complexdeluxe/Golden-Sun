@@ -301,7 +301,10 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			ring.Visible = false
 			local spin = TweenService:Create(ring, TweenInfo.new(3.2, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), { Rotation = 360 })
 			spin:Play()
-			local art = WindowKit.frame(holder, "Art", 0, 0, size, size)
+			local art = WindowKit.frame(holder, "Art", size // 2, size // 2, size, size)
+			art.AnchorPoint = Vector2.new(0.5, 0.5)
+			local artScale = Instance.new("UIScale")
+			artScale.Parent = art
 			local cleared = node.state == "Cleared"
 			local locked = node.state == "Locked"
 			local color = if cleared then Colors.Gold elseif locked then Color3.fromRGB(150, 128, 98) else style.color
@@ -324,14 +327,8 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 			local press = PixelUi.button(holder, "Press", -6, -6, size + 12, size + 12, "")
 			press.ZIndex = 5
-			local stop: Stop = { holder = holder, ring = ring, art = art, press = press, pulse = nil, spin = spin }
-			if node.state == "Available" then
-				local scale = Instance.new("UIScale")
-				scale.Parent = art
-				local pulse = TweenService:Create(scale, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.12 })
-				pulse:Play()
-				stop.pulse = pulse
-			end
+			local pulse = TweenService:Create(artScale, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.12 })
+			local stop: Stop = { holder = holder, ring = ring, art = art, press = press, pulse = pulse, spin = spin }
 			widgets[node.id] = stop
 			press.MouseEnter:Connect(function()
 				hoveredNode = node.id
@@ -384,7 +381,17 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local function renderInfo(view: MapTypes.ActMapView)
 		local node = nodeById(view, selectedNode)
 		for id, widget in widgets do
-			widget.ring.Visible = id == selectedNode or id == hoveredNode
+			local isSel = id == selectedNode
+			widget.ring.Visible = isSel or id == hoveredNode
+			if widget.pulse then
+				if isSel then
+					widget.pulse:Play()
+				else
+					widget.pulse:Cancel()
+					local sc = widget.art:FindFirstChildOfClass("UIScale")
+					if sc then sc.Scale = 1 end
+				end
+			end
 		end
 		if not node then
 			stopTitle.Text = "PICK A STOP"

@@ -117,10 +117,19 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		return if view then view.age.currentAge else nil
 	end
 
+	-- Player-chosen cosmetic backdrop part (nil = auto follow current Part).
+	local customBackdropPart: number? = nil
+	local function activeBackdrop(current: Snapshot): string?
+		local part = customBackdropPart or current.focusPart or 1
+		local stage = PartArt.backdrop(part, partCleared(current, part))
+		return stage
+	end
+
 	-- A small hero card shared by Stats, Skills and Build (left column).
 	type Card = { portrait: WindowKit.Portrait, name: TextLabel, line: TextLabel, note: TextLabel }
 	local function heroCard(parent: Frame, note: string): Card
 		local portrait = WindowKit.portrait(parent, "Hero", 8, 4, 168, 140)
+		portrait.setScrolling(true)
 		local name = WindowKit.label(parent, "Name", 8, 150, 168, 14, "", MenuKit.SMALL, Colors.GoldHi)
 		local line = WindowKit.label(parent, "Line", 8, 166, 168, 12, "", MenuKit.TINY, Colors.Text)
 		local text = WindowKit.paragraph(parent, "Note", 8, 184, 168, 60, note)
@@ -128,8 +137,7 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	end
 	local cards: { Card } = {}
 	local function drawCards(current: Snapshot)
-		local part = current.focusPart or 1
-		local stage = PartArt.backdrop(part, partCleared(current, part))
+		local stage = activeBackdrop(current)
 		local origin = current.character.origin
 		for _, card in cards do
 			card.portrait.setStage(stage)
@@ -150,10 +158,36 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	}
 	for slot, spot in gearSpots do
 		gearTiles[slot] = WindowKit.tile(bag, `Gear{slot}`, spot.X, spot.Y, TILE, SLOT_NAMES[slot])
+		-- Small [C] cosmetic button at the bottom-center of each gear slot.
+		local cBtn = WindowKit.button(bag, `Cosmetic{slot}`, spot.X + (TILE - 16) // 2, spot.Y + TILE - 7, 16, 13, "C", "Gold", MenuKit.TINY)
+		cBtn.frame.ZIndex = 6
+		cBtn.button.Activated:Connect(function()
+			actions.toast(`{SLOT_NAMES[slot]} cosmetics: equip visual overrides here!`)
+		end)
 	end
 	local bagPortrait = WindowKit.portrait(bag, "Portrait", 86, 8, 144, 144)
 	bagPortrait.setScrolling(true)
 	local bagPlayerDrawn = false
+	-- Small [C] cosmetic backdrop button right under the player portrait.
+	local bgCosmeticBtn = WindowKit.button(bag, "CosmeticBg", 86 + (144 - 18) // 2, 8 + 144 - 7, 18, 13, "C", "Gold", MenuKit.TINY)
+	bgCosmeticBtn.frame.ZIndex = 6
+	local bgPicker = WindowKit.inset(bag, "BgPicker", 86, 18, 144, 130, Colors.PanelDark, Colors.Gold)
+	bgPicker.ZIndex = 12
+	bgPicker.Visible = false
+	WindowKit.label(bgPicker, "Title", 4, 4, 136, 12, "BACKDROP COSMETIC", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
+	for p = 1, 5 do
+		local pBtn = WindowKit.button(bgPicker, `BgPart{p}`, 8, 20 + (p - 1) * 20, 128, 17, `PART {p} STAGE`, "Normal", MenuKit.TINY)
+		pBtn.frame.ZIndex = 13
+		pBtn.button.Activated:Connect(function()
+			customBackdropPart = p
+			bgPicker.Visible = false
+			actions.toast(`Profile backdrop set to Part {p}!`)
+			rerender()
+		end)
+	end
+	bgCosmeticBtn.button.Activated:Connect(function()
+		bgPicker.Visible = not bgPicker.Visible
+	end)
 	local bagLevel = WindowKit.label(bagPortrait.frame, "Level", 6, 4, 132, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 	bagLevel.ZIndex = 3
 	local bagStats = WindowKit.label(bagPortrait.frame, "Stats", 4, 124, 136, 14, "", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
@@ -260,8 +294,7 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 
 	local function renderBag(current: Snapshot)
 		local inventory = hubInventory()
-		local part = current.focusPart or 1
-		local stage = PartArt.backdrop(part, partCleared(current, part))
+		local stage = activeBackdrop(current)
 		bagPortrait.setStage(stage)
 		if not bagPlayerDrawn then
 			bagPlayerDrawn = true

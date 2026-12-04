@@ -509,7 +509,7 @@ local function new(
 				local part = request.part
 				local act = if origin and type(part) == "number" then Progression.actForPart(origin, part) else nil
 				local profile = state.record.profile
-				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act, profile.origin)
+				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act, origin)
 					or (not state.fullRoute and act ~= 1) then
 					return reject("NodeLocked", "That Part is still locked.", state)
 				end
@@ -712,7 +712,7 @@ local function new(
 		if not state then return reject("NotReady", "Open the campaign first.", nil) end
 		local profile = table.clone(state.record.profile)
 		if command == "UnlockAll" then
-			local allNodes: { [string]: boolean } = {
+			local allNodes: { [Map.NodeId]: boolean } = {
 				F1 = true, F2 = true, D1 = true, F3 = true, F4 = true,
 				D2 = true, F5 = true, F6 = true, F7 = true, D3 = true,
 			}
@@ -720,15 +720,37 @@ local function new(
 			actOne.clears = table.clone(allNodes)
 			profile.actOne = actOne
 			local prog = table.clone(profile.progression)
-			local clears: { [number]: { [string]: boolean } } = {}
-			for act = 1, 5 do
-				clears[act] = table.clone(allNodes)
+			local clears: { [string]: { [Map.NodeId]: boolean } } = {}
+			for act = 2, 5 do
+				clears[tostring(act)] = table.clone(allNodes)
 			end
 			prog.clears = clears
 			profile.progression = prog
 		elseif command == "SetLevel" then
-			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 99) else 10
-			profile.level = lv
+			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 50) else 10
+			local needed = math.max(0, lv - 1)
+			local nodeOrder: { Map.NodeId } = { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" }
+			local actOne = table.clone(profile.actOne)
+			actOne.clears = {}
+			local prog = table.clone(profile.progression)
+			local clears: { [string]: { [Map.NodeId]: boolean } } = {}
+			for act = 1, 5 do
+				local bucket: { [Map.NodeId]: boolean } = {}
+				for _, nodeId in nodeOrder do
+					if needed > 0 then
+						bucket[nodeId] = true
+						needed -= 1
+					end
+				end
+				if act == 1 then
+					actOne.clears = bucket
+				elseif next(bucket) ~= nil then
+					clears[tostring(act)] = bucket
+				end
+			end
+			prog.clears = clears
+			profile.actOne = actOne
+			profile.progression = prog
 		elseif command == "AddYen" then
 			local amount = if type(value) == "number" then math.floor(value) else 1000
 			profile.yen = math.max(0, profile.yen + amount)

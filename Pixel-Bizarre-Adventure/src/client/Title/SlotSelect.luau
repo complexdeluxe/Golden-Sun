@@ -31,16 +31,16 @@ local RunService = game:GetService("RunService")
 local Colors = MenuKit.Colors
 
 local PER_PAGE = 3
-local CARD_W, CARD_H = 156, 224
-local CARD_GAP = 22
-local CARD_TOP = 76
-local PORTRAIT_W, PORTRAIT_H = 138, 128
+local CARD_W, CARD_H = 148, 204
+local CARD_GAP = 24
+local CARD_TOP = 90
+local PORTRAIT_W, PORTRAIT_H = 128, 114
 -- The star pattern in an empty or locked portrait drifts down at this many
 -- canvas pixels per second (the title background's dots drift up).
 local STAR_FALL_SPEED = 10
 local STAR_STEP = 28
 -- Cards rest smaller and grow to 1.0x (never overflowing headers or bottom buttons).
-local CARD_REST = 0.90
+local CARD_REST = 0.88
 
 export type Callbacks = {
 	-- A filled slot was picked: play that character.
@@ -125,7 +125,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 
 	for i = 1, PER_PAGE do
 		local x = left + (i - 1) * (CARD_W + CARD_GAP)
-		local header = MenuKit.label(root, `Header{i}`, x, CARD_TOP - 16, CARD_W, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
+		local header = MenuKit.label(root, `Header{i}`, x, CARD_TOP - 22, CARD_W, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 		local frame = MenuKit.panel(root, `Card{i}`, x, CARD_TOP, CARD_W, CARD_H).frame
 		local name = MenuKit.label(frame, "Name", 6, 6, CARD_W - 12, 18, "", MenuKit.TITLE, Colors.Text, Enum.TextXAlignment.Center)
 		local sub = MenuKit.label(frame, "Sub", 6, 24, CARD_W - 12, 12, "", MenuKit.SMALL, Colors.Muted, Enum.TextXAlignment.Center)
@@ -155,7 +155,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		question.ZIndex = 3
 		local lock = drawLock(portrait)
 
-		local line = PixelUi.frame(frame, "Bloodline", 4, 174, CARD_W - 8, 14)
+		local line = PixelUi.frame(frame, "Bloodline", 4, 158, CARD_W - 8, 14)
 		line.ZIndex = 2
 		local layout = Instance.new("UIListLayout")
 		layout.FillDirection = Enum.FillDirection.Horizontal
@@ -167,8 +167,8 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		inline(line, "Prefix", "BLOODLINE:", Colors.Text, 1)
 		local bloodlineName = inline(line, "Name", "", Colors.Text, 2)
 		local bloodlineRarity = inline(line, "Rarity", "", Colors.Muted, 3)
-		local race = MenuKit.label(frame, "Race", 6, 189, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
-		local primary = MenuKit.label(frame, "Primary", 6, 203, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+		local race = MenuKit.label(frame, "Race", 6, 173, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+		local primary = MenuKit.label(frame, "Primary", 6, 187, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 		local press = PixelUi.button(frame, "Press", 0, 0, CARD_W, CARD_H, "")
 		press.ZIndex = 5
 		-- Shown over slots with a character while wiping.

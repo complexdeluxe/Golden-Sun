@@ -1185,7 +1185,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			-- Downed fighters stay on screen, grayed out and knocked down on the ground.
 			view.sprite.Visible = true
 			view.sprite.Rotation = if down then (if actor.team == "Enemy" then 90 else -90) else 0
-			view.sprite.Position = if down then UDim2.fromOffset(0, 22) else UDim2.fromOffset(0, 0)
+			view.sprite.Position = if down then UDim2.fromOffset(0, 28) else UDim2.fromOffset(0, 0)
 			for _, desc in view.sprite:GetDescendants() do
 				if desc:IsA("ImageLabel") then
 					if down then
@@ -1198,6 +1198,14 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				end
 			end
 			view.shadow.Visible = true
+			if down then
+				view.shadow.Size = UDim2.fromOffset(48, 8)
+				view.shadow.Position = UDim2.fromOffset(24, FighterSprite.FEET_ROW - 2)
+			else
+				local sw = if isBoss or isMiniboss then 38 else 30
+				view.shadow.Size = UDim2.fromOffset(sw, 6)
+				view.shadow.Position = UDim2.fromOffset((96 - sw) // 2, FighterSprite.FEET_ROW - 3)
+			end
 			view.aura.Visible = onFire and not down
 			view.marker.Visible = active and snapshot.outcome == "InProgress" and not isBoss
 			-- Castle bosses display their HP on the huge top boss bar instead of a floating plate.
@@ -1226,9 +1234,6 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				end
 			end
 			if not down then
-				if intent and intent.targetId == actor.id and actor.team == "Player" then
-					addCallout(view, 1, "TARGETED", Colors.Heavy)
-				end
 				if exposure and exposure.exposedFollowUpActorId == actor.id then
 					addCallout(view, 2, "BOOSTED HIT", Colors.Victory, Colors.Ink)
 				end
@@ -1329,28 +1334,52 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		return line1, table.concat(parts, " - ")
 	end
 
+	local lastTurnActiveId: string? = nil
 	local function renderTurnQueue(snapshot: Snapshot, actors: { [string]: Actor })
 		for _, chipFrame in turnChips do
 			chipFrame:Destroy()
 		end
 		table.clear(turnChips)
-		local list = snapshot.turnOrder
-		local visibleCount = math.min(#list, 4)
+		local rawList = snapshot.turnOrder
+		local visibleCount = math.min(#rawList, 4)
 		turnBar.Visible = visibleCount > 0 and snapshot.outcome == "InProgress"
 		if not turnBar.Visible then
 			return
 		end
+		-- Rotate queue so the active fighter is always first on the left,
+		-- and finished fighters wrap smoothly to the back of the queue.
+		local startIdx = 1
+		for i, entry in rawList do
+			if entry.actorId == snapshot.activeActorId then
+				startIdx = i
+				break
+			end
+		end
+		local ordered = {}
+		for offset = 0, visibleCount - 1 do
+			local idx = ((startIdx - 1 + offset) % #rawList) + 1
+			table.insert(ordered, rawList[idx])
+		end
+		local shifted = lastTurnActiveId ~= nil and lastTurnActiveId ~= snapshot.activeActorId
+		lastTurnActiveId = snapshot.activeActorId
+		turnBarFill.ClipsDescendants = true
 		local slotW = math.floor((TURN_BAR_W - 4 - (visibleCount - 1) * 2) / visibleCount)
 		local x = 1
 		for index = 1, visibleCount do
-			local entry = list[index]
+			local entry = ordered[index]
 			local actor = actors[entry.actorId]
 			local isActive = entry.actorId == snapshot.activeActorId
 			local isEnemy = actor ~= nil and actor.team == "Enemy"
 			local fillCol = if isActive then Night.GoldHi elseif isEnemy then Night.Banner else Night.Select
 			local textCol = if isActive then Colors.Ink elseif isEnemy then Colors.Heavy else Colors.Text
-			local outline = chip(turnBarFill, `Turn{index}`, x, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, entry.actorId), fillCol, textCol)
+			local startX = if shifted then x + slotW + 2 else x
+			local outline = chip(turnBarFill, `Turn{index}`, startX, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, entry.actorId), fillCol, textCol)
 			outline.BackgroundColor3 = if isActive then Night.Gold else Night.Dock
+			if shifted then
+				TweenService:Create(outline, TweenInfo.new(0.22 / speedMultiplier, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Position = Hud.offset(x, 1),
+				}):Play()
+			end
 			table.insert(turnChips, outline)
 			x += slotW + 2
 		end
@@ -1380,9 +1409,13 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		return true
 	end
 
-	local function renderIntent(snapshot: Snapshot, actors: { [string]: Actor }, hasBossBar: boolean)
-		-- Only show the top Intent warning banner for major/telegraphed moves
-		-- (Heavy windups, interruptible/UV moves, AoE) so ordinary jabs never clutter the screen.
+	local function renderIntent(_snapshot: Snapshot, _actors: { [string]: Actor }, _hasBossBar: boolean)
+		-- Intent banner removed from normal fights per playtest feedback.
+		intentBox.Visible = false
+		return
+	end
+
+	local function _unusedRenderIntent(snapshot: Snapshot, actors: { [string]: Actor }, hasBossBar: boolean)
 		local majorIntent: Intent? = nil
 		for _, candidate in snapshot.enemyIntents do
 			if candidate.telegraphKind == "Heavy" or candidate.offensiveInterruptible or candidate.uvCancelable or candidate.targeting == "Party" then
@@ -1598,9 +1631,8 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			detailOdds.Text = reasonOf(option.legality)
 			detailOdds.TextColor3 = Colors.Heavy
 		end
-		local warning = grabWarning(snapshot)
-		warnBox.Visible = warning ~= ""
-		warnLabel.Text = warning
+		warnBox.Visible = false
+		warnLabel.Text = ""
 		useBox.Visible = true
 		local usable = option.legality.canUse and not busy
 		useFill.BackgroundColor3 = if usable then Colors.Button else Colors.Disabled
@@ -1954,15 +1986,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 					elseif snapshot.stageTag == "Night" then "NIGHT"
 					else ""
 			end
-			local intent = snapshot.enemyIntents[1]
-			nextBox.Visible = intent ~= nil and snapshot.outcome == "InProgress"
-			if intent then
-				local when = if intent.landingTurn <= snapshot.turn then "NOW" else `T{intent.landingTurn}`
-				nextLine1.Text = `{string.upper(intent.label)} {when}`
-				local who = if intent.targetId == intent.actorId then "SELF" else shortName(snapshot, intent.targetId)
-				local power = math.round(intent.estimatedPower)
-				nextLine2.Text = if power > 0 then `NEXT > {who} PWR {power}` else `NEXT > {who}`
-			end
+			nextBox.Visible = false
 		end
 
 		-- Party.

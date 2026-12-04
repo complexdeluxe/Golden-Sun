@@ -79,12 +79,17 @@ function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean
 		return partAct ~= nil and Progression.clears(progression, first, partAct)[Progression.UnlockNode] == true
 	end
 	local targetPart = Progression.part(origin, act).storyPart
-	if targetPart == 2 or targetPart == 4 or targetPart == 1 or targetPart == 3 then
-		-- Level 1 (Part 1 or Part 3) unlocks both Level 2 Parts (Part 2 and Part 4)
-		-- as well as the alternate Origin. Part 2 NEVER locks Part 4.
-		return partDone(1) or partDone(3)
+	if targetPart == 1 or targetPart == 3 then
+		-- Both Origin Parts (Part 1 and Part 3) are open from the start.
+		return true
+	elseif targetPart == 2 then
+		-- Part 1 unlocks Part 2.
+		return partDone(1)
+	elseif targetPart == 4 then
+		-- Part 3 unlocks Part 4.
+		return partDone(3)
 	elseif targetPart == 5 then
-		-- Level 3 (Part 5) requires clearing BOTH Part 2 and Part 4.
+		-- Part 5 requires clearing BOTH Part 2 and Part 4.
 		return partDone(2) and partDone(4)
 	end
 	return Progression.clears(progression, first, act - 1)[Progression.UnlockNode] == true
@@ -109,11 +114,14 @@ end
 function Progression.requirement(origin: Save.Origin, act: number): string
 	local node = string.gsub(Progression.UnlockNode, "^D", "Dungeon ")
 	local targetPart = Progression.part(origin, act).storyPart
-	if targetPart == 5 then
+	if targetPart == 2 then
+		return `Complete Part 1 {node}`
+	elseif targetPart == 4 then
+		return `Complete Part 3 {node}`
+	elseif targetPart == 5 then
 		return `Complete Part 2 & Part 4 {node}`
 	end
-	local starterPart = Progression.part(origin, 1).storyPart
-	return `Complete Part {starterPart} {node}`
+	return `Complete Part 1 {node}`
 end
 
 function Progression.part(origin: Save.Origin, act: number): Campaign.Part

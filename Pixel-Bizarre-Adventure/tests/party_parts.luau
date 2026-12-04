@@ -90,16 +90,16 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 	return campaign(userId), first
 end
 
--- A fresh Stand profile: Part 3 is open, everything else waits on Dungeon 3.
+-- A fresh Stand profile: Part 1 and Part 3 (Level 1 Origins) are both open; Part 2 waits on Part 1 D3, Part 4 waits on Part 3 D3, Part 5 waits on both Part 2 & Part 4 D3.
 local STAND = 1
 seed(STAND, "Part3_Stand")
 local view = campaign(STAND)
 assert(#assert(view.parts) == 5)
 assert(partState(view, 3).state == "Available" and partState(view, 3).act == 1)
-assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Dungeon 3")
-assert(partState(view, 2).requirement == "Complete Part 3 Dungeon 3")
-assert(partState(view, 4).requirement == "Complete Part 3 Dungeon 3")
-assert(partState(view, 5).requirement == "Complete Part 2 & Part 4 Dungeon 3")
+assert(partState(view, 1).state == "Available")
+assert(partState(view, 2).state == "Locked" and partState(view, 2).requirement == "Complete Part 1 Dungeon 3")
+assert(partState(view, 4).state == "Locked" and partState(view, 4).requirement == "Complete Part 3 Dungeon 3")
+assert(partState(view, 5).state == "Locked" and partState(view, 5).requirement == "Complete Part 2 & Part 4 Dungeon 3")
 assert(view.focusPart == 3)
 
 -- Old saves without party or stats decode, and the party starts empty.
@@ -112,7 +112,7 @@ assert(owned.avdol == nil, "Avdol joins only after recruitment")
 assert(party.roster[1].companionId == "dio_brando", "best rarity first")
 
 -- Locked Parts can't be opened.
-local locked = submit(STAND, view, { kind = "OpenPart", part = 1 })
+local locked = submit(STAND, view, { kind = "OpenPart", part = 2 })
 assert(not locked.ok and locked.code == "NodeLocked")
 view = assert(locked.snapshot)
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 3 }))
@@ -167,9 +167,16 @@ for _, id in { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" } do a
 now += 1
 view = campaign(STAND)
 assert(partState(view, 1).state == "Available" and partState(view, 3).state == "Available")
-assert(partState(view, 2).state == "Available" and partState(view, 4).state == "Available")
+assert(partState(view, 4).state == "Available" and partState(view, 2).state == "Locked")
 assert(partState(view, 5).state == "Locked")
-view = ok(submit(STAND, view, { kind = "OpenPart", part = 1 }))
+-- Dev admin commands work cleanly and pass save validation.
+local adm1 = ok(session.devAdmin(STAND, "AddYen", 1000))
+assert(adm1.character.yen >= 1000, "devAdmin AddYen failed")
+local adm2 = ok(session.devAdmin(STAND, "SetLevel", 25))
+assert(adm2.character.level == 25, "devAdmin SetLevel failed")
+local adm3 = ok(session.devAdmin(STAND, "UnlockAll", nil))
+assert(partState(adm3, 2).state == "Available" and partState(adm3, 5).state == "Available", "devAdmin UnlockAll failed")
+view = ok(submit(STAND, adm3, { kind = "OpenPart", part = 1 }))
 assert(view.scene.kind == "ActMap" and view.scene.map.act == 2 and view.scene.map.part == 1)
 -- The pick sticks across Hub trips while that Part is unfinished.
 view = ok(submit(STAND, view, { kind = "Navigate", destination = "Hub" }))
@@ -185,7 +192,8 @@ assert(view.focusPart == 3)
 local HAMON = 2
 seed(HAMON, "Part1_Hamon")
 local hamon = campaign(HAMON)
-assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 1 Dungeon 3")
+assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).state == "Available")
+assert(partState(hamon, 2).requirement == "Complete Part 1 Dungeon 3")
 hamon = ok(submit(HAMON, hamon, { kind = "SetParty", companionIds = { "danny" } }))
 hamon = ok(submit(HAMON, hamon, { kind = "OpenPart", part = 1 }))
 for _ = 1, 3 do

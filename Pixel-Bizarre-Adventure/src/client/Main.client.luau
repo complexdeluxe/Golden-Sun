@@ -19,11 +19,29 @@
 -- Phase 2 test hook: set the workspace attribute PBA_StartInSandbox = true to
 -- skip straight to the Black Sabbath Night sandbox (Combat HUD v2).
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Contracts")
+local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
+
+-- Warm UI, stage, and icon assets in the background so screens never open blank.
+task.spawn(function()
+	local ids: { string } = {}
+	for _, value in AssetManifest :: { [string]: unknown } do
+		if type(value) == "string" and string.sub(value, 1, 13) == "rbxassetid://" and value ~= "rbxassetid://0" then
+			table.insert(ids, value)
+		end
+	end
+	if #ids > 0 then
+		pcall(function()
+			ContentProvider:PreloadAsync(ids)
+		end)
+	end
+end)
 
 local SandboxController = require(script.Parent.Sandbox.SandboxController)
 local CampaignController = require(script.Parent.Campaign.CampaignController)
@@ -80,4 +98,25 @@ else
 	opening.stopTheme()
 end
 
+-- Keep an opaque black handoff curtain across Title -> Campaign so the 3D Roblox avatar never flashes.
+local curtainGui = Instance.new("ScreenGui")
+curtainGui.Name = "PbaHandoffCurtain"
+curtainGui.DisplayOrder = 100
+curtainGui.ScreenInsets = Enum.ScreenInsets.None
+curtainGui.ResetOnSpawn = false
+local curtain = Instance.new("Frame")
+curtain.Size = UDim2.fromScale(1, 1)
+curtain.BackgroundColor3 = Color3.new(0, 0, 0)
+curtain.BorderSizePixel = 0
+curtain.Parent = curtainGui
+curtainGui.Parent = playerGui
+
 CampaignController.run(playerGui, options)
+
+task.delay(0.15, function()
+	local fadeOut = TweenService:Create(curtain, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+	fadeOut.Completed:Once(function()
+		curtainGui:Destroy()
+	end)
+	fadeOut:Play()
+end)

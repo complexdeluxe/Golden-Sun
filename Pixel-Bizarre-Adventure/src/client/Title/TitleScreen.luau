@@ -432,7 +432,8 @@ end
 export type MenuButton = { id: MenuId, image: GuiButton, setHighlighted: (on: boolean) -> () }
 
 local function buildMenu(parent: Frame): { MenuButton }
-	local scale = TitleScreen.CONFIG.buttonScale
+	-- 10% smaller menu buttons with a crisp dark drop shadow underneath each.
+	local scale = TitleScreen.CONFIG.buttonScale * 0.90
 	local w, h = BUTTON_WIDTH * scale, BUTTON_HEIGHT * scale
 	local x = (CANVAS_WIDTH - w) / 2
 	local buttons: { MenuButton } = {}
@@ -440,6 +441,19 @@ local function buildMenu(parent: Frame): { MenuButton }
 		local y = TitleScreen.CONFIG.menu.top + (i - 1) * TitleScreen.CONFIG.menu.spacing * scale
 		local normal, lit = TitleScreen.imageFor(entry.normal), TitleScreen.imageFor(entry.highlighted)
 		if normal and lit then
+			local shadow = Instance.new("ImageLabel")
+			shadow.Name = `{entry.id}Shadow`
+			shadow.BackgroundTransparency = 1
+			shadow.BorderSizePixel = 0
+			shadow.Position = UDim2.fromOffset(x + 3, y + 4)
+			shadow.Size = UDim2.fromOffset(w, h)
+			shadow.Image = normal
+			shadow.ImageColor3 = Color3.new(0, 0, 0)
+			shadow.ImageTransparency = 0.45
+			shadow.ResampleMode = Enum.ResamplerMode.Pixelated
+			shadow.ZIndex = 6
+			shadow.Parent = parent
+
 			local button = Instance.new("ImageButton")
 			button.Name = entry.id
 			button.BackgroundTransparency = 1
@@ -451,11 +465,24 @@ local function buildMenu(parent: Frame): { MenuButton }
 			button.ResampleMode = Enum.ResamplerMode.Pixelated
 			button.ZIndex = 7
 			button.Parent = parent
+
+			-- Keep the lit texture mounted as a child overlay so switching never blinks blank on first hover.
+			local litImg = Instance.new("ImageLabel")
+			litImg.Name = "LitOverlay"
+			litImg.BackgroundTransparency = 1
+			litImg.BorderSizePixel = 0
+			litImg.Size = UDim2.fromScale(1, 1)
+			litImg.Image = lit
+			litImg.ResampleMode = Enum.ResamplerMode.Pixelated
+			litImg.ZIndex = 8
+			litImg.Visible = false
+			litImg.Parent = button
+
 			buttons[i] = {
 				id = entry.id,
 				image = button,
 				setHighlighted = function(on: boolean)
-					button.Image = if on then lit else normal
+					litImg.Visible = on
 				end,
 			}
 		else
@@ -566,7 +593,8 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 	end
 
-	local menuLayer = PixelUi.frame(canvas, "Menu", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
+	local menuLayer = PixelUi.frame(canvas, "Menu", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, CANVAS_WIDTH, CANVAS_HEIGHT)
+	menuLayer.AnchorPoint = Vector2.new(0.5, 0.5)
 	menuLayer.ZIndex = 4
 	local logo = buildLogo(menuLayer)
 	logo.bizarre.Visible = false

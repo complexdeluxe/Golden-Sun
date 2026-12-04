@@ -176,6 +176,13 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local window = shopWindow
 		if not window then return end
 		shopWindow = nil
+		-- Restore legacy Hub layout when leaving Bazaar window.
+		stage.Visible = true
+		originLabel.Visible = true
+		stationButtons.Bag.outline.Visible = true
+		stationButtons.Party.outline.Visible = true
+		backToTown.outline.Visible = town ~= nil
+		content.Position = UDim2.fromOffset(CONTENT_X, 16)
 		frame.Parent = root
 		frame.Visible = false
 		window.destroy()
@@ -201,10 +208,31 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 	local content = PixelUi.frame(frame, "Content", CONTENT_X, 16, 214, 162)
 
-	-- Shop -------------------------------------------------------------------
+	-- Shop (Bazaar: Clearance = F2P Yen, Luxury = Robux showcase) ------------
 	local shop = PixelUi.frame(content, "Shop", 0, 0, 214, 162)
-	PixelUi.label(shop, "Title", 2, 0, 120, 9, "SHOP", Palette.Gold)
-	PixelUi.label(shop, "Note", 90, 0, 122, 9, "RESTOCK THE PARTY BELT", Colors.TextDim, Enum.TextXAlignment.Right)
+	local shopTab: "Clearance" | "Luxury" = "Clearance"
+	local clearanceTabBtn = CampaignUi.button(shop, "ClearanceTab", 2, 0, 66, 11, "CLEARANCE")
+	local luxuryTabBtn = CampaignUi.button(shop, "LuxuryTab", 72, 0, 60, 11, "LUXURY")
+	PixelUi.label(shop, "Note", 136, 1, 76, 9, "BARGAIN STOCK", Colors.TextDim, Enum.TextXAlignment.Right)
+	local clearancePanel = PixelUi.frame(shop, "ClearancePanel", 0, 13, 214, 148)
+	local luxuryPanel = PixelUi.frame(shop, "LuxuryPanel", 0, 13, 214, 148)
+	luxuryPanel.Visible = false
+	PixelUi.label(luxuryPanel, "LuxTitle", 4, 4, 206, 10, "LUXURY BOUTIQUE  ·  ROBUX", Palette.Gold)
+	PixelUi.label(luxuryPanel, "LuxSub", 4, 18, 206, 22, "High-class cosmetics, extra save slots, and VIP perks. Stocking for launch!", Colors.TextDim)
+	local luxItems = {
+		{ name = "EXTRA SAVE SLOT", price = "199 R$", desc = "Unlock another character slot on the title screen." },
+		{ name = "STAND COSMETIC AURA", price = "149 R$", desc = "Custom aura trail in Hub and Battle." },
+		{ name = "PREMIUM BACKDROP PACK", price = "99 R$", desc = "Exclusive animated portraits for your Bag & Build." },
+	}
+	for idx, lux in luxItems do
+		local lrow = PixelUi.frame(luxuryPanel, `Lux{idx}`, 4, 44 + (idx - 1) * 28, 206, 24, Palette.Tile)
+		PixelUi.label(lrow, "Name", 4, 2, 136, 9, lux.name, Palette.Gold)
+		PixelUi.label(lrow, "Desc", 4, 12, 140, 9, lux.desc, Colors.TextDim)
+		local lbtn = CampaignUi.button(lrow, "Buy", 150, 4, 52, 16, lux.price)
+		lbtn.button.Activated:Connect(function()
+			actions.toast(`{lux.name} ({lux.price}) coming at launch!`)
+		end)
+	end
 	type ShopRow = {
 		root: Frame,
 		tile: CampaignUi.Tile,
@@ -217,7 +245,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	}
 	local shopRows: { ShopRow } = {}
 	for i = 1, SHOP_ROWS do
-		local row = PixelUi.frame(shop, `Offer{i}`, 0, 10 + (i - 1) * 20, 214, 19)
+		local row = PixelUi.frame(clearancePanel, `Offer{i}`, 0, (i - 1) * 20, 214, 19)
 		local tile = CampaignUi.tile(row, "Icon", 2, 0, 16, "")
 		shopRows[i] = {
 			root = row,
@@ -230,8 +258,18 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			buy = CampaignUi.button(row, "Buy", 166, 2, 46, 14, "BUY"),
 		}
 	end
-	local shopHint = PixelUi.label(shop, "Hint", 2, 134, 210, 9, "", Colors.TextDim)
-	local shopHint2 = PixelUi.label(shop, "Hint2", 2, 144, 210, 9, "", Colors.TextDim)
+	local shopHint = PixelUi.label(clearancePanel, "Hint", 2, 122, 210, 9, "", Colors.TextDim)
+	local shopHint2 = PixelUi.label(clearancePanel, "Hint2", 2, 132, 210, 9, "", Colors.TextDim)
+	local function setShopTab(nextTab: "Clearance" | "Luxury")
+		shopTab = nextTab
+		clearancePanel.Visible = nextTab == "Clearance"
+		luxuryPanel.Visible = nextTab == "Luxury"
+		clearanceTabBtn.setState(if nextTab == "Clearance" then "Selected" else "Normal")
+		luxuryTabBtn.setState(if nextTab == "Luxury" then "Selected" else "Normal")
+	end
+	clearanceTabBtn.button.Activated:Connect(function() setShopTab("Clearance") end)
+	luxuryTabBtn.button.Activated:Connect(function() setShopTab("Luxury") end)
+	setShopTab("Clearance")
 
 	-- Bag --------------------------------------------------------------------
 	local bag = PixelUi.frame(content, "Bag", 0, 0, 214, 162)
@@ -1014,6 +1052,13 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if town and tab == "Shop" then
 			local window = StationWindow.open(windowLayer, "Shop", "BAZAAR", closeShop)
 			shopWindow = window
+			-- Strip old hardcoded Hub left column (character preview, Origin, Bag, Party, Back) in Bazaar mode.
+			stage.Visible = false
+			originLabel.Visible = false
+			stationButtons.Bag.outline.Visible = false
+			stationButtons.Party.outline.Visible = false
+			backToTown.outline.Visible = false
+			content.Position = UDim2.fromOffset(52, 16)
 			frame.Parent = window.holder
 			frame.Visible = true
 			window.theme()

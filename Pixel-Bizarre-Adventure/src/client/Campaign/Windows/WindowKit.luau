@@ -364,14 +364,22 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 	stroke.Thickness = 2
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Parent = frame
-	-- Two side-by-side stage strips for seamless infinite horizontal panning when scrolling is enabled.
+	-- Three alternating (normal -> mirrored -> normal) stage strips for a 100% seamless infinite scroll
+	-- with zero visible vertical edge seams, slightly dimmed so the fighter pops cleanly.
 	local tileW = math.max(w, math.round(h * (320 / 180)))
+	local cycleW = tileW * 2
 	local stageA = PixelUi.image(frame, "StageA", 0, 0, tileW, h, "")
 	stageA.Visible = false
 	stageA.ScaleType = Enum.ScaleType.Stretch
+	stageA.ImageColor3 = Color3.fromRGB(178, 172, 196)
 	local stageB = PixelUi.image(frame, "StageB", tileW, 0, tileW, h, "")
 	stageB.Visible = false
 	stageB.ScaleType = Enum.ScaleType.Stretch
+	stageB.ImageColor3 = Color3.fromRGB(178, 172, 196)
+	local stageC = PixelUi.image(frame, "StageC", tileW * 2, 0, tileW, h, "")
+	stageC.Visible = false
+	stageC.ScaleType = Enum.ScaleType.Stretch
+	stageC.ImageColor3 = Color3.fromRGB(178, 172, 196)
 	local scrolling = false
 	local scrollConn: RBXScriptConnection? = nil
 	local scrollX = 0
@@ -387,16 +395,23 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 		stageA.ImageRectSize = Vector2.new(w // 2, h // 2)
 		stageA.ImageRectOffset = Vector2.new(160 - w // 4, math.max(0, 180 - h // 2 - 8))
 		stageB.Visible = false
+		stageC.Visible = false
 	end
 	local function applyScrollLayout()
 		stageA.Size = UDim2.fromOffset(tileW, h)
-		stageA.ImageRectSize = Vector2.new(0, 0)
+		stageA.ImageRectSize = Vector2.new(320, 180)
 		stageA.ImageRectOffset = Vector2.new(0, 0)
+		-- Horizontally mirrored copy so its left edge matches StageA's right edge seamlessly.
 		stageB.Size = UDim2.fromOffset(tileW, h)
-		stageB.ImageRectSize = Vector2.new(0, 0)
-		stageB.ImageRectOffset = Vector2.new(0, 0)
-		stageA.Position = UDim2.fromOffset(math.floor(-scrollX), 0)
-		stageB.Position = UDim2.fromOffset(math.floor(-scrollX) + tileW, 0)
+		stageB.ImageRectSize = Vector2.new(-320, 180)
+		stageB.ImageRectOffset = Vector2.new(320, 0)
+		stageC.Size = UDim2.fromOffset(tileW, h)
+		stageC.ImageRectSize = Vector2.new(320, 180)
+		stageC.ImageRectOffset = Vector2.new(0, 0)
+		local ox = math.floor(-scrollX)
+		stageA.Position = UDim2.fromOffset(ox, 0)
+		stageB.Position = UDim2.fromOffset(ox + tileW, 0)
+		stageC.Position = UDim2.fromOffset(ox + tileW * 2, 0)
 	end
 	applyStaticLayout()
 	frame.Destroying:Connect(stopScroll)
@@ -419,9 +434,11 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 			local id = assetId or ""
 			stageA.Image = id
 			stageB.Image = id
+			stageC.Image = id
 			local has = assetId ~= nil and id ~= ""
 			stageA.Visible = has
 			stageB.Visible = has and scrolling
+			stageC.Visible = has and scrolling
 		end,
 		setScrolling = function(enabled: boolean)
 			if scrolling == enabled then return end
@@ -430,10 +447,13 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 			if enabled then
 				applyScrollLayout()
 				stageB.Visible = stageA.Visible
+				stageC.Visible = stageA.Visible
 				scrollConn = game:GetService("RunService").RenderStepped:Connect(function(dt: number)
-					scrollX = (scrollX + dt * 16) % tileW
-					stageA.Position = UDim2.fromOffset(math.floor(-scrollX), 0)
-					stageB.Position = UDim2.fromOffset(math.floor(-scrollX) + tileW, 0)
+					scrollX = (scrollX + dt * 16) % cycleW
+					local ox = math.floor(-scrollX)
+					stageA.Position = UDim2.fromOffset(ox, 0)
+					stageB.Position = UDim2.fromOffset(ox + tileW, 0)
+					stageC.Position = UDim2.fromOffset(ox + tileW * 2, 0)
 				end)
 			else
 				scrollX = 0
