@@ -1311,16 +1311,24 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			local onFire = actor.onFireTurnsRemaining > 0
 			local active = actor.id == snapshot.activeActorId
 			-- Downed fighters stay on screen, grayed out and knocked down on the ground.
+			-- Preserve each layer's original ImageColor3 (like the player's hair tint!) instead of resetting to white.
 			view.sprite.Visible = true
 			view.sprite.Rotation = if down then (if actor.team == "Enemy" then 90 else -90) else 0
 			view.sprite.Position = if down then UDim2.fromOffset(0, 28) else UDim2.fromOffset(0, 0)
 			for _, desc in view.sprite:GetDescendants() do
 				if desc:IsA("ImageLabel") then
 					if down then
+						if desc:GetAttribute("PbaOrigColor") == nil then
+							desc:SetAttribute("PbaOrigColor", desc.ImageColor3)
+						end
 						desc.ImageColor3 = Color3.fromRGB(95, 92, 108)
 						desc.ImageTransparency = 0.25
 					elseif not actor.silhouette then
-						desc.ImageColor3 = Color3.new(1, 1, 1)
+						local orig = desc:GetAttribute("PbaOrigColor")
+						if typeof(orig) == "Color3" then
+							desc.ImageColor3 = orig
+							desc:SetAttribute("PbaOrigColor", nil)
+						end
 						desc.ImageTransparency = 0
 					end
 				end

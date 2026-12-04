@@ -192,8 +192,10 @@ local SQUAD_ADDS: { [string]: { string } } = {
 function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
-	bonus: { power: number, maxHp: number, defense: number, speed: number }?
+	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
+	difficultyMult: number?
 ): Fight
+	local diffScale = difficultyMult or 1
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
 	local node = Progression.node(origin, act, id)
@@ -208,11 +210,11 @@ function ActBattle.new(
 			table.insert(baseGroup, {
 				id = `add_{storyPart}_{id}_{i}`,
 				label = label,
-				hp = squadHp,
+				hp = math.max(1, math.round(squadHp * diffScale)),
 				jabLabel = "Strike",
 				heavyLabel = "Heavy Blow",
-				jabPower = if light then 3 else math.max(5, 6 + 2 * act),
-				heavyPower = if light then 5 else math.max(9, 11 + 3 * act),
+				jabPower = math.max(1, math.round((if light then 3 else math.max(5, 6 + 2 * act)) * diffScale)),
+				heavyPower = math.max(1, math.round((if light then 5 else math.max(9, 11 + 3 * act)) * diffScale)),
 				enemyTier = "Normal",
 			})
 		end
@@ -236,8 +238,8 @@ function ActBattle.new(
 			-- Strip "/ <StandName>" suffix from doc labels (e.g. "Enya / Justice" -> "Enya").
 			local cleanName = string.match(name, "^(.-)%s*/") or name
 			return {
-				id = key, label = cleanName, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
-				jabPower = 8 + 2 * act, heavyPower = math.floor((14 + 3 * act) * multiplier),
+				id = key, label = cleanName, hp = math.max(1, math.round(hp * diffScale)), jabLabel = jab or "Quick Strike", heavyLabel = heavy,
+				jabPower = math.max(1, math.round((8 + 2 * act) * diffScale)), heavyPower = math.max(1, math.round((14 + 3 * act) * multiplier * diffScale)),
 				enemyTier = tier, silhouette = silhouette,
 			}
 		end

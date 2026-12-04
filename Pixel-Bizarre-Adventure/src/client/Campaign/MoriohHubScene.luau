@@ -275,9 +275,24 @@ local function new(
 	local aura = piece("statue_aura", 2 * (10 + statue.y + statue.h) - 1)
 	aura.Visible = false
 
-	-- Cars ------------------------------------------------------------------
-	local cars: { { label: ImageLabel, x: number, step: number } } = {}
+	-- Cars + subtle pixel exhaust puffs -------------------------------------
+	local cars: { { label: ImageLabel, x: number, step: number, puffTimer: number } } = {}
 	local nextCar = os.clock() + math.random(4, 12)
+	local function spawnExhaust(px: number, py: number, leftward: boolean)
+		local puff = PixelUi.frame(canvas, "Exhaust", math.round(px), math.round(py), 3, 3, Color3.fromRGB(200, 198, 214))
+		puff.BackgroundTransparency = 0.35
+		puff.ZIndex = 7
+		local driftX = if leftward then 8 else -8
+		local tween = TweenService:Create(puff, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(math.round(px + driftX), math.round(py - 8)),
+			Size = UDim2.fromOffset(5, 5),
+			BackgroundTransparency = 1,
+		})
+		tween.Completed:Once(function()
+			if puff.Parent then puff:Destroy() end
+		end)
+		tween:Play()
+	end
 	local function spawnCar()
 		local color = Art.CarColors[math.random(1, #Art.CarColors)]
 		local leftward = math.random() < 0.5
@@ -285,7 +300,7 @@ local function new(
 		local sprite = Art.Sprites[key]
 		local x = if leftward then Art.Width else -sprite.w
 		local label = piece(key, 8, x, sprite.y + (if leftward then -4 else 0))
-		table.insert(cars, { label = label, x = x, step = if leftward then -CAR_SPEED else CAR_SPEED })
+		table.insert(cars, { label = label, x = x, step = if leftward then -CAR_SPEED else CAR_SPEED, puffTimer = 0 })
 	end
 
 	-- Players ---------------------------------------------------------------
@@ -443,6 +458,14 @@ local function new(
 			local car = cars[index]
 			car.x += car.step * dt
 			car.label.Position = UDim2.fromOffset(math.round(car.x), car.label.Position.Y.Offset)
+			car.puffTimer += dt
+			if car.puffTimer >= 0.22 then
+				car.puffTimer = 0
+				local leftward = car.step < 0
+				local tailX = if leftward then car.x + car.label.Size.X.Offset - 2 else car.x + 2
+				local tailY = car.label.Position.Y.Offset + car.label.Size.Y.Offset - 5
+				spawnExhaust(tailX, tailY, leftward)
+			end
 			if car.x < -80 or car.x > Art.Width + 80 then
 				car.label:Destroy()
 				table.remove(cars, index)

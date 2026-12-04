@@ -152,9 +152,9 @@ TitleScreen.CONFIG = {
 	},
 
 	menu = {
-		top = 186,
-		-- Generous vertical spacing so buttons + drop shadows never clump together.
-		spacing = 48,
+		top = 188,
+		-- Clear visible gap between Character Select, Server Select, and Settings + shadows.
+		spacing = 54,
 	},
 
 	-- Bottom-right text such as the update number. Empty shows nothing.
@@ -445,11 +445,11 @@ local function buildMenu(parent: Frame): { MenuButton }
 			shadow.Name = `{entry.id}Shadow`
 			shadow.BackgroundTransparency = 1
 			shadow.BorderSizePixel = 0
-			shadow.Position = UDim2.fromOffset(x + 3, y + 4)
+			shadow.Position = UDim2.fromOffset(x + 2, y + 5)
 			shadow.Size = UDim2.fromOffset(w, h)
 			shadow.Image = normal
 			shadow.ImageColor3 = Color3.new(0, 0, 0)
-			shadow.ImageTransparency = 0.45
+			shadow.ImageTransparency = 0.68
 			shadow.ResampleMode = Enum.ResamplerMode.Pixelated
 			shadow.ZIndex = 6
 			shadow.Parent = parent

@@ -529,7 +529,8 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				difficulty = difficulty,
 				pathCount = 3,
 				onBattle = function()
-					actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id })
+					local diffSuffix = if difficulty == "Extreme" then ":extreme" elseif difficulty == "Hard" then ":hard" else ""
+					actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
 				end,
 				onClose = function() end,
 			})
