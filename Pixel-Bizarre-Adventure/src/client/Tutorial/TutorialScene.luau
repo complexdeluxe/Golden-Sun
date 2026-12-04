@@ -118,6 +118,18 @@ function TutorialScene.new(displayOrder: number?): Scene
 	world.BackgroundColor3 = Color3.new(0, 0, 0)
 	local letterbox = world.Parent :: Frame
 	local backdrop = gui:FindFirstChild("Backdrop") :: Frame
+	-- Edge-to-edge Cover-scaled stage image behind the 16:9 root so ultrawide viewports have zero side bars.
+	local coverArt = Instance.new("ImageLabel")
+	coverArt.Name = "CoverStage"
+	coverArt.BackgroundTransparency = 1
+	coverArt.BorderSizePixel = 0
+	coverArt.Size = UDim2.fromScale(1, 1)
+	coverArt.ScaleType = Enum.ScaleType.Crop
+	coverArt.ResampleMode = Enum.ResamplerMode.Pixelated
+	coverArt.Image = (AssetManifest :: any).TutorialStage or ""
+	coverArt.ImageColor3 = Color3.fromRGB(165, 158, 190)
+	coverArt.ZIndex = 1
+	coverArt.Parent = backdrop
 
 	local stage = PixelUi.frame(world, "Stage", 0, 0, W, H, Color3.new(0, 0, 0))
 	stage.ClipsDescendants = true
@@ -164,15 +176,15 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 64, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
 	nextMark.Visible = false
 
-	-- Borderless enlarged upper-body speaker bust rising behind the top edge of the dialogue box.
-	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 390, -138, 210, 140)
+	-- Borderless enlarged upper-body speaker bust rising cleanly above the top edge of the dialogue box.
+	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 390, -134, 210, 136)
 	portraitClip.ClipsDescendants = true
 	portraitClip.ZIndex = 4
 	portraitClip.Visible = false
-	local portraitContent = PixelUi.frame(portraitClip, "Content", 105, 198, 96, 96)
-	portraitContent.AnchorPoint = Vector2.new(0.5, 1)
+	local portraitContent = PixelUi.frame(portraitClip, "Content", 105, 96, 96, 96)
+	portraitContent.AnchorPoint = Vector2.new(0.5, 0.5)
 	local portraitScale = Instance.new("UIScale")
-	portraitScale.Scale = 2.15
+	portraitScale.Scale = 2.0
 	portraitScale.Parent = portraitContent
 
 	local flash = PixelUi.frame(overlay, "Flash", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(1, 1, 1))
@@ -365,6 +377,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 		letterbox.BackgroundTransparency = if visible then 0 else 1
 		if backdrop then
 			backdrop.BackgroundTransparency = if visible then 0 else 1
+			coverArt.Visible = visible
 		end
 		if visible then
 			stageCover.BackgroundTransparency = 1
@@ -459,8 +472,8 @@ function TutorialScene.new(displayOrder: number?): Scene
 		portraitContent:ClearAllChildren()
 		if portrait and (portrait.spriteKey or portrait.appearance) then
 			portraitClip.Visible = true
-			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 218, -138)
-			portraitContent.Position = UDim2.fromOffset(105, 198)
+			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 218, -134)
+			portraitContent.Position = UDim2.fromOffset(105, 96)
 			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
 		else
 			portraitClip.Visible = false

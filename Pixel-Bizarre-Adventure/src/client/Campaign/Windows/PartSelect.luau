@@ -111,44 +111,6 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	dim.BackgroundTransparency = 0.35
 
 	local centerX, centerY = WindowKit.WINDOW_W // 2, 118
-	-- Animated 5-fps pixel fire aura behind the center card for PERFECT CLEAR Parts (11/11).
-	local fireAura = PixelUi.frame(body, "PerfectFireAura", centerX, centerY, CENTER_W + 24, CENTER_H + 24)
-	fireAura.AnchorPoint = Vector2.new(0.5, 0.5)
-	fireAura.ZIndex = 1
-	fireAura.Visible = false
-	local flames: { Frame } = {}
-	local flameColors = { Color3.fromRGB(255, 110, 40), Color3.fromRGB(255, 196, 56), Color3.fromRGB(196, 96, 255) }
-	for i = 1, 24 do
-		local side = (i - 1) % 4
-		local t = ((i - 1) // 4 + 0.5) / 6
-		local fx, fy = 0, 0
-		if side == 0 then fx = math.round(t * (CENTER_W + 16)); fy = 2
-		elseif side == 1 then fx = math.round(t * (CENTER_W + 16)); fy = CENTER_H + 14
-		elseif side == 2 then fx = 2; fy = math.round(t * (CENTER_H + 14))
-		else fx = CENTER_W + 14; fy = math.round(t * (CENTER_H + 14))
-		end
-		local flame = PixelUi.frame(fireAura, `Flame{i}`, fx, fy, 10, 10, flameColors[(i % 3) + 1])
-		flame.BackgroundTransparency = 0.2
-		table.insert(flames, flame)
-	end
-	local fireAlive = true
-	task.spawn(function()
-		local tickIdx = 0
-		while fireAlive and fireAura.Parent do
-			if fireAura.Visible then
-				tickIdx += 1
-				for i, flame in flames do
-					local phase = (tickIdx + i) % 3
-					flame.BackgroundColor3 = flameColors[phase + 1]
-					local sz = if phase == 0 then 12 elseif phase == 1 then 9 else 7
-					flame.Size = UDim2.fromOffset(sz, sz)
-					flame.BackgroundTransparency = if phase == 2 then 0.45 else 0.15
-				end
-			end
-			task.wait(0.2) -- 5 fps retro pixel fire flicker
-		end
-	end)
-
 	local left = card(body, "Left", SIDE_W, SIDE_H)
 	left.frame.Position = UDim2.fromOffset(centerX - 206, centerY)
 	local right = card(body, "Right", SIDE_W, SIDE_H)
@@ -157,6 +119,73 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	center.frame.Position = UDim2.fromOffset(centerX, centerY)
 	center.frame.ZIndex = 2
 	local centerStroke = center.frame:FindFirstChildOfClass("UIStroke") :: UIStroke
+
+	-- Rising pixel fire border parented directly to center.frame so it tracks seamlessly when sliding/growing!
+	local fireAura = Instance.new("Frame")
+	fireAura.Name = "PerfectFireBorder"
+	fireAura.BackgroundTransparency = 1
+	fireAura.BorderSizePixel = 0
+	fireAura.Size = UDim2.fromScale(1, 1)
+	fireAura.ZIndex = 0
+	fireAura.Visible = false
+	fireAura.Parent = center.frame
+	type FlameCol = { frame: Frame, baseX: number, baseY: number, edge: "Top" | "Left" | "Right" | "Bottom", phase: number }
+	local flames: { FlameCol } = {}
+	local flamePalette = {
+		Color3.fromRGB(255, 232, 92),  -- hot yellow core
+		Color3.fromRGB(255, 138, 36),  -- bright orange mid
+		Color3.fromRGB(228, 52, 42),   -- crimson tip
+		Color3.fromRGB(196, 86, 255),  -- purple aura spark
+	}
+	-- Top edge rising flames (32 dense pixel flame columns)
+	for i = 0, 31 do
+		local fx = i / 31
+		local f = Instance.new("Frame")
+		f.BorderSizePixel = 0
+		f.AnchorPoint = Vector2.new(0.5, 1)
+		f.Position = UDim2.new(fx, 0, 0, 2)
+		f.Size = UDim2.fromOffset(8, 12)
+		f.BackgroundColor3 = flamePalette[(i % 3) + 1]
+		f.Parent = fireAura
+		table.insert(flames, { frame = f, baseX = fx, baseY = 0, edge = "Top", phase = i })
+	end
+	-- Left & right side rising flames
+	for i = 0, 11 do
+		local fy = i / 11
+		for _, side in { "Left", "Right" } do
+			local f = Instance.new("Frame")
+			f.BorderSizePixel = 0
+			f.AnchorPoint = Vector2.new(0.5, 1)
+			f.Position = UDim2.new(if side == "Left" then 0 else 1, if side == "Left" then -2 else 2, fy, 4)
+			f.Size = UDim2.fromOffset(6, 12)
+			f.BackgroundColor3 = flamePalette[(i % 3) + 1]
+			f.Parent = fireAura
+			table.insert(flames, { frame = f, baseX = if side == "Left" then 0 else 1, baseY = fy, edge = side :: any, phase = i + (if side == "Left" then 1 else 3) })
+		end
+	end
+	local fireAlive = true
+	task.spawn(function()
+		local tickIdx = 0
+		while fireAlive and fireAura.Parent do
+			if fireAura.Visible then
+				tickIdx += 1
+				for _, col in flames do
+					local wave = (tickIdx + col.phase) % 4
+					local rise = if wave == 0 then 0 elseif wave == 1 then -4 elseif wave == 2 then -8 else -2
+					local h = if wave == 1 or wave == 2 then 16 else 10
+					col.frame.BackgroundColor3 = flamePalette[wave + 1]
+					col.frame.Size = UDim2.fromOffset(if col.edge == "Top" then 8 else 6, h)
+					col.frame.BackgroundTransparency = if wave == 3 then 0.38 else 0.08
+					if col.edge == "Top" then
+						col.frame.Position = UDim2.new(col.baseX, 0, 0, 2 + rise)
+					else
+						col.frame.Position = UDim2.new(col.baseX, if col.edge == "Left" then -2 else 2, col.baseY, 4 + rise)
+					end
+				end
+			end
+			task.wait(0.14) -- crisp flickering rising pixel fire
+		end
+	end)
 
 	local function arrow(name: string, x: number, text: string): TextButton
 		local button = PixelUi.button(body, name, x, centerY - 24, 30, 48, text)

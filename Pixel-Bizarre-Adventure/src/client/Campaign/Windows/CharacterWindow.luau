@@ -333,10 +333,37 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		return { label = "TO BELT", fields = nil, reason = "Belt is full. Pick a belt slot to swap." }
 	end
 
+	-- Fortnite-style progressive Level Border around the Bag player portrait (upgrades every 10 levels).
+	local function applyLevelBorder(frame: Frame, lv: number)
+		local stroke = frame:FindFirstChildOfClass("UIStroke")
+		if stroke then
+			if lv >= 50 then
+				stroke.Color = Color3.fromRGB(255, 214, 64)
+				stroke.Thickness = 4
+			elseif lv >= 40 then
+				stroke.Color = Color3.fromRGB(196, 96, 255)
+				stroke.Thickness = 3
+			elseif lv >= 30 then
+				stroke.Color = Color3.fromRGB(255, 196, 64)
+				stroke.Thickness = 3
+			elseif lv >= 20 then
+				stroke.Color = Color3.fromRGB(216, 226, 238)
+				stroke.Thickness = 3
+			elseif lv >= 10 then
+				stroke.Color = Color3.fromRGB(198, 124, 68)
+				stroke.Thickness = 2
+			else
+				stroke.Color = Colors.Ink
+				stroke.Thickness = 2
+			end
+		end
+	end
+
 	local function renderBag(current: Snapshot)
 		local inventory = hubInventory()
 		local stage = activeBackdrop(current)
 		bagPortrait.setStage(stage)
+		applyLevelBorder(bagPortrait.frame, current.character.level)
 		if not bagPlayerDrawn then
 			bagPlayerDrawn = true
 			bagPortrait.setPlayer(current.character.appearance, current.character.appearanceSprites)

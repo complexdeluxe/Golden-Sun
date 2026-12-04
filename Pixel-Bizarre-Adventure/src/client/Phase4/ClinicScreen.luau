@@ -114,23 +114,45 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 		}
 	end
 
-	-- IMPLANT tab: remove + Bit Heroes-style active augment routines
+	-- IMPLANT tab: Bit Heroes-style body augment diagram + remove + active routines
 	local implantGroup = PixelUi.frame(detail, "ImplantGroup", 0, 33, DETAIL_W, 115)
 	implantGroup.Visible = false
-	local removeButton = CampaignUi.button(implantGroup, "Remove", 0, 4, 80, 12, "REMOVE")
-	local removeHint = PixelUi.label(implantGroup, "RemoveHint", 84, 5, 128, 9, "", Colors.TextDim)
-	local routineTitle = PixelUi.label(implantGroup, "RoutineTitle", 0, 22, DETAIL_W, 9, "", Palette.Gold)
+	-- Center body diagram with 5 clickable cyberware site slots around the silhouette.
+	local diagram = PixelUi.frame(implantGroup, "BodyDiagram", 0, 2, 108, 66, Palette.PurpleDark)
+	local bodySil = PixelUi.frame(diagram, "Torso", 48, 20, 12, 22, Colors.PanelLight)
+	local headSil = PixelUi.frame(diagram, "Head", 49, 8, 10, 10, Colors.PanelLight)
+	local legL = PixelUi.frame(diagram, "LegL", 48, 43, 5, 16, Colors.PanelLight)
+	local legR = PixelUi.frame(diagram, "LegR", 55, 43, 5, 16, Colors.PanelLight)
+	local _ = bodySil; local _ = headSil; local _ = legL; local _ = legR
+	local slotSpots = {
+		{ 4, 4 },   -- Site 1 (top-left)
+		{ 66, 4 },  -- Site 2 (top-right)
+		{ 4, 26 },  -- Site 3 (mid-left)
+		{ 66, 26 }, -- Site 4 (mid-right)
+		{ 35, 49 }, -- Site 5 (bottom-center)
+	}
+	for i, site in Format.SITE_ORDER do
+		local spot = slotSpots[i] or { 4, 4 }
+		local nodeBtn = CampaignUi.button(diagram, `Diag_{site}`, spot[1], spot[2], 38, 13, string.sub(string.upper(Format.site(site)), 1, 5))
+		nodeBtn.button.Activated:Connect(function()
+			rows[i].press.Activated:Fire()
+		end)
+	end
+	local removeButton = CampaignUi.button(implantGroup, "Remove", 112, 6, 98, 14, "REMOVE IMPLANT")
+	local removeHint = PixelUi.label(implantGroup, "RemoveHint", 112, 24, 98, 28, "", Colors.TextDim)
+	removeHint.TextWrapped = true
+	local routineTitle = PixelUi.label(implantGroup, "RoutineTitle", 0, 72, DETAIL_W, 9, "", Palette.Gold)
 	type Toggle = { id: Routine, button: CampaignUi.Button }
 	local toggles: { Toggle } = {}
 	for i, id in Format.ROUTINE_ORDER do
 		toggles[i] = {
 			id = id,
-			button = CampaignUi.button(implantGroup, `Routine{i}`, (i - 1) * (ROUTINE_W + 0.5) // 1, 34, ROUTINE_W, 12, Format.routineShort(id)),
+			button = CampaignUi.button(implantGroup, `Routine{i}`, (i - 1) * (ROUTINE_W + 0.5) // 1, 82, ROUTINE_W, 12, Format.routineShort(id)),
 		}
 	end
-	local draftLine = PixelUi.label(implantGroup, "Draft", 0, 50, DETAIL_W, 9, "", Colors.Text)
-	local saveButton = CampaignUi.button(implantGroup, "SaveRoutines", 0, 62, 104, 13, "EQUIP AUGMENTS")
-	local resetButton = CampaignUi.button(implantGroup, "ResetRoutines", 108, 62, 104, 13, "UNDO CHANGES")
+	local draftLine = PixelUi.label(implantGroup, "Draft", 0, 96, DETAIL_W, 9, "", Colors.Text)
+	local saveButton = CampaignUi.button(implantGroup, "SaveRoutines", 0, 106, 104, 12, "EQUIP AUGMENTS")
+	local resetButton = CampaignUi.button(implantGroup, "ResetRoutines", 108, 106, 104, 12, "UNDO CHANGES")
 	local function setClinicTab(mode: "Buy" | "Implant")
 		buyGroup.Visible = mode == "Buy"
 		implantGroup.Visible = mode == "Implant"

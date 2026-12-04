@@ -219,6 +219,11 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	TweenService:Create(pop, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 
 	local panel = MenuKit.panel(holder, "Panel", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, title)
+	-- Slightly translucent purple interior so the Hub / station backdrop shows subtly behind windows.
+	local panelFill = panel.frame:FindFirstChild("Fill")
+	if panelFill and panelFill:IsA("Frame") then
+		panelFill.BackgroundTransparency = 0.14
+	end
 	-- Clicks inside the window must not reach the veil behind it.
 	local swallow = PixelUi.button(panel.frame, "Swallow", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, "")
 	swallow.ZIndex = 0

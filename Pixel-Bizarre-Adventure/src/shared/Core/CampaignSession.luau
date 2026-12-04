@@ -754,6 +754,9 @@ local function new(
 		elseif command == "AddYen" then
 			local amount = if type(value) == "number" then math.floor(value) else 1000
 			profile.yen = math.max(0, profile.yen + amount)
+		elseif command == "SetYen" then
+			local amount = if type(value) == "number" then math.max(0, math.floor(value)) else 0
+			profile.yen = amount
 		elseif command == "JumpPart" then
 			local part = if type(value) == "number" then math.clamp(math.floor(value), 1, 5) else 1
 			local origin = state.record.tutorial.origin or "Joestar"

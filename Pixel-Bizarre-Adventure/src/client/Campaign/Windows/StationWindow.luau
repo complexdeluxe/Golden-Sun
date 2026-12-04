@@ -64,6 +64,19 @@ local function theme(item: Instance): { RBXScriptConnection }
 			if dupTitle and dupTitle:IsA("TextLabel") then
 				dupTitle.Visible = false
 			end
+			-- Center top stats/currency labels cleanly across all hosted stations.
+			local balances = descendant:FindFirstChild("Balances")
+			if balances and balances:IsA("TextLabel") then
+				balances.Position = UDim2.fromOffset(0, 2)
+				balances.Size = UDim2.fromOffset(220, 10)
+				balances.TextXAlignment = Enum.TextXAlignment.Center
+			end
+			local yen = descendant:FindFirstChild("Yen")
+			if yen and yen:IsA("TextLabel") then
+				yen.Position = UDim2.fromOffset(180, 2)
+				yen.Size = UDim2.fromOffset(120, 10)
+				yen.TextXAlignment = Enum.TextXAlignment.Center
+			end
 			local edge = descendant:FindFirstChild("Edge")
 			if edge and edge:IsA("Frame") then
 				edge.BackgroundColor3 = New.Divider
@@ -93,11 +106,11 @@ local StationWindow = {}
 
 function StationWindow.open(layer: Frame, name: string, title: string, onClose: () -> ()): Host
 	local window = WindowKit.window(layer, name, title, onClose)
-	local bodyW, bodyH = WindowKit.WINDOW_W - 8, WindowKit.WINDOW_H - WindowKit.BODY_Y - 6
+	local bodyW, bodyH = WindowKit.WINDOW_W - 16, WindowKit.WINDOW_H - WindowKit.BODY_Y - 10
 	local scale = math.min(bodyW / 320, bodyH / 180)
 	local holder = PixelUi.frame(window.body, "Station",
-		4 + math.floor((bodyW - 320 * scale) / 2),
-		2 + math.floor((bodyH - 180 * scale) / 2),
+		8 + math.floor((bodyW - 320 * scale) / 2),
+		4 + math.floor((bodyH - 180 * scale) / 2),
 		320, 180)
 	holder.ClipsDescendants = true
 	local fit = Instance.new("UIScale")

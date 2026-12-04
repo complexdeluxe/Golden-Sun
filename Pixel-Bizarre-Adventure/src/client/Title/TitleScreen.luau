@@ -152,9 +152,9 @@ TitleScreen.CONFIG = {
 	},
 
 	menu = {
-		top = 196,
-		-- Distance between button tops, before scaling (mockup: 36).
-		spacing = 36,
+		top = 186,
+		-- Generous vertical spacing so buttons + drop shadows never clump together.
+		spacing = 48,
 	},
 
 	-- Bottom-right text such as the update number. Empty shows nothing.

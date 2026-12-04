@@ -67,31 +67,63 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 		actions.toast(`DEV: {label}`)
 	end
 
-	-- Progression & Currency
+	-- Progression & Typed Yen / Level Inputs
 	WindowKit.label(body, "ProgTitle", 12, 8, 336, 14, "PROGRESSION & RESOURCES", MenuKit.SMALL, Colors.Gold)
-	local unlockAll = WindowKit.button(body, "UnlockAll", 12, 26, 212, 26, "UNLOCK ALL PARTS & NODES", "Primary", MenuKit.TINY)
+	local unlockAll = WindowKit.button(body, "UnlockAll", 12, 24, 336, 24, "UNLOCK ALL PARTS & NODES", "Primary", MenuKit.TINY)
 	unlockAll.button.Activated:Connect(function()
 		sendAdmin("UnlockAll", nil, "Unlocked all Parts & Nodes")
 	end)
-	local addYen = WindowKit.button(body, "AddYen", 232, 26, 116, 26, "+1000 YEN", "Gold", MenuKit.TINY)
-	addYen.button.Activated:Connect(function()
-		sendAdmin("AddYen", 1000, "+1000 Yen")
-	end)
 
-	-- Level Presets
-	WindowKit.label(body, "LvTitle", 12, 62, 336, 14, "SET CHARACTER LEVEL", MenuKit.SMALL, Colors.Gold)
-	local levels = { 1, 10, 25, 50 }
-	for i, lv in levels do
-		local btn = WindowKit.button(body, `Lv{lv}`, 12 + (i - 1) * 86, 80, 80, 24, `LV {lv}`, "Normal", MenuKit.TINY)
-		btn.button.Activated:Connect(function()
-			sendAdmin("SetLevel", lv, `Level set to {lv}`)
-		end)
+	local function makeInput(name: string, x: number, y: number, w: number, placeholder: string): TextBox
+		local box = WindowKit.inset(body, name, x, y, w, 22, Colors.Input, Colors.Border)
+		local tb = Instance.new("TextBox")
+		tb.Name = "Input"
+		tb.Position = UDim2.fromOffset(6, 2)
+		tb.Size = UDim2.fromOffset(w - 12, 18)
+		tb.BackgroundTransparency = 1
+		tb.FontFace = PixelUi.FONT
+		tb.TextSize = MenuKit.SMALL
+		tb.TextColor3 = Colors.GoldHi
+		tb.PlaceholderText = placeholder
+		tb.PlaceholderColor3 = Colors.Muted
+		tb.ClearTextOnFocus = false
+		tb.Text = ""
+		tb.TextXAlignment = Enum.TextXAlignment.Left
+		tb.Parent = box
+		return tb
 	end
 
+	-- Custom Yen input (type any number!)
+	WindowKit.label(body, "YenTitle", 12, 54, 160, 12, "SET / ADD YEN", MenuKit.TINY, Colors.Gold)
+	local yenInput = makeInput("YenBox", 12, 68, 120, "e.g. 50000")
+	local setYenBtn = WindowKit.button(body, "SetYen", 138, 68, 100, 22, "SET YEN", "Gold", MenuKit.TINY)
+	local addYenBtn = WindowKit.button(body, "AddYen", 244, 68, 104, 22, "+ ADD YEN", "Normal", MenuKit.TINY)
+	setYenBtn.button.Activated:Connect(function()
+		local n = tonumber(yenInput.Text) or 10000
+		sendAdmin("SetYen", n, `Yen set to {math.floor(n)}`)
+	end)
+	addYenBtn.button.Activated:Connect(function()
+		local n = tonumber(yenInput.Text) or 1000
+		sendAdmin("AddYen", n, `+{math.floor(n)} Yen`)
+	end)
+
+	-- Custom Level input (type 1..50!)
+	WindowKit.label(body, "LvTitle", 12, 96, 160, 12, "SET LEVEL (1 - 50)", MenuKit.TINY, Colors.Gold)
+	local lvInput = makeInput("LvBox", 12, 110, 120, "1 - 50")
+	local setLvBtn = WindowKit.button(body, "SetLv", 138, 110, 100, 22, "SET LEVEL", "Gold", MenuKit.TINY)
+	local maxLvBtn = WindowKit.button(body, "MaxLv", 244, 110, 104, 22, "MAX LV 50", "Normal", MenuKit.TINY)
+	setLvBtn.button.Activated:Connect(function()
+		local n = math.clamp(math.floor(tonumber(lvInput.Text) or 25), 1, 50)
+		sendAdmin("SetLevel", n, `Level set to {n}`)
+	end)
+	maxLvBtn.button.Activated:Connect(function()
+		sendAdmin("SetLevel", 50, "Level set to 50")
+	end)
+
 	-- Direct Part Jump
-	WindowKit.label(body, "JumpTitle", 12, 116, 336, 14, "JUMP DIRECTLY TO PART MAP", MenuKit.SMALL, Colors.Gold)
+	WindowKit.label(body, "JumpTitle", 12, 138, 336, 12, "JUMP DIRECTLY TO PART MAP", MenuKit.TINY, Colors.Gold)
 	for part = 1, 5 do
-		local btn = WindowKit.button(body, `Part{part}`, 12 + (part - 1) * 68, 134, 62, 28, `PART {part}`, "Normal", MenuKit.TINY)
+		local btn = WindowKit.button(body, `Part{part}`, 12 + (part - 1) * 68, 152, 62, 24, `PART {part}`, "Normal", MenuKit.TINY)
 		btn.button.Activated:Connect(function()
 			sendAdmin("JumpPart", part, `Jumped to Part {part}`)
 			setOpen(false)
@@ -99,13 +131,12 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 	end
 
 	-- Navigation
-	WindowKit.label(body, "NavTitle", 12, 174, 336, 14, "NAVIGATION", MenuKit.SMALL, Colors.Gold)
-	local goHub = WindowKit.button(body, "GoHub", 12, 192, 164, 26, "RETURN TO HUB", "Normal", MenuKit.TINY)
+	local goHub = WindowKit.button(body, "GoHub", 12, 186, 164, 26, "RETURN TO HUB", "Normal", MenuKit.TINY)
 	goHub.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "Hub" })
 		setOpen(false)
 	end)
-	local goMap = WindowKit.button(body, "GoMap", 184, 192, 164, 26, "OPEN ACT MAP", "Normal", MenuKit.TINY)
+	local goMap = WindowKit.button(body, "GoMap", 184, 186, 164, 26, "OPEN ACT MAP", "Normal", MenuKit.TINY)
 	goMap.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "ActMap" })
 		setOpen(false)

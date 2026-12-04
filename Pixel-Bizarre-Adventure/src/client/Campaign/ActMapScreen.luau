@@ -26,6 +26,7 @@ local Screen = require(script.Parent.Screen)
 local WindowKit = require(script.Parent.Windows.WindowKit)
 local PartArt = require(script.Parent.Windows.PartArt)
 local PartSelect = require(script.Parent.Windows.PartSelect)
+local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
@@ -118,20 +119,21 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 380, 12, "", MenuKit.TINY, Colors.Text)
 	local stopReward = WindowKit.label(info, "Reward", 8, 52, 380, 12, "", MenuKit.TINY, Colors.Emerald)
 	local reasonLabel = WindowKit.label(info, "Reason", 200, 52, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
-	-- Choose-Your-Path Run Depth selector (3-Step Quick / 4-Step Standard / 5-Step Deep Run)
-	local runSteps = 3
-	local stepLabels = { [3] = "3-STEP", [4] = "4-STEP", [5] = "5-STEP" }
-	local stepButtons: { [number]: WindowKit.Button } = {}
-	for idx, count in { 3, 4, 5 } do
-		local sBtn = WindowKit.button(info, `Steps{count}`, WindowKit.WINDOW_W - 12 - 132 - 138 + (idx - 1) * 46, 52, 43, 16, stepLabels[count], if count == 3 then "Gold" else "Normal", MenuKit.TINY)
-		stepButtons[count] = sBtn
-		sBtn.button.Activated:Connect(function()
-			runSteps = count
-			for c, b in stepButtons do
-				b.setStyle(if c == runSteps then "Gold" else "Normal")
+	-- 3 Difficulty modes: NORMAL / HARD (+20% stats) / EXTREME (+45% stats)
+	local difficulty: PathChoiceOverlay.Difficulty = "Normal"
+	local diffOrder: { PathChoiceOverlay.Difficulty } = { "Normal", "Hard", "Extreme" }
+	local diffLabels: { [PathChoiceOverlay.Difficulty]: string } = { Normal = "NORMAL", Hard = "HARD", Extreme = "EXTREME" }
+	local diffButtons: { [PathChoiceOverlay.Difficulty]: WindowKit.Button } = {}
+	for idx, mode in diffOrder do
+		local dBtn = WindowKit.button(info, `Diff{mode}`, WindowKit.WINDOW_W - 12 - 132 - 160 + (idx - 1) * 53, 52, 50, 16, diffLabels[mode], if mode == "Normal" then "Gold" else "Normal", MenuKit.TINY)
+		diffButtons[mode] = dBtn
+		dBtn.button.Activated:Connect(function()
+			difficulty = mode
+			for m, b in diffButtons do
+				b.setStyle(if m == difficulty then "Gold" else "Normal")
 			end
-			local bonus = if count == 5 then "+40% LOOT" elseif count == 4 then "+20% LOOT" else "STANDARD"
-			actions.toast(`Path Depth: {count}-Step Run ({bonus})`)
+			local note = if mode == "Extreme" then "Enemies +45% stats" elseif mode == "Hard" then "Enemies +20% stats" else "Standard enemy stats"
+			actions.toast(`Difficulty: {diffLabels[mode]} ({note})`)
 		end)
 	end
 	local startButton = WindowKit.button(info, "Start", WindowKit.WINDOW_W - 12 - 132, 10, 124, 52, "START", "Primary", MenuKit.TITLE)
@@ -513,6 +515,25 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				confirm.Visible = true
 				return
 			end
+		end
+		if node.id ~= "Castle" then
+			-- Open Pixel Lineage Choose-Your-Path overlay before launching Flag/Dungeon fights.
+			local foeName = ""
+			local pData = PartArt.data(view.part)
+			for _, entry in pData.nodes do
+				if entry.id == node.id then foeName = entry.opponent break end
+			end
+			PathChoiceOverlay.open(layer, {
+				nodeLabel = node.label,
+				foeName = foeName,
+				difficulty = difficulty,
+				pathCount = 3,
+				onBattle = function()
+					actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id })
+				end,
+				onClose = function() end,
+			})
+			return
 		end
 		actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id })
 	end)

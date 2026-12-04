@@ -35,21 +35,23 @@ function BazaarWindow.open(layer: Frame, options: Options): Window
 	local body = window.body
 	local snapshot: Snapshot? = nil
 	local busy = false
-	local activeTab: "Clearance" | "Luxury" = "Clearance"
+	local activeTab: "Luxury" | "Clearance" = "Luxury"
 	local quantities: { [string]: number } = {}
 
-	local yenLabel = WindowKit.label(body, "Yen", 360, 4, 176, 16, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Right)
-	local clearancePage = WindowKit.frame(body, "ClearancePage", 0, 26, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y - 26)
-	local luxuryPage = WindowKit.frame(body, "LuxuryPage", 0, 26, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y - 26)
-	luxuryPage.Visible = false
+	-- Tabs centered at the top, Yen centered right underneath.
+	local clearancePage = WindowKit.frame(body, "ClearancePage", 0, 42, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y - 42)
+	clearancePage.Visible = false
+	local luxuryPage = WindowKit.frame(body, "LuxuryPage", 0, 42, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y - 42)
+	luxuryPage.Visible = true
 
 	local rerender: () -> ()
-	local tabs = WindowKit.tabs(body, 8, 2, 240, 18, { "Clearance", "Luxury" }, function(name)
+	local tabs = WindowKit.tabs(body, (WindowKit.WINDOW_W - 260) // 2, 2, 260, 18, { "Luxury", "Clearance" }, function(name)
 		activeTab = name :: any
 		clearancePage.Visible = activeTab == "Clearance"
 		luxuryPage.Visible = activeTab == "Luxury"
 		rerender()
 	end)
+	local yenLabel = WindowKit.label(body, "Yen", 0, 22, WindowKit.WINDOW_W, 16, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
 
 	-- Clearance (F2P Yen Shop) ------------------------------------------------
 	local scroll, setHeight = WindowKit.scroller(clearancePage, "List", 8, 2, WindowKit.WINDOW_W - 16, 212)

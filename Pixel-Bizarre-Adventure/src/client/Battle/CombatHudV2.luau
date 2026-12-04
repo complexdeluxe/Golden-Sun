@@ -373,20 +373,50 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local stepBox, stepFill, stepLabel = chip(hud, "SabbathStep", 2, 12, 62, 8, "", Colors.Panel)
 	local mockBadge = chip(hud, "ServerBadge", 232, 2, 28, 9, "MOCK", Colors.Mock, Colors.Ink)
 	mockBadge.Visible = false
-	local speedFast = false
+	local speedTier = 1 -- 1X -> 2X -> 4X (ready for drop-boost scaling where 2x adds boost and 4x doubles 2x)
+	local speedBoostBonus = 0
+	local function speedMultiplier(): number
+		if speedTier == 1 then
+			return 1
+		elseif speedTier == 2 then
+			return 2 + speedBoostBonus
+		else
+			return (2 + speedBoostBonus) * 2
+		end
+	end
+	local function speedText(): string
+		local m = speedMultiplier()
+		return if m % 1 == 0 then `{m}X` else string.format("%.1fX", m)
+	end
 	local speedBox, speedFill, speedLabel = chip(hud, "SpeedToggle", 262, 2, 24, 9, "1X", Night.Select, Night.GoldHi)
 	local speedButton = Hud.button(speedBox, "Press", 0, 0, 24, 9, "")
-	speedButton.Activated:Connect(function()
-		speedFast = not speedFast
-		speedLabel.Text = if speedFast then "2X" else "1X"
-		speedFill.BackgroundColor3 = if speedFast then Night.Gold else Night.Select
-		speedLabel.TextColor3 = if speedFast then Colors.Ink else Night.GoldHi
+	speedButton.MouseEnter:Connect(function()
+		speedFill.BackgroundColor3 = Night.Gold
+		speedLabel.TextColor3 = Colors.Ink
 	end)
-	local logBox = chip(hud, "LogButton", 288, 2, 30, 9, "LOG", Colors.Panel)
+	speedButton.MouseLeave:Connect(function()
+		speedFill.BackgroundColor3 = if speedTier > 1 then Night.GoldHi else Night.Select
+		speedLabel.TextColor3 = if speedTier > 1 then Colors.Ink else Night.GoldHi
+	end)
+	speedButton.Activated:Connect(function()
+		speedTier = (speedTier % 3) + 1
+		speedLabel.Text = speedText()
+		speedFill.BackgroundColor3 = if speedTier > 1 then Night.GoldHi else Night.Select
+		speedLabel.TextColor3 = if speedTier > 1 then Colors.Ink else Night.GoldHi
+	end)
+	local logBox, logFill = chip(hud, "LogButton", 288, 2, 30, 9, "LOG", Colors.Panel)
 	local logButton = Hud.button(logBox, "Press", 0, 0, 30, 9, "")
+	logButton.MouseEnter:Connect(function() logFill.BackgroundColor3 = Night.Select end)
+	logButton.MouseLeave:Connect(function() logFill.BackgroundColor3 = Colors.Panel end)
 	-- Act fights: Retreat. The first press arms it, the second sends it.
 	local retreatBox, retreatFill, retreatLabel = chip(hud, "Retreat", RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H, "RETREAT", Colors.Panel)
 	local retreatButton = Hud.button(retreatBox, "Press", 0, 0, RETREAT_W, RETREAT_H, "")
+	retreatButton.MouseEnter:Connect(function()
+		if retreatBox.Visible then retreatFill.BackgroundColor3 = Night.Select end
+	end)
+	retreatButton.MouseLeave:Connect(function()
+		if retreatBox.Visible then retreatFill.BackgroundColor3 = if retreatArmed > os.clock() then Colors.Heavy else Colors.Panel end
+	end)
 	retreatBox.Visible = false
 	local retreatArmed = 0
 	local _ = stageBox
@@ -484,7 +514,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		defLabel.TextColor3 = Night.GoldHi
 		defCursor.Position = Hud.offset(0, -1)
 		defBox.Visible = true
-		local duration = if speedFast then 0.45 else 0.65
+		local duration = 0.65 / math.min(2, speedMultiplier())
 		local t0 = os.clock()
 		defConn = RunService.RenderStepped:Connect(function()
 			if not defActive then return end
@@ -555,6 +585,18 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local label = Hud.label(fill, "Text", 1, 0, 58, 7, "", Colors.Text)
 		local extra = Hud.label(fill, "Extra", 40, 0, 20, 7, "", Colors.TextDim, Enum.TextXAlignment.Right)
 		local button = Hud.button(outline, "Press", 0, 0, MENU_W - 4, 9, "")
+		button.MouseEnter:Connect(function()
+			if menu ~= entry then
+				fill.BackgroundColor3 = Color3.fromHex("#291c4f")
+				outline.BackgroundColor3 = Night.Gold
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if menu ~= entry then
+				fill.BackgroundColor3 = Night.Dock
+				outline.BackgroundColor3 = Night.Dock
+			end
+		end)
 		menuViews[entry] = { fill = fill, label = label, extra = extra, button = button }
 	end
 	local qteModeLabel = Hud.label(menuFill, "QteMode", 2, 45, 60, 7, "QTE: MANUAL", Colors.TextDim)
@@ -1478,7 +1520,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			local outline = chip(turnBarFill, `Turn{index}`, startX, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, actorId), fillCol, textCol)
 			outline.BackgroundColor3 = if isActive then Night.Gold else Night.Dock
 			if shifted then
-				TweenService:Create(outline, TweenInfo.new(0.20 / speedMultiplier, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				TweenService:Create(outline, TweenInfo.new(0.20 / speedMultiplier(), Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 					Position = Hud.offset(x, 1),
 				}):Play()
 			end
@@ -2516,7 +2558,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			local dx = if actor.team == "Enemy" then -14 else 14
 			schedule(delay, function()
 				if not view.sprite.Parent then return end
-				local step = if speedFast then 0.06 else 0.10
+				local step = 0.10 / speedMultiplier()
 				local fwd = TweenService:Create(view.sprite, TweenInfo.new(step, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(dx, 0) })
 				fwd.Completed:Once(function()
 					if view.sprite.Parent then
@@ -2527,7 +2569,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			end)
 		end
 
-		local beatSeconds = if speedFast then 0.20 else TURN_BEAT_SECONDS
+		local beatSeconds = TURN_BEAT_SECONDS / speedMultiplier()
 		local beat = 0
 		local lastActor: string? = nil
 		local acted: { [string]: boolean } = {}

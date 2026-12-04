@@ -233,8 +233,10 @@ function ActBattle.new(
 			key: string, name: string, hp: number, heavy: string, multiplier: number,
 			tier: Combat.EnemyTier?, silhouette: boolean?, jab: string?
 		): Battle.ActOpponent
+			-- Strip "/ <StandName>" suffix from doc labels (e.g. "Enya / Justice" -> "Enya").
+			local cleanName = string.match(name, "^(.-)%s*/") or name
 			return {
-				id = key, label = name, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
+				id = key, label = cleanName, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
 				jabPower = 8 + 2 * act, heavyPower = math.floor((14 + 3 * act) * multiplier),
 				enemyTier = tier, silhouette = silhouette,
 			}
