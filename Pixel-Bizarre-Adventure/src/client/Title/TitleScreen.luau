@@ -646,6 +646,42 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		tween:Play()
 	end
 
+	local menuScale = Instance.new("UIScale")
+	menuScale.Name = "MenuScale"
+	menuScale.Parent = menuLayer
+	local menuFadeToken = 0
+	local function setMenuVisible(visible: boolean)
+		menuFadeToken += 1
+		local token = menuFadeToken
+		local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if visible then
+			menuLayer.Visible = true
+			menuScale.Scale = 0.92
+			TweenService:Create(menuScale, info, { Scale = 1 }):Play()
+			for _, desc in menuLayer:GetDescendants() do
+				if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+					TweenService:Create(desc, info, { ImageTransparency = 0 }):Play()
+				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					TweenService:Create(desc, info, { TextTransparency = 0 }):Play()
+				end
+			end
+		else
+			TweenService:Create(menuScale, info, { Scale = 0.92 }):Play()
+			for _, desc in menuLayer:GetDescendants() do
+				if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+					TweenService:Create(desc, info, { ImageTransparency = 1 }):Play()
+				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					TweenService:Create(desc, info, { TextTransparency = 1 }):Play()
+				end
+			end
+			task.delay(0.21, function()
+				if menuFadeToken == token then
+					menuLayer.Visible = false
+				end
+			end)
+		end
+	end
+
 	local openSlots: () -> ()
 	local function openMenu()
 		local old = page
@@ -655,7 +691,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		page = nil
 		pageKind = "Menu"
 		setShade(false)
-		menuLayer.Visible = true
+		setMenuVisible(true)
 		highlight(selected)
 	end
 
@@ -691,7 +727,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		pageKind = "Slots"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = SlotSelect.new(canvas, slots, {
 			play = finish,
 			create = openCreator,
@@ -707,7 +743,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		pageKind = "Servers"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = ServerSelect.new(canvas, { back = openMenu, toast = toast })
 	end
 
@@ -718,7 +754,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		pageKind = "Settings"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = SettingsScreen.new(canvas, { back = openMenu, toast = toast })
 	end
 
@@ -793,23 +829,14 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			end
 			local x, y = TitleScreen.logoOffset(elapsed)
 			logo.bizarre.Visible = x ~= nil
-			-- Smooth sampling while it moves (sharp pixels at fractional
-			-- positions shimmer), crisp pixels again once it has landed.
-			local moving = x ~= nil and (x ~= 0 or y ~= 0)
-			if moving ~= logoMoving then
-				logoMoving = moving
-				local mode = if moving then Enum.ResamplerMode.Default else Enum.ResamplerMode.Pixelated
-				for _, item in logo.bizarre:GetDescendants() do
-					if item:IsA("ImageLabel") then
-						item.ResampleMode = mode
-					end
-				end
-			end
+			-- Keep Pixelated resampling at all times (never blur to Default during flight).
 			if x then
-				-- By Scale: an Offset is whole canvas pixels (about 3 screen
-				-- pixels each), which made the flight step and stutter.
-				local holder = logo.holder.Size
-				logo.bizarre.Position = UDim2.fromScale((logo.left + x) / holder.X.Offset, (logo.top + y) / holder.Y.Offset)
+				if x == 0 and y == 0 then
+					logo.bizarre.Position = UDim2.fromOffset(logo.left, logo.top)
+				else
+					local holder = logo.holder.Size
+					logo.bizarre.Position = UDim2.fromScale((logo.left + x) / holder.X.Offset, (logo.top + y) / holder.Y.Offset)
+				end
 			end
 			local star = logo.star
 			if star then

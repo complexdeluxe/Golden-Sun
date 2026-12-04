@@ -78,7 +78,7 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 		if battle.outcome ~= "InProgress" then break end
 		local actorId = assert(battle.activeActorId)
 		local targetId = actorId
-		for _, actor in battle.actors do if actor.team == "Enemy" then targetId = actor.id end end
+		for _, actor in battle.actors do if actor.team == "Enemy" and actor.hp > 0 then targetId = actor.id end end
 		local reply = session.battle(userId, { kind = "Primary", request = {
 			battleId = battleId, expectedRevision = battle.revision, actorId = actorId,
 			slot = "Primary", moveId = "BasicStrike", targetId = targetId,
@@ -97,7 +97,9 @@ local view = campaign(STAND)
 assert(#assert(view.parts) == 5)
 assert(partState(view, 3).state == "Available" and partState(view, 3).act == 1)
 assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Dungeon 3")
-assert(partState(view, 2).requirement == "Complete Part 1 Dungeon 3")
+assert(partState(view, 2).requirement == "Complete Part 3 Dungeon 3")
+assert(partState(view, 4).requirement == "Complete Part 3 Dungeon 3")
+assert(partState(view, 5).requirement == "Complete Part 2 & Part 4 Dungeon 3")
 assert(view.focusPart == 3)
 
 -- Old saves without party or stats decode, and the party starts empty.
@@ -165,7 +167,8 @@ for _, id in { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" } do a
 now += 1
 view = campaign(STAND)
 assert(partState(view, 1).state == "Available" and partState(view, 3).state == "Available")
-assert(partState(view, 2).state == "Locked")
+assert(partState(view, 2).state == "Available" and partState(view, 4).state == "Available")
+assert(partState(view, 5).state == "Locked")
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 1 }))
 assert(view.scene.kind == "ActMap" and view.scene.map.act == 2 and view.scene.map.part == 1)
 -- The pick sticks across Hub trips while that Part is unfinished.
@@ -182,7 +185,7 @@ assert(view.focusPart == 3)
 local HAMON = 2
 seed(HAMON, "Part1_Hamon")
 local hamon = campaign(HAMON)
-assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 2 Dungeon 3")
+assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 1 Dungeon 3")
 hamon = ok(submit(HAMON, hamon, { kind = "SetParty", companionIds = { "danny" } }))
 hamon = ok(submit(HAMON, hamon, { kind = "OpenPart", part = 1 }))
 for _ = 1, 3 do

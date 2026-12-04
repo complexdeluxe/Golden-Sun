@@ -31,16 +31,17 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local subtitle = PixelUi.label(banner, "Sub", 0, 14, 278, 9, "", Colors.TextDim, Enum.TextXAlignment.Center)
 
 	-- Rewards (left half when a recruit card shows, centred otherwise).
-	local rewards = PixelUi.frame(frame, "Rewards", 20, 52, 140, 96)
-	PixelUi.label(rewards, "Title", 0, 0, 140, 9, "REWARDS", Palette.Gold)
-	local yenLine = PixelUi.label(rewards, "Yen", 0, 12, 140, 9, "", Palette.Yen)
-	local levelLine = PixelUi.label(rewards, "Levels", 0, 22, 140, 9, "", Colors.Active)
-	local itemsTitle = PixelUi.label(rewards, "ItemsTitle", 0, 34, 140, 9, "ITEMS", Colors.TextDim)
+	local _, rewards = PixelUi.box(frame, "Rewards", 20, 50, 144, 100, Palette.PurpleDark)
+	PixelUi.label(rewards, "Title", 4, 2, 136, 9, "BATTLE SUMMARY & LOOT", Palette.Gold)
+	local yenLine = PixelUi.label(rewards, "Yen", 4, 14, 136, 9, "", Palette.Yen)
+	local levelLine = PixelUi.label(rewards, "Levels", 4, 24, 136, 9, "", Colors.Active)
+	local statsLine = PixelUi.label(rewards, "Stats", 4, 34, 136, 9, "", Colors.TextDim)
+	local itemsTitle = PixelUi.label(rewards, "ItemsTitle", 4, 45, 136, 9, "DROPPED ITEMS", Palette.Gold)
 	local itemTiles: { CampaignUi.Tile } = {}
 	for i = 1, ITEM_TILES do
-		itemTiles[i] = CampaignUi.tile(rewards, `Item{i}`, (i - 1) * 34, 44, 32, "")
+		itemTiles[i] = CampaignUi.tile(rewards, `Item{i}`, 4 + (i - 1) * 34, 55, 32, "")
 	end
-	local totals = PixelUi.label(rewards, "Totals", 0, 82, 140, 9, "", Colors.Text)
+	local totals = PixelUi.label(rewards, "Totals", 4, 89, 136, 9, "", Colors.Text)
 
 	-- Recruit card, in the Bag and Party window style on a 640 x 360 layer.
 	local hiRes = PixelUi.frame(frame, "RecruitLayer", 0, 0, 640, 360)
@@ -88,8 +89,12 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			levelLine.Text = if result.mode == "Replay" then "NO LEVELS ON REPLAY" else "NO LEVELS"
 			levelLine.TextColor3 = Colors.TextDim
 		end
+		local stats = current.stats
+		statsLine.Text = if stats
+			then `HP {stats.fight.maxHp}  POW {stats.fight.power}  DEF {stats.fight.defense}  SPD {stats.fight.speed}`
+			else `ORIGIN: {string.upper(character.origin or "NONE")}`
 		local items = result.rewards.items
-		itemsTitle.Text = if #items > 0 then "ITEMS" else "ITEMS: NONE"
+		itemsTitle.Text = if #items > 0 then `DROPPED ITEMS ({#items})` else "DROPPED ITEMS: NONE"
 		for i, tile in itemTiles do
 			local reward = items[i]
 			tile.outline.Visible = reward ~= nil
@@ -97,12 +102,15 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				tile.set(reward.item.iconKey, reward.item.label, `x{reward.quantity}`)
 			end
 		end
-		totals.Text = `NOW LV {character.level}  -  {character.yen} YEN`
+		totals.Text = `NOW LV {character.level}  ·  {character.yen} YEN`
 
 		local companion = current.companion
 		local offered = companion.state == "Offered"
 		recruitCard.frame.Visible = companion.state ~= "Locked"
-		rewards.Position = UDim2.fromOffset(if recruitCard.frame.Visible then 20 else 90, 52)
+		local rewardsBox = rewards.Parent
+		if rewardsBox and rewardsBox:IsA("Frame") then
+			rewardsBox.Position = UDim2.fromOffset(if recruitCard.frame.Visible then 20 else 88, 50)
+		end
 		if companion.state ~= "Locked" then
 			recruitCard.set({
 				companionId = companion.companionId, label = companion.label,

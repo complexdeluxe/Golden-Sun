@@ -31,6 +31,7 @@ local Screen = require(script.Parent.Screen)
 local TutorialFlow = require(script.Parent.TutorialFlow)
 local CreatorScreen = require(script.Parent.CreatorScreen)
 local HubScreen = require(script.Parent.HubScreen)
+local AdminPanel = require(script.Parent.AdminPanel)
 local ActMapScreen = require(script.Parent.ActMapScreen)
 local EncounterScreen = require(script.Parent.EncounterScreen)
 local ResultsScreen = require(script.Parent.ResultsScreen)
@@ -409,6 +410,8 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 			setBusy(false)
 		end,
 	}
+
+	AdminPanel.mount(root, actions)
 
 	connection.onSnapshotChanged(function(incoming)
 		accept(incoming, true)

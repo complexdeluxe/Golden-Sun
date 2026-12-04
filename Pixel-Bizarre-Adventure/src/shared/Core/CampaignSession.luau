@@ -79,14 +79,14 @@ local function chooseAct(profile: Profile.Profile, selected: number?): number
 	local first = profile.actOne.clears
 	-- A Part the player picked opens even when it is finished, so cleared
 	-- Parts can be replayed.
-	if selected and Progression.unlocked(profile.progression, first, selected) then
+	if selected and Progression.unlocked(profile.progression, first, selected, profile.origin) then
 		return selected
 	end
 	local current = Progression.currentAct(profile.progression, first)
 	for act = 1, current do
 		if not partFinished(profile, act) then return act end
 	end
-	return if selected and Progression.unlocked(profile.progression, first, selected) then selected else current
+	return if selected and Progression.unlocked(profile.progression, first, selected, profile.origin) then selected else current
 end
 
 local function routeMap(profile: Profile.Profile, origin: Save.Origin, act: number): Hub.Scene
@@ -117,7 +117,7 @@ local function partsView(profile: Profile.Profile, origin: Save.Origin?, fullRou
 	local views: { Hub.PartView } = {}
 	for _, part in Campaign.Parts do
 		local act = if origin then Progression.actForPart(origin, part.storyPart) else nil
-		local open = act ~= nil and Progression.unlocked(profile.progression, profile.actOne.clears, act)
+		local open = act ~= nil and Progression.unlocked(profile.progression, profile.actOne.clears, act, origin)
 			and (fullRoute or act == 1)
 		local clears = if act then clearsFor(profile, act) else {}
 		local cleared = 0
@@ -509,7 +509,7 @@ local function new(
 				local part = request.part
 				local act = if origin and type(part) == "number" then Progression.actForPart(origin, part) else nil
 				local profile = state.record.profile
-				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act)
+				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act, profile.origin)
 					or (not state.fullRoute and act ~= 1) then
 					return reject("NodeLocked", "That Part is still locked.", state)
 				end
@@ -707,10 +707,58 @@ local function new(
 			and state.destination == "Hub" and scene(state).kind == "Hub"
 	end
 
+	local function devAdmin(userId: number, command: string, value: unknown): Remote.CampaignResponse
+		local state = sessions[userId]
+		if not state then return reject("NotReady", "Open the campaign first.", nil) end
+		local profile = table.clone(state.record.profile)
+		if command == "UnlockAll" then
+			local allNodes: { [string]: boolean } = {
+				F1 = true, F2 = true, D1 = true, F3 = true, F4 = true,
+				D2 = true, F5 = true, F6 = true, F7 = true, D3 = true,
+			}
+			local actOne = table.clone(profile.actOne)
+			actOne.clears = table.clone(allNodes)
+			profile.actOne = actOne
+			local prog = table.clone(profile.progression)
+			local clears: { [number]: { [string]: boolean } } = {}
+			for act = 1, 5 do
+				clears[act] = table.clone(allNodes)
+			end
+			prog.clears = clears
+			profile.progression = prog
+		elseif command == "SetLevel" then
+			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 99) else 10
+			profile.level = lv
+		elseif command == "AddYen" then
+			local amount = if type(value) == "number" then math.floor(value) else 1000
+			profile.yen = math.max(0, profile.yen + amount)
+		elseif command == "JumpPart" then
+			local part = if type(value) == "number" then math.clamp(math.floor(value), 1, 5) else 1
+			local origin = state.record.tutorial.origin or "Joestar"
+			local act = Progression.actForPart(origin, part) or 1
+			state.selectedAct = act
+			state.destination = "ActMap"
+			state.fight = nil
+			state.revision += 1
+			return { ok = true, snapshot = snapshot(state) }
+		else
+			return reject("InvalidRequest", "Unknown admin command.", state)
+		end
+		local saved, code, newer = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
+		if not saved then
+			if newer then replaceRecord(state, newer) end
+			return reject(code, "Could not save admin change.", state)
+		end
+		replaceRecord(state, saved)
+		state.revision += 1
+		return { ok = true, snapshot = snapshot(state) }
+	end
+
 	return table.freeze({
 		get = get, submit = submit, renew = renew, close = close,
 		isSafeHub = isSafeHub, onboarding = onboarding,
 		battle = battle, nextCheck = nextCheck, expireChecks = expireChecks,
+		devAdmin = devAdmin,
 	})
 end
 

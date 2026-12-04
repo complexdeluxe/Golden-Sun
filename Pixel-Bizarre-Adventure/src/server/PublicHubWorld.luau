@@ -1,7 +1,22 @@
 --!strict
 
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local Layout = require("@game/ReplicatedStorage/Shared/Data/PublicHubLayout")
+
+local PLAYER_GROUP = "PBA_Players"
+pcall(function()
+	PhysicsService:RegisterCollisionGroup(PLAYER_GROUP)
+	PhysicsService:CollisionGroupSetCollidable(PLAYER_GROUP, PLAYER_GROUP, false)
+end)
+
+local function ghostCollisions(character: Model)
+	for _, part in character:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.CollisionGroup = PLAYER_GROUP
+		end
+	end
+end
 
 local SCALE = Layout.StudsPerPixel
 local JUMPING = Enum.HumanoidStateType.Jumping
@@ -83,6 +98,11 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
 		local function move(root: Instance?)
 			if not root or not root:IsA("BasePart") or player.Character ~= character or presence[player] ~= atHub then return end
 			setJumping(character, atHub)
+			ghostCollisions(character)
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				humanoid.WalkSpeed = if atHub then 16 else 0
+			end
 			root.Anchored = not atHub
 			character:PivotTo(if atHub then spawnAt else STAGING)
 			root.AssemblyLinearVelocity = Vector3.zero

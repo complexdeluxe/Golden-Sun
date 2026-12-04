@@ -56,6 +56,20 @@ local function theme(item: Instance): { RBXScriptConnection }
 	end
 	local function visit(descendant: Instance)
 		if not descendant:IsA("GuiObject") then return end
+		-- Flatten hosted legacy screen's duplicate TopBar title so it reads as a clean
+		-- balance strip inside the single WindowKit frame rather than a nested window.
+		if descendant.Name == "TopBar" and descendant:IsA("Frame") then
+			descendant.BackgroundTransparency = 1
+			local dupTitle = descendant:FindFirstChild("Title")
+			if dupTitle and dupTitle:IsA("TextLabel") then
+				dupTitle.Visible = false
+			end
+			local edge = descendant:FindFirstChild("Edge")
+			if edge and edge:IsA("Frame") then
+				edge.BackgroundColor3 = New.Divider
+			end
+			return
+		end
 		swap(descendant, "BackgroundColor3", FILLS)
 		if descendant:IsA("TextLabel") or descendant:IsA("TextButton") or descendant:IsA("TextBox") then
 			swap(descendant, "TextColor3", TEXTS)
@@ -79,9 +93,12 @@ local StationWindow = {}
 
 function StationWindow.open(layer: Frame, name: string, title: string, onClose: () -> ()): Host
 	local window = WindowKit.window(layer, name, title, onClose)
-	local bodyW, bodyH = WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y
+	local bodyW, bodyH = WindowKit.WINDOW_W - 8, WindowKit.WINDOW_H - WindowKit.BODY_Y - 6
 	local scale = math.min(bodyW / 320, bodyH / 180)
-	local holder = PixelUi.frame(window.body, "Station", math.floor((bodyW - 320 * scale) / 2), math.floor((bodyH - 180 * scale) / 2), 320, 180)
+	local holder = PixelUi.frame(window.body, "Station",
+		4 + math.floor((bodyW - 320 * scale) / 2),
+		2 + math.floor((bodyH - 180 * scale) / 2),
+		320, 180)
 	holder.ClipsDescendants = true
 	local fit = Instance.new("UIScale")
 	fit.Scale = scale

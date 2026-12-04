@@ -203,8 +203,9 @@ export type Window = {
 -- close button or the veil outside the window is pressed.
 function WindowKit.window(layer: Frame, name: string, title: string, onClose: () -> ()): Window
 	local veil = PixelUi.frame(layer, name, 0, 0, WindowKit.W, WindowKit.H, Colors.Veil)
-	veil.BackgroundTransparency = 0.68
+	veil.BackgroundTransparency = 1
 	veil.Active = true
+	TweenService:Create(veil, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.68 }):Play()
 	local outside = PixelUi.button(veil, "Outside", 0, 0, WindowKit.W, WindowKit.H, "")
 	outside.Activated:Connect(onClose)
 
@@ -213,9 +214,9 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
 	holder.Active = true
 	local pop = Instance.new("UIScale")
-	pop.Scale = 0.94
+	pop.Scale = 0.5
 	pop.Parent = holder
-	TweenService:Create(pop, TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	TweenService:Create(pop, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 
 	local panel = MenuKit.panel(holder, "Panel", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, title)
 	-- Clicks inside the window must not reach the veil behind it.
@@ -347,6 +348,7 @@ export type Portrait = {
 	frame: Frame,
 	-- A 320 x 180 stage image; the frame shows a 1:1 crop of its lower middle.
 	setStage: (assetId: string?) -> (),
+	setScrolling: (enabled: boolean) -> (),
 	setPlayer: (appearance: AppearanceTypes.Appearance?, sprites: AppearanceTypes.AppearanceSprites?) -> (),
 	setSprite: (spriteKey: string?) -> (),
 }
@@ -362,11 +364,42 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 	stroke.Thickness = 2
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Parent = frame
-	local stage = PixelUi.image(frame, "Stage", 0, 0, w, h, "")
-	stage.Visible = false
-	-- Show the stage at 1:1 art pixels: a (w/2) x (h/2) crop, centred, from the bottom.
-	stage.ImageRectSize = Vector2.new(w // 2, h // 2)
-	stage.ImageRectOffset = Vector2.new(160 - w // 4, math.max(0, 180 - h // 2 - 8))
+	-- Two side-by-side stage strips for seamless infinite horizontal panning when scrolling is enabled.
+	local tileW = math.max(w, math.round(h * (320 / 180)))
+	local stageA = PixelUi.image(frame, "StageA", 0, 0, tileW, h, "")
+	stageA.Visible = false
+	stageA.ScaleType = Enum.ScaleType.Stretch
+	local stageB = PixelUi.image(frame, "StageB", tileW, 0, tileW, h, "")
+	stageB.Visible = false
+	stageB.ScaleType = Enum.ScaleType.Stretch
+	local scrolling = false
+	local scrollConn: RBXScriptConnection? = nil
+	local scrollX = 0
+	local function stopScroll()
+		if scrollConn then
+			scrollConn:Disconnect()
+			scrollConn = nil
+		end
+	end
+	local function applyStaticLayout()
+		stageA.Size = UDim2.fromOffset(w, h)
+		stageA.Position = UDim2.fromOffset(0, 0)
+		stageA.ImageRectSize = Vector2.new(w // 2, h // 2)
+		stageA.ImageRectOffset = Vector2.new(160 - w // 4, math.max(0, 180 - h // 2 - 8))
+		stageB.Visible = false
+	end
+	local function applyScrollLayout()
+		stageA.Size = UDim2.fromOffset(tileW, h)
+		stageA.ImageRectSize = Vector2.new(0, 0)
+		stageA.ImageRectOffset = Vector2.new(0, 0)
+		stageB.Size = UDim2.fromOffset(tileW, h)
+		stageB.ImageRectSize = Vector2.new(0, 0)
+		stageB.ImageRectOffset = Vector2.new(0, 0)
+		stageA.Position = UDim2.fromOffset(math.floor(-scrollX), 0)
+		stageB.Position = UDim2.fromOffset(math.floor(-scrollX) + tileW, 0)
+	end
+	applyStaticLayout()
+	frame.Destroying:Connect(stopScroll)
 	local shade = PixelUi.frame(frame, "Shade", 0, h - 34, w, 34, Colors.Ink)
 	shade.BackgroundTransparency = 0.65
 	-- 96 x 96 art canvas at 2x, feet (row 88) on the floor line.
@@ -383,8 +416,29 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 	return {
 		frame = frame,
 		setStage = function(assetId: string?)
-			stage.Image = assetId or ""
-			stage.Visible = assetId ~= nil
+			local id = assetId or ""
+			stageA.Image = id
+			stageB.Image = id
+			local has = assetId ~= nil and id ~= ""
+			stageA.Visible = has
+			stageB.Visible = has and scrolling
+		end,
+		setScrolling = function(enabled: boolean)
+			if scrolling == enabled then return end
+			scrolling = enabled
+			stopScroll()
+			if enabled then
+				applyScrollLayout()
+				stageB.Visible = stageA.Visible
+				scrollConn = game:GetService("RunService").RenderStepped:Connect(function(dt: number)
+					scrollX = (scrollX + dt * 16) % tileW
+					stageA.Position = UDim2.fromOffset(math.floor(-scrollX), 0)
+					stageB.Position = UDim2.fromOffset(math.floor(-scrollX) + tileW, 0)
+				end)
+			else
+				scrollX = 0
+				applyStaticLayout()
+			end
 		end,
 		setPlayer = function(appearance: AppearanceTypes.Appearance?, sprites: AppearanceTypes.AppearanceSprites?)
 			clear()

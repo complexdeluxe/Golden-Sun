@@ -71,9 +71,11 @@ type TacticMode = CombatTypes.TacticMode
 type Legality = CombatTypes.ActionLegality
 
 local Colors = PixelUi.Colors
--- Text and chrome go on the 640 x 360 HUD overlay. Layout numbers below stay in
--- 320 x 180 world pixels; Hud doubles them and keeps borders at 1 overlay px.
-local Hud = PixelUi.grid(PixelUi.HUD_SCALE, PixelUi.HUD_TEXT_SIZE)
+-- Text and chrome go on the 640 x 360 HUD overlay at crisp compact sizes
+-- (matching Pixel Lineage proportions so 4 enemies + 3 party have breathing room).
+local HUD_TEXT = 10
+local HUD_TITLE = 11
+local Hud = PixelUi.grid(PixelUi.HUD_SCALE, HUD_TEXT)
 local Night = {
 	Sky = Color3.fromHex("#10132a"),
 	SkyLow = Color3.fromHex("#1b2142"),
@@ -162,36 +164,36 @@ type FighterView = {
 
 type Row = { box: Frame, fill: Frame, cells: { TextLabel }, button: TextButton }
 
--- Arena and dock.
-local ARENA_H = 126
+-- Arena and dock (compact proportions so 4 enemies + 3 party fit cleanly).
+local ARENA_H = 132
 local GROUND_Y = 108
-local DOCK_Y = 127
+local DOCK_Y = 133
 local DOCK_H = PixelUi.NATIVE_HEIGHT - DOCK_Y
-local FEET_Y = 116
-local PLATE_W = 50
-local MINIBOSS_PLATE_W = 58
+local FEET_Y = 122
+local FIGHTER_SCALE = 0.84
+local PLATE_W = 42
+local MINIBOSS_PLATE_W = 48
 -- Player 1 stands center-left; Companion 1 and 2 stand behind with subtle depth stagger.
-local PARTY_SLOTS: { { number } } = { { 72, 0 }, { 24, 4 }, { -10, 0 } }
+local PARTY_SLOTS: { { number } } = { { 74, 0 }, { 34, 4 }, { -2, 0 } }
 -- Enemy canvases by how many foes the wave has (center-right outward, staggered).
 local ENEMY_SLOTS: { [number]: { { number } } } = {
-	[1] = { { 160, 0 } },
-	[2] = { { 148, 0 }, { 206, 4 } },
-	[3] = { { 134, 0 }, { 184, 4 }, { 230, 0 } },
-	[4] = { { 126, 0 }, { 164, 4 }, { 202, 0 }, { 236, 4 } },
+	[1] = { { 166, 0 } },
+	[2] = { { 150, 0 }, { 198, 4 } },
+	[3] = { { 138, 0 }, { 180, 4 }, { 222, 0 } },
+	[4] = { { 130, 0 }, { 164, 4 }, { 198, 0 }, { 232, 4 } },
 }
 local FULL_LOG_LINES = 11
--- Top bar: Turn list top-centre; Boss bar below it for Castles; Intent below that.
-local TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H = 84, 2, 152, 11
-local BOSS_BAR_X, BOSS_BAR_Y, BOSS_BAR_W, BOSS_BAR_H = 14, 14, 292, 18
-local RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H = 278, 14, 40, 10
-local INTENT_X, INTENT_Y, INTENT_W, INTENT_H = 82, 15, 156, 19
-local INTENT_BOSS_Y = 33
+-- Top bar: compact Turn list top-centre; Boss bar below it for Castles; Intent only for major moves.
+local TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H = 92, 2, 136, 9
+local BOSS_BAR_X, BOSS_BAR_Y, BOSS_BAR_W, BOSS_BAR_H = 22, 13, 276, 15
+local RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H = 282, 12, 36, 9
+local INTENT_X, INTENT_Y, INTENT_W, INTENT_H = 90, 13, 140, 15
+local INTENT_BOSS_Y = 29
 -- Pacing between distinct actors' animations/flashes in one snapshot.
-local TURN_BEAT_SECONDS = 0.42
--- Callouts (TARGETED, GUARD...) run in one row under the feet, clear of the
--- 96 x 96 sprite's drawn pixels (feet on row 88) and above the dock (y 126).
+local TURN_BEAT_SECONDS = 0.45
+-- Callouts (TARGETED, GUARD...) run in one compact row under the feet.
 local CALLOUT_Y = FighterSprite.FEET_ROW + 1
-local CALLOUT_H = 7
+local CALLOUT_H = 6
 local CALLOUT_GAP = 2 -- overlay px between chips and between neighbours' rows
 local QTE_CHOICES: { QteInput } = { "Left", "Center", "Right" }
 
@@ -323,7 +325,7 @@ local function chip(parent: Instance, name: string, x: number, y: number, w: num
 end
 
 local function title(label: TextLabel): TextLabel
-	label.TextSize = PixelUi.HUD_TITLE_SIZE
+	label.TextSize = HUD_TITLE
 	return label
 end
 
@@ -366,13 +368,22 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	fighterHud.ClipsDescendants = true
 	fighterHud.ZIndex = 0 -- under every other HUD element, as the fighter layer was
 
-	-- Arena corners -----------------------------------------------------------------
-	local stageBox, stageFill, stageLabel = chip(hud, "StageTag", 2, 2, 72, 11, "NIGHT - TURN 1", Night.Tag)
-	local stepBox, stepFill, stepLabel = chip(hud, "SabbathStep", 2, 14, 72, 10, "", Colors.Panel)
-	local mockBadge = chip(hud, "ServerBadge", 250, 2, 34, 11, "MOCK", Colors.Mock, Colors.Ink)
+	-- Arena corners (compact, clear of top-left Roblox menu pills) -----------------
+	local stageBox, stageFill, stageLabel = chip(hud, "StageTag", 2, 2, 62, 9, "NEUTRAL - T1", Night.Tag)
+	local stepBox, stepFill, stepLabel = chip(hud, "SabbathStep", 2, 12, 62, 8, "", Colors.Panel)
+	local mockBadge = chip(hud, "ServerBadge", 232, 2, 28, 9, "MOCK", Colors.Mock, Colors.Ink)
 	mockBadge.Visible = false
-	local logBox = chip(hud, "LogButton", 286, 2, 32, 11, "LOG", Colors.Panel)
-	local logButton = Hud.button(logBox, "Press", 0, 0, 32, 11, "")
+	local speedFast = false
+	local speedBox, speedFill, speedLabel = chip(hud, "SpeedToggle", 262, 2, 24, 9, "1X", Night.Select, Night.GoldHi)
+	local speedButton = Hud.button(speedBox, "Press", 0, 0, 24, 9, "")
+	speedButton.Activated:Connect(function()
+		speedFast = not speedFast
+		speedLabel.Text = if speedFast then "2X" else "1X"
+		speedFill.BackgroundColor3 = if speedFast then Night.Gold else Night.Select
+		speedLabel.TextColor3 = if speedFast then Colors.Ink else Night.GoldHi
+	end)
+	local logBox = chip(hud, "LogButton", 288, 2, 30, 9, "LOG", Colors.Panel)
+	local logButton = Hud.button(logBox, "Press", 0, 0, 30, 9, "")
 	-- Act fights: Retreat. The first press arms it, the second sends it.
 	local retreatBox, retreatFill, retreatLabel = chip(hud, "Retreat", RETREAT_X, RETREAT_Y, RETREAT_W, RETREAT_H, "RETREAT", Colors.Panel)
 	local retreatButton = Hud.button(retreatBox, "Press", 0, 0, RETREAT_W, RETREAT_H, "")
@@ -380,6 +391,25 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local retreatArmed = 0
 	local _ = stageBox
 	local _ = stepBox
+
+	-- Compact Enemy Stat Inspect Popup (click an enemy's plate to inspect) ----------
+	local inspectBox, inspectFill = Hud.box(hud, "InspectBox", 96, 36, 128, 56, Night.Dock)
+	inspectBox.BackgroundColor3 = Night.Gold
+	inspectBox.ZIndex = 9
+	inspectBox.Visible = false
+	local inspectTitle = Hud.label(inspectFill, "Title", 3, 2, 100, 8, "", Night.GoldHi)
+	local inspectCloseBox = chip(inspectFill, "Close", 112, 1, 12, 8, "X", Colors.Heavy)
+	local inspectClose = Hud.button(inspectCloseBox, "Press", 0, 0, 12, 8, "")
+	local inspectStats = Hud.label(inspectFill, "Stats", 3, 12, 120, 40, "", Colors.Text)
+	inspectStats.TextWrapped = true
+	inspectStats.TextYAlignment = Enum.TextYAlignment.Top
+	inspectClose.Activated:Connect(function() inspectBox.Visible = false end)
+
+	-- Hover tooltip strip for status effects ----------------------------------------
+	local tipBox, _tipFill, tipLabel = chip(hud, "StatusTip", 60, 122, 200, 9, "", Night.Dock, Night.GoldHi)
+	tipBox.BackgroundColor3 = Night.Gold
+	tipBox.ZIndex = 9
+	tipBox.Visible = false
 
 	-- Top-centre turn order bar -----------------------------------------------------
 	local turnBar, turnBarFill = Hud.box(hud, "TurnQueue", TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H, Night.Dock)
@@ -392,32 +422,31 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	bossBar.BackgroundColor3 = Night.Gold
 	bossBar.ZIndex = 3
 	bossBar.Visible = false
-	local bossPortrait, bossPortraitFill = Hud.box(bossBarFill, "Portrait", 1, 1, 14, 14, Night.Banner)
+	local bossPortrait, bossPortraitFill = Hud.box(bossBarFill, "Portrait", 1, 1, 12, 11, Night.Banner)
 	bossPortrait.BackgroundColor3 = Night.Gold
-	local bossIconLabel = Hud.label(bossPortraitFill, "Icon", 0, 0, 12, 12, "!", Night.GoldHi, Enum.TextXAlignment.Center)
-	local bossPhaseLabel = Hud.label(bossBarFill, "Phase", 17, 0, 42, 7, "PHASE 1/2", Night.Gold)
-	local bossNameLabel = Hud.label(bossBarFill, "Name", 58, 0, 174, 7, "", Night.GoldHi, Enum.TextXAlignment.Center)
-	local bossHpLabel = Hud.label(bossBarFill, "Hp", 232, 0, 56, 7, "", Colors.Text, Enum.TextXAlignment.Right)
-	local bossHpOuter, setBossHp = Hud.bar(bossBarFill, "HpBar", 17, 8, 271, 7, Night.BossHp, Night.BossHpBack)
+	local bossIconLabel = Hud.label(bossPortraitFill, "Icon", 0, 0, 10, 9, "!", Night.GoldHi, Enum.TextXAlignment.Center)
+	local bossPhaseLabel = Hud.label(bossBarFill, "Phase", 15, 0, 40, 6, "PHASE 1/2", Night.Gold)
+	local bossNameLabel = Hud.label(bossBarFill, "Name", 56, 0, 162, 6, "", Night.GoldHi, Enum.TextXAlignment.Center)
+	local bossHpLabel = Hud.label(bossBarFill, "Hp", 218, 0, 54, 6, "", Colors.Text, Enum.TextXAlignment.Right)
+	local bossHpOuter, setBossHp = Hud.bar(bossBarFill, "HpBar", 15, 7, 257, 5, Night.BossHp, Night.BossHpBack)
 	bossHpOuter.BackgroundColor3 = Night.Gold
-	-- Subtle pixel segments + bright gold phase notch across the boss bar.
 	for seg = 1, 15 do
-		local tick = Hud.frame(bossHpOuter, `Seg{seg}`, math.round(271 * seg / 16), 1, 1, 5, Night.Dock)
+		local tick = Hud.frame(bossHpOuter, `Seg{seg}`, math.round(257 * seg / 16), 1, 1, 3, Night.Dock)
 		tick.BackgroundTransparency = 0.55
 		tick.ZIndex = 2
 	end
-	local bossPhaseNotch = Hud.frame(bossHpOuter, "PhaseNotch", math.round(271 * 0.5), 0, 2, 7, Night.GoldHi)
+	local bossPhaseNotch = Hud.frame(bossHpOuter, "PhaseNotch", math.round(257 * 0.5), 0, 2, 5, Night.GoldHi)
 	bossPhaseNotch.ZIndex = 3
 
-	-- One intent banner, top centre, gold trim ---------------------------------------
+	-- Major Boss / Heavy Intent banner (hidden for ordinary basic attacks!) ---------
 	local intentBox, intentFill = Hud.box(hud, "SabbathIntent", INTENT_X, INTENT_Y, INTENT_W, INTENT_H, Night.Banner)
 	intentBox.BackgroundColor3 = Night.Gold
-	local intentIcon = chip(intentFill, "Icon", 2, 2, 13, 13, "!", Colors.Heavy)
-	local intentLine1 = Hud.label(intentFill, "Move", 17, 0, 136, 9, "", Colors.Victory)
-	local intentLine2 = Hud.label(intentFill, "Detail", 17, 8, 136, 9, "", Colors.Text)
+	local intentIcon = chip(intentFill, "Icon", 2, 1, 10, 11, "!", Colors.Heavy)
+	local intentLine1 = Hud.label(intentFill, "Move", 14, 0, 122, 7, "", Colors.Victory)
+	local intentLine2 = Hud.label(intentFill, "Detail", 14, 6, 122, 7, "", Colors.Text)
 	local _ = intentIcon
 	intentBox.Visible = false
-	local fadeBox, _fadeFill, fadeLabel = chip(hud, "FadeBadge", 150, 35, 76, 10, "", Night.Shadow)
+	local fadeBox, _fadeFill, fadeLabel = chip(hud, "FadeBadge", 150, 31, 72, 8, "", Night.Shadow)
 	fadeBox.Visible = false
 
 	-- Dock -------------------------------------------------------------------------
@@ -558,8 +587,13 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local button = Hud.button(box, "Press", 0, 0, 29, 9, "")
 		tacticButtons[mode] = { fill = fill, label = label, button = button }
 	end
-	local redirectBox, redirectFill, redirectLabel = chip(partyBody, "Redirect", 1, 33, 88, 9, "SEC: REDIRECT 1/1", Night.Select)
-	local redirectButton = Hud.button(redirectBox, "Press", 0, 0, 88, 9, "")
+	local partySwapped = false
+	local redirectBox, redirectFill, redirectLabel = chip(partyBody, "Redirect", 1, 31, 60, 8, "REDIRECT", Night.Select)
+	local redirectButton = Hud.button(redirectBox, "Press", 0, 0, 60, 8, "")
+	local swapBox, swapFill, swapLabel = chip(partyBody, "SwapRank", 63, 31, 26, 8, "SWAP", Night.Select, Night.GoldHi)
+	local swapButton = Hud.button(swapBox, "Press", 0, 0, 26, 8, "")
+	local _ = swapFill
+	local _ = swapLabel
 
 	-- QTE, dead centre of the arena -------------------------------------------------
 	local qtePanel, qteFill = Hud.box(hud, "Qte", 60, 30, 200, 84, Colors.Panel)
@@ -873,6 +907,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local isMiniboss = actor.enemyTier == "Miniboss"
 		local plateW = if isMiniboss then MINIBOSS_PLATE_W else PLATE_W
 		local holder = PixelUi.frame(fighterLayer, actor.id, 0, FEET_Y - FighterSprite.FEET_ROW, 96, 96)
+		local fighterScale = Instance.new("UIScale")
+		fighterScale.Scale = FIGHTER_SCALE
+		fighterScale.Parent = holder
 		local shadow = BattleGround.shadow(holder, FighterSprite.FEET_ROW, isBoss or isMiniboss)
 		local aura = PixelUi.frame(holder, "FireAura", 30, 24, 36, 66, Night.Fire)
 		aura.BackgroundTransparency = 0.55
@@ -892,10 +929,26 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		-- Minibosses get a slightly wider plate, gold trim, taller HP bar, and a MINIBOSS tag.
 		-- Castle Bosses use the wide top-of-screen boss bar instead of a floating HP plate.
 		local plateX = (96 - plateW) // 2 - 1
-		local plateH = if isMiniboss then 28 else 25
-		local plateY = if isMiniboss then -9 else -6
+		local plateH = if isMiniboss then 24 else 21
+		local plateY = if isMiniboss then -6 else -3
 		local plateOutline, plate = Hud.box(hudHolder, "Plate", plateX, plateY, plateW + 2, plateH, Colors.Panel)
 		plateOutline.ZIndex = 2
+		-- Click any fighter's plate to inspect their stats.
+		local inspectBtn = Hud.button(plateOutline, "Inspect", 0, 0, plateW + 2, plateH, "")
+		inspectBtn.ZIndex = 4
+		local actorIdForInspect = actor.id
+		inspectBtn.Activated:Connect(function()
+			local snap = lastSnapshot
+			local live = snap and actorMap(snap)[actorIdForInspect]
+			if not live then return end
+			local tierText = if live.enemyTier == "Boss" then " [BOSS]" elseif live.enemyTier == "Miniboss" then " [MINIBOSS]" else ""
+			inspectTitle.Text = string.upper(live.displayName) .. tierText
+			local statusNames: { string } = {}
+			for _, st in live.statuses do table.insert(statusNames, st.label) end
+			local statusLine = if #statusNames > 0 then table.concat(statusNames, ", ") else "None"
+			inspectStats.Text = `HP: {live.hp}/{live.maxHp}   PWR: {live.power}\nSPD: {live.speed}   DODGE: {live.dodgePercent}%\nSTATUS: {statusLine}`
+			inspectBox.Visible = true
+		end)
 		local minibossTag: Frame? = nil
 		if isMiniboss then
 			local tag = chip(hudHolder, "MinibossTag", plateX + (plateW - 38) // 2 + 1, plateY - 8, 38, 8, "MINIBOSS", Night.Miniboss, Night.GoldHi)
@@ -1012,9 +1065,17 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			outline.BackgroundColor3 = if status.isRemovable then Night.Removable else Colors.Ink
 			label.TextColor3 = if status.id == "Exposed" then Colors.Ink else Colors.Text
 			local press = Hud.button(outline, "Press", 0, 0, 25, 8, "")
+			local turns = if status.turnsRemaining then `, {status.turnsRemaining}T left` else ""
+			local desc = `{status.label}{turns}{if status.isRemovable then " [Removable]" else ""}`
+			press.MouseEnter:Connect(function()
+				tipLabel.Text = string.upper(desc)
+				tipBox.Visible = true
+			end)
+			press.MouseLeave:Connect(function()
+				tipBox.Visible = false
+			end)
 			press.Activated:Connect(function()
-				local turns = if status.turnsRemaining then `, {status.turnsRemaining} turn(s) left` else ""
-				toast(`{status.label}{turns}{if status.isRemovable then " [Removable]" else ""}`)
+				toast(desc)
 			end)
 		end
 	end
@@ -1077,8 +1138,11 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local slotDy: { [string]: number } = {}
 		for _, actor in snapshot.actors do
 			if actor.team == "Player" then
-				-- Player 1 always stands in slot 1 (center-left); companions behind.
+				-- Player 1 defaults to front slot 1; SWAP flips front/back with Companion 1.
 				local idx = if actor.id == snapshot.playerActorId then 1 else math.max(2, partyIndex + 1)
+				if partySwapped and (idx == 1 or idx == 2) then
+					idx = if idx == 1 then 2 else 1
+				end
 				partyIndex += 1
 				local pos = PARTY_SLOTS[math.min(idx, #PARTY_SLOTS)]
 				slotX[actor.id] = pos[1]
@@ -1118,8 +1182,22 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			local isMiniboss = actor.enemyTier == "Miniboss"
 			local onFire = actor.onFireTurnsRemaining > 0
 			local active = actor.id == snapshot.activeActorId
-			view.sprite.Visible = not down
-			view.shadow.Visible = not down
+			-- Downed fighters stay on screen, grayed out and knocked down on the ground.
+			view.sprite.Visible = true
+			view.sprite.Rotation = if down then (if actor.team == "Enemy" then 90 else -90) else 0
+			view.sprite.Position = if down then UDim2.fromOffset(0, 22) else UDim2.fromOffset(0, 0)
+			for _, desc in view.sprite:GetDescendants() do
+				if desc:IsA("ImageLabel") then
+					if down then
+						desc.ImageColor3 = Color3.fromRGB(95, 92, 108)
+						desc.ImageTransparency = 0.25
+					elseif not actor.silhouette then
+						desc.ImageColor3 = Color3.new(1, 1, 1)
+						desc.ImageTransparency = 0
+					end
+				end
+			end
+			view.shadow.Visible = true
 			view.aura.Visible = onFire and not down
 			view.marker.Visible = active and snapshot.outcome == "InProgress" and not isBoss
 			-- Castle bosses display their HP on the huge top boss bar instead of a floating plate.
@@ -1303,16 +1381,24 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	end
 
 	local function renderIntent(snapshot: Snapshot, actors: { [string]: Actor }, hasBossBar: boolean)
-		local intent: Intent? = snapshot.enemyIntents[1]
-		if intent and snapshot.outcome == "InProgress" then
-			local color = if intent.telegraphKind == "Heavy" then Colors.Heavy
-				elseif intent.telegraphKind == "Guard" then Night.Shadow
+		-- Only show the top Intent warning banner for major/telegraphed moves
+		-- (Heavy windups, interruptible/UV moves, AoE) so ordinary jabs never clutter the screen.
+		local majorIntent: Intent? = nil
+		for _, candidate in snapshot.enemyIntents do
+			if candidate.telegraphKind == "Heavy" or candidate.offensiveInterruptible or candidate.uvCancelable or candidate.targeting == "Party" then
+				majorIntent = candidate
+				break
+			end
+		end
+		if majorIntent and snapshot.outcome == "InProgress" then
+			local color = if majorIntent.telegraphKind == "Heavy" then Colors.Heavy
+				elseif majorIntent.telegraphKind == "Guard" then Night.Shadow
 				else Colors.Attack
 			intentBox.Visible = true
 			intentBox.Position = Hud.offset(INTENT_X, if hasBossBar then INTENT_BOSS_Y else INTENT_Y)
-			local line1, line2 = intentTexts(snapshot, intent)
+			local line1, line2 = intentTexts(snapshot, majorIntent)
 			intentLine1.Text = line1
-			intentLine1.TextColor3 = if intent.telegraphKind == "Heavy" then Colors.Victory else color
+			intentLine1.TextColor3 = if majorIntent.telegraphKind == "Heavy" then Colors.Victory else color
 			intentLine2.Text = line2
 		else
 			intentBox.Visible = false
@@ -1943,6 +2029,17 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		end)
 	end
 
+	swapButton.Activated:Connect(function()
+		local snapshot = lastSnapshot
+		if not snapshot or not snapshot.companion then
+			toast("Need a companion to swap ranks.")
+			return
+		end
+		partySwapped = not partySwapped
+		toast(if partySwapped then "Companion moved to front rank!" else "You moved to front rank!")
+		renderFighters(snapshot, actorMap(snapshot))
+	end)
+
 	redirectButton.Activated:Connect(function()
 		local snapshot = lastSnapshot
 		local companion = snapshot and snapshot.companion
@@ -2285,6 +2382,26 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			end)
 		end
 
+		local function lunge(actorId: string?, delay: number)
+			local view = if actorId then fighters[actorId] else nil
+			if not view then return end
+			local actor = actorMap(snapshot)[actorId :: string]
+			if not actor or actor.hp <= 0 then return end
+			local dx = if actor.team == "Enemy" then -14 else 14
+			schedule(delay, function()
+				if not view.sprite.Parent then return end
+				local step = if speedFast then 0.06 else 0.10
+				local fwd = TweenService:Create(view.sprite, TweenInfo.new(step, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(dx, 0) })
+				fwd.Completed:Once(function()
+					if view.sprite.Parent then
+						TweenService:Create(view.sprite, TweenInfo.new(step * 1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = UDim2.fromOffset(0, 0) }):Play()
+					end
+				end)
+				fwd:Play()
+			end)
+		end
+
+		local beatSeconds = if speedFast then 0.20 else TURN_BEAT_SECONDS
 		local beat = 0
 		local lastActor: string? = nil
 		local acted: { [string]: boolean } = {}
@@ -2297,10 +2414,11 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				end
 				lastActor = event.actorId
 			end
-			local baseDelay = beat * TURN_BEAT_SECONDS
+			local baseDelay = beat * beatSeconds
 			if event.kind == "Action" and event.actorId and event.moveId ~= "Defend" then
 				acted[event.actorId] = true
 				animate(event.actorId, attackClip(event.moveId), baseDelay)
+				lunge(event.actorId, baseDelay)
 			elseif event.kind == "Guard" then
 				animate(event.actorId, "guard", baseDelay)
 				schedule(baseDelay, function() Audio.sfx("Guard") end)
@@ -2309,6 +2427,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				if event.actorId and not acted[event.actorId] then
 					acted[event.actorId] = true
 					animate(event.actorId, attackClip(event.moveId), baseDelay)
+					lunge(event.actorId, baseDelay)
 				end
 				animate(event.targetId, "hit", baseDelay + HIT_DELAY)
 				local clip = attackClip(event.moveId)

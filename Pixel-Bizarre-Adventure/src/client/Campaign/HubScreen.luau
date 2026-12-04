@@ -110,15 +110,25 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local townParty = WindowKit.button(townButtons, "Party", 130, 10, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
-	-- Top right: this server's name and clock, then MAIN MENU.
-	local serverBox = WindowKit.inset(townButtons, "ServerInfo", 300, 10, 206, 44, MenuKit.Colors.PanelDark, MenuKit.Colors.Border)
-	local serverStroke = serverBox:FindFirstChildOfClass("UIStroke")
-	if serverStroke then serverStroke.Thickness = 2 end
+	-- Top right: this server's name and live uptime (clean game font, no heavy box), then MAIN MENU.
+	local serverBox = WindowKit.frame(townButtons, "ServerInfo", 300, 10, 206, 44)
 	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "STUDIO"
-	WindowKit.label(serverBox, "Name", 0, 4, 206, 18, string.upper(serverName), MenuKit.TEXT, MenuKit.Colors.Gold, Enum.TextXAlignment.Center)
-	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 22, 206, 18, "", MenuKit.SMALL, MenuKit.Colors.Muted, Enum.TextXAlignment.Center)
+	local serverTitle = WindowKit.label(serverBox, "Name", 0, 4, 206, 18, string.upper(serverName), MenuKit.TEXT, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Right)
+	serverTitle.TextStrokeTransparency = 0.25
+	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 22, 206, 18, "", MenuKit.SMALL, MenuKit.Colors.Text, Enum.TextXAlignment.Right)
+	clockLabel.TextStrokeTransparency = 0.3
+	local function formatUptime(totalSeconds: number): string
+		local sec = math.max(0, math.floor(totalSeconds))
+		local hours = sec // 3600
+		local mins = (sec % 3600) // 60
+		local rem = sec % 60
+		if hours > 0 then
+			return string.format("UPTIME %dh %02dm", hours, mins)
+		end
+		return string.format("UPTIME %02d:%02d", mins, rem)
+	end
 	local function tickClock()
-		clockLabel.Text = "SERVER TIME " .. os.date("!%H:%M", math.floor(workspace:GetServerTimeNow())) .. " UTC"
+		clockLabel.Text = formatUptime(workspace.DistributedGameTime)
 	end
 	tickClock()
 	local clockAlive = true

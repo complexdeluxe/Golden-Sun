@@ -57,9 +57,9 @@ return table.freeze({
 		stock = table.freeze({ MineralWater = 2 } :: { [string]: number }),
 		waves = table.freeze({
 			table.freeze({ id = "dario", label = "Dario Brando", jabLabel = "Dirty Jab", heavyLabel = "Bottle Swing",
-				hp = 52, jabPower = 8, heavyPower = 14, spriteKey = "DarioIdle" :: Assets.AssetKey }),
+				hp = 46, jabPower = 6, heavyPower = 10, spriteKey = "DarioIdle" :: Assets.AssetKey }),
 			table.freeze({ id = "wife", label = "Dario's Wife", jabLabel = "Slap", heavyLabel = "Umbrella Whack",
-				hp = 32, jabPower = 7, heavyPower = 12, spriteKey = "DarioWifeIdle" :: Assets.AssetKey }),
+				hp = 26, jabPower = 5, heavyPower = 9, spriteKey = "DarioWifeIdle" :: Assets.AssetKey }),
 		}),
 	}),
 })

@@ -22,6 +22,7 @@ export type Fight = {
 	battle: Battle.State,
 	waves: { Battle.ActOpponent },
 	waveIndex: number,
+	wifeJoined: boolean,
 	sprites: { [string]: string },
 }
 
@@ -55,6 +56,7 @@ function TutorialFight.new(id: string, random: () -> number, clock: () -> number
 		id = id,
 		waves = waves,
 		waveIndex = 1,
+		wifeJoined = false,
 		sprites = sprites,
 		battle = Battle.newActEncounter(id, {
 			level = setup.level, act = 1, opponent = waves[1], stock = stock, physicalBonus = 0, focus = 0,
@@ -73,17 +75,22 @@ function TutorialFight.snapshot(fight: Fight): Map.ActBattleSnapshot
 	snapshot.encounterId = fight.id .. ":Tutorial"
 	snapshot.stageTag = "Neutral"
 	snapshot.stageAssetKey = Encounter.Fight.stageAssetKey
-	snapshot.waveIndex, snapshot.waveCount = fight.waveIndex, #fight.waves
+	snapshot.waveIndex, snapshot.waveCount = 1, 1
 	snapshot.outcome = fight.battle.outcome
 	snapshot.retreatLegality = NO_RETREAT
 	return snapshot
 end
 
-local function advanceWave(fight: Fight)
+local function checkReinforcement(fight: Fight)
+	if fight.wifeJoined or #fight.waves < 2 then return end
 	local battle = fight.battle
-	if battle.outcome == "Victory" and fight.waveIndex < #fight.waves then
-		fight.waveIndex += 1
-		Battle.startNextWave(battle, fight.waves[fight.waveIndex], fight.waveIndex)
+	local dario = battle.actors["dario"]
+	if not dario then return end
+	-- When Dario drops to <= 50% HP (or falls), his wife jumps into the front rank
+	-- and pushes Dario to the back rank!
+	if dario.view.hp <= math.floor(dario.view.maxHp * 0.5) then
+		fight.wifeJoined = true
+		Battle.addReinforcement(battle, fight.waves[2], true)
 	end
 end
 
@@ -105,7 +112,7 @@ function TutorialFight.apply(fight: Fight, command: Command): Remote.ActBattleRe
 			reply = Battle.setQteMode(battle, command.request)
 		end
 	end
-	advanceWave(fight)
+	checkReinforcement(fight)
 	local snapshot = TutorialFight.snapshot(fight)
 	if reply and not reply.ok and snapshot.outcome == "InProgress" then
 		return { ok = false, code = reply.code, message = reply.message, snapshot = snapshot }
@@ -120,7 +127,7 @@ end
 function TutorialFight.expireChecks(fight: Fight): boolean
 	local changed = Battle.expireChecks(fight.battle)
 	if changed then
-		advanceWave(fight)
+		checkReinforcement(fight)
 	end
 	return changed
 end

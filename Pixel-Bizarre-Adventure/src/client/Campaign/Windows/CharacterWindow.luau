@@ -152,12 +152,12 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		gearTiles[slot] = WindowKit.tile(bag, `Gear{slot}`, spot.X, spot.Y, TILE, SLOT_NAMES[slot])
 	end
 	local bagPortrait = WindowKit.portrait(bag, "Portrait", 86, 8, 144, 144)
+	bagPortrait.setScrolling(true)
+	local bagPlayerDrawn = false
 	local bagLevel = WindowKit.label(bagPortrait.frame, "Level", 6, 4, 132, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 	bagLevel.ZIndex = 3
 	local bagStats = WindowKit.label(bagPortrait.frame, "Stats", 4, 124, 136, 14, "", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
 	bagStats.ZIndex = 3
-	local bagPlace = WindowKit.label(bagPortrait.frame, "Place", 4, 110, 136, 12, "", MenuKit.TINY, Colors.Muted, Enum.TextXAlignment.Center)
-	bagPlace.ZIndex = 3
 	local bagName = WindowKit.label(bag, "Name", 14, 158, 288, 14, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
 	WindowKit.label(bag, "BeltTitle", 14, 176, 60, 12, "BELT", MenuKit.TINY, Colors.Gold)
 	local beltTiles: { WindowKit.Tile } = {}
@@ -261,9 +261,12 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	local function renderBag(current: Snapshot)
 		local inventory = hubInventory()
 		local part = current.focusPart or 1
-		local stage, place = PartArt.backdrop(part, partCleared(current, part))
+		local stage = PartArt.backdrop(part, partCleared(current, part))
 		bagPortrait.setStage(stage)
-		bagPlace.Text = string.upper(place)
+		if not bagPlayerDrawn then
+			bagPlayerDrawn = true
+			bagPortrait.setPlayer(current.character.appearance, current.character.appearanceSprites)
+		end
 		bagLevel.Text = `LEVEL {current.character.level}` .. (if age() then `   AGE {age()}` else "")
 		bagName.Text = displayName()
 		local stats = current.stats

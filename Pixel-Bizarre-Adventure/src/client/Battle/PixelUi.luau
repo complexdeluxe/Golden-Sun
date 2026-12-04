@@ -171,20 +171,17 @@ end
 -- How far past the safe area the black backdrop reaches, in screen pixels.
 local BACKDROP_BLEED = 400
 
--- Builds the 320 x 180 root inside a letterbox and keeps it at the largest
--- whole-number scale that fits. The letterbox is the device's safe area, so
--- a notch or a phone's home indicator never covers a control; a black
--- backdrop fills the rest of the screen behind it.
+-- Builds the 320 x 180 root scaled smoothly to fill the screen without chunky
+-- black letterbox bars, while keeping nearest-neighbour pixelation on images.
 function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
-	screenGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+	screenGui.ScreenInsets = Enum.ScreenInsets.None
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- ScreenGuis do not clip, so this oversized frame reaches the screen edges
-	-- outside the safe area.
+	-- Deep purple-ink backdrop behind the canvas for ultra-wide aspect ratios.
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
-	backdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+	backdrop.BackgroundColor3 = Color3.fromHex("#120c20")
 	backdrop.BorderSizePixel = 0
 	backdrop.Position = UDim2.fromOffset(-BACKDROP_BLEED, -BACKDROP_BLEED)
 	backdrop.Size = UDim2.new(1, 2 * BACKDROP_BLEED, 1, 2 * BACKDROP_BLEED)
@@ -193,7 +190,7 @@ function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
 
 	local letterbox = Instance.new("Frame")
 	letterbox.Name = "Letterbox"
-	letterbox.BackgroundColor3 = Color3.new(0, 0, 0)
+	letterbox.BackgroundTransparency = 1
 	letterbox.BorderSizePixel = 0
 	letterbox.Size = UDim2.fromScale(1, 1)
 	letterbox.Parent = screenGui
@@ -216,10 +213,8 @@ function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
 		if size.X <= 0 or size.Y <= 0 then
 			return
 		end
-		local fit = math.min(size.X / PixelUi.NATIVE_WIDTH, size.Y / PixelUi.NATIVE_HEIGHT)
-		-- Whole-number scale whenever the screen allows it. Only a screen smaller
-		-- than 320 x 180 falls back to a fractional shrink.
-		scale.Scale = if fit >= 1 then math.floor(fit) else fit
+		-- Smooth exact fit to the viewport (no integer floor black bars!).
+		scale.Scale = math.min(size.X / PixelUi.NATIVE_WIDTH, size.Y / PixelUi.NATIVE_HEIGHT)
 	end
 	letterbox:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 	refit()

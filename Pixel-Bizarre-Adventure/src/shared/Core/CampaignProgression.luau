@@ -68,9 +68,25 @@ function Progression.clears(progression: Saved, first: { [Map.NodeId]: boolean }
 	return if act == 1 then first else progression.clears[tostring(act)] or {}
 end
 
-function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): boolean
+function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number, origin: Save.Origin?): boolean
 	if act <= 1 then return true end
 	if act > Progression.Acts then return false end
+	if not origin then
+		return Progression.clears(progression, first, act - 1)[Progression.UnlockNode] == true
+	end
+	local function partDone(storyPart: number): boolean
+		local partAct = Progression.actForPart(origin, storyPart)
+		return partAct ~= nil and Progression.clears(progression, first, partAct)[Progression.UnlockNode] == true
+	end
+	local targetPart = Progression.part(origin, act).storyPart
+	if targetPart == 2 or targetPart == 4 or targetPart == 1 or targetPart == 3 then
+		-- Level 1 (Part 1 or Part 3) unlocks both Level 2 Parts (Part 2 and Part 4)
+		-- as well as the alternate Origin. Part 2 NEVER locks Part 4.
+		return partDone(1) or partDone(3)
+	elseif targetPart == 5 then
+		-- Level 3 (Part 5) requires clearing BOTH Part 2 and Part 4.
+		return partDone(2) and partDone(4)
+	end
 	return Progression.clears(progression, first, act - 1)[Progression.UnlockNode] == true
 end
 
@@ -91,9 +107,13 @@ end
 
 -- What a locked Act asks for, in player words.
 function Progression.requirement(origin: Save.Origin, act: number): string
-	local previous = Progression.part(origin, act - 1)
 	local node = string.gsub(Progression.UnlockNode, "^D", "Dungeon ")
-	return `Complete Part {previous.storyPart} {node}`
+	local targetPart = Progression.part(origin, act).storyPart
+	if targetPart == 5 then
+		return `Complete Part 2 & Part 4 {node}`
+	end
+	local starterPart = Progression.part(origin, 1).storyPart
+	return `Complete Part {starterPart} {node}`
 end
 
 function Progression.part(origin: Save.Origin, act: number): Campaign.Part

@@ -74,6 +74,8 @@ export type Scene = {
 	lightning: (thunderIndex: number?, underFlash: (() -> ())?) -> (),
 	-- The black curtain over everything (1 = clear, 0 = black).
 	fade: (to: number, seconds: number) -> (),
+	-- Shows a dramatic year / location card over black (e.g. "1868 — ENGLAND").
+	titleCard: (heading: string, subtitle: string, seconds: number) -> (),
 	-- Stage art, black under it, and the sprites: on, or off to show the fight.
 	setBackdrop: (visible: boolean) -> (),
 	fadeStageIn: (seconds: number) -> (),
@@ -83,7 +85,8 @@ export type Scene = {
 	run: (id: string, x: number, seconds: number, steady: boolean?) -> (),
 	walk: (id: string, x: number, seconds: number) -> (),
 	-- Types the line in the dialogue box and waits for a click, tap or key.
-	say: (speaker: string, text: string, color: Color3?) -> (),
+	-- Optional `portrait` shows a speaker portrait (in silhouette if `hidden`).
+	say: (speaker: string, text: string, color: Color3?, portrait: { spriteKey: string?, hidden: boolean?, appearance: AppearanceTypes.Appearance?, sprites: AppearanceTypes.AppearanceSprites? }?) -> (),
 	hideDialogue: () -> (),
 	destroy: () -> (),
 }
@@ -129,12 +132,20 @@ function TutorialScene.new(displayOrder: number?): Scene
 	rain.ZIndex = 3
 	rain.ClipsDescendants = true
 
-	-- Overlay (640 x 360): dialogue, then the flash and black curtain on top.
-	local dialogue = MenuKit.panel(overlay, "Dialogue", 16, 262, 608, 90, nil)
-	dialogue.frame.Visible = false
+	-- Overlay (640 x 360): dialogue with drop shadow + portrait box, then flash & curtain.
+	local dialogueGroup = PixelUi.frame(overlay, "DialogueGroup", 320, 307, 608, 90)
+	dialogueGroup.AnchorPoint = Vector2.new(0.5, 0.5)
+	dialogueGroup.ZIndex = 5
+	dialogueGroup.Visible = false
+	local dialogueScale = Instance.new("UIScale")
+	dialogueScale.Parent = dialogueGroup
+	-- Soft drop shadow cast onto the ground below the dialogue box.
+	local dialogueShadow = PixelUi.frame(dialogueGroup, "Shadow", 4, 88, 600, 8, Color3.fromRGB(6, 4, 12))
+	dialogueShadow.BackgroundTransparency = 0.45
+	dialogueShadow.ZIndex = 4
+	local dialogue = MenuKit.panel(dialogueGroup, "Dialogue", 0, 0, 608, 90, nil)
 	dialogue.frame.ZIndex = 5
-	local nameplate = MenuKit.panel(overlay, "Nameplate", 28, 244, 200, 26, nil, Colors.Gold, Colors.Header)
-	nameplate.frame.Visible = false
+	local nameplate = MenuKit.panel(dialogueGroup, "Nameplate", 12, -18, 200, 26, nil, Colors.Gold, Colors.Header)
 	nameplate.frame.ZIndex = 6
 	local speakerLabel = MenuKit.label(nameplate.frame, "Speaker", 10, 3, 180, 20, "", MenuKit.TEXT, Colors.GoldHi)
 	local line = MenuKit.label(dialogue.frame, "Line", 18, 14, 572, 62, "", 14, Colors.Text)
@@ -144,12 +155,27 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 66, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
 	nextMark.Visible = false
 
+	-- Speaker portrait card above the right side of the dialogue box.
+	local portraitFrame = MenuKit.panel(dialogueGroup, "PortraitBox", 488, -112, 108, 108, nil, Colors.Gold, Colors.PanelDark).frame
+	portraitFrame.ZIndex = 6
+	portraitFrame.Visible = false
+	local portraitContent = PixelUi.frame(portraitFrame, "Content", 6, 6, 96, 96)
+	portraitContent.ClipsDescendants = true
+	portraitContent.ZIndex = 7
+
 	local flash = PixelUi.frame(overlay, "Flash", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(1, 1, 1))
 	flash.BackgroundTransparency = 1
 	flash.ZIndex = 20
+	-- Start opaque black so the 3D world never flashes before the intro card.
 	local curtain = PixelUi.frame(overlay, "Curtain", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(0, 0, 0))
-	curtain.BackgroundTransparency = 1
+	curtain.BackgroundTransparency = 0
 	curtain.ZIndex = 21
+	local cardHeading = MenuKit.label(curtain, "CardHeading", 0, 146, PixelUi.HUD_WIDTH, 28, "", 24, Colors.GoldHi, Enum.TextXAlignment.Center)
+	cardHeading.TextTransparency = 1
+	cardHeading.ZIndex = 22
+	local cardSub = MenuKit.label(curtain, "CardSub", 0, 178, PixelUi.HUD_WIDTH, 18, "", 12, Colors.Text, Enum.TextXAlignment.Center)
+	cardSub.TextTransparency = 1
+	cardSub.ZIndex = 22
 
 	-- Rain streaks: 1 x 4 world pixel drops falling on a slant.
 	type Drop = { frame: Frame, x: number, y: number, speed: number }
@@ -177,6 +203,8 @@ function TutorialScene.new(displayOrder: number?): Scene
 	end)
 
 	local rainLoop: Sound? = nil
+	local ambientThunderThread: thread? = nil
+	local wobbleStep: RBXScriptConnection? = nil
 	local sprites: { [string]: Frame } = {}
 	local typing = false
 	local skipTyping = false
@@ -216,10 +244,31 @@ function TutorialScene.new(displayOrder: number?): Scene
 				loop:Play()
 			end
 		end
+		if not ambientThunderThread then
+			ambientThunderThread = task.spawn(function()
+				while gui.Parent do
+					task.wait(math.random(7, 12))
+					if not rain.Visible or not gui.Parent then
+						continue
+					end
+					local list = CONFIG.thunderSounds
+					local id = list[math.random(1, #list)]
+					local rumble = if id then sound(id, CONFIG.thunderVolume * 0.42, false) else nil
+					if rumble then
+						rumble.Ended:Once(function() rumble:Destroy() end)
+						rumble:Play()
+					end
+				end
+			end)
+		end
 	end
 
 	function scene.stopRain(seconds: number?)
 		rain.Visible = false
+		if ambientThunderThread then
+			task.cancel(ambientThunderThread)
+			ambientThunderThread = nil
+		end
 		local loop = rainLoop
 		rainLoop = nil
 		if loop then
@@ -229,6 +278,22 @@ function TutorialScene.new(displayOrder: number?): Scene
 			end)
 			tween:Play()
 		end
+	end
+
+	function scene.titleCard(heading: string, subtitle: string, seconds: number)
+		curtain.BackgroundTransparency = 0
+		cardHeading.Text = string.upper(heading)
+		cardSub.Text = string.upper(subtitle)
+		cardHeading.TextTransparency = 1
+		cardSub.TextTransparency = 1
+		TweenService:Create(cardHeading, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 0 }):Play()
+		TweenService:Create(cardSub, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 0 }):Play()
+		task.wait(seconds)
+		local out1 = TweenService:Create(cardHeading, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1 })
+		local out2 = TweenService:Create(cardSub, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1 })
+		out1:Play()
+		out2:Play()
+		out1.Completed:Wait()
 	end
 
 	function scene.showRainStreaks(visible: boolean)
@@ -328,15 +393,38 @@ function TutorialScene.new(displayOrder: number?): Scene
 		end)
 	end
 
-	function scene.say(speaker: string, text: string, color: Color3?)
-		dialogue.frame.Visible = true
-		nameplate.frame.Visible = true
+	function scene.say(speaker: string, text: string, color: Color3?, portrait)
+		dialogueGroup.Visible = true
 		press.Visible = true
 		speakerLabel.Text = string.upper(speaker)
 		speakerLabel.TextColor3 = color or Colors.GoldHi
 		line.Text = text
 		line.MaxVisibleGraphemes = 0
 		nextMark.Visible = false
+
+		-- Pop-in scale tween + gentle floating left-right wobble while on screen.
+		dialogueScale.Scale = 0.86
+		TweenService:Create(dialogueScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		if not wobbleStep then
+			local t0 = os.clock()
+			wobbleStep = RunService.RenderStepped:Connect(function()
+				if not dialogueGroup.Visible then return end
+				local t = os.clock() - t0
+				local dx = math.sin(t * 2.2) * 2.5
+				local dy = math.cos(t * 1.7) * 1.2
+				dialogueGroup.Position = UDim2.fromOffset(math.round(320 + dx), math.round(307 + dy))
+			end)
+		end
+
+		-- Speaker portrait box (silhouette before reveal, revealed sprite otherwise).
+		portraitContent:ClearAllChildren()
+		if portrait and (portrait.spriteKey or portrait.appearance) then
+			portraitFrame.Visible = true
+			FighterSprite.create(portraitContent, portrait.spriteKey :: any, portrait.spriteKey ~= "PlayerIdle", portrait.appearance, portrait.sprites, portrait.hidden)
+		else
+			portraitFrame.Visible = false
+		end
+
 		typing = true
 		skipTyping = false
 		local length = utf8.len(text) or #text
@@ -364,14 +452,27 @@ function TutorialScene.new(displayOrder: number?): Scene
 	end
 
 	function scene.hideDialogue()
-		dialogue.frame.Visible = false
-		nameplate.frame.Visible = false
+		if dialogueGroup.Visible then
+			local shrink = TweenService:Create(dialogueScale, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.86 })
+			shrink:Play()
+			shrink.Completed:Wait()
+		end
+		dialogueGroup.Visible = false
+		portraitFrame.Visible = false
 		press.Visible = false
 	end
 
 	function scene.destroy()
 		rainStep:Disconnect()
 		keys:Disconnect()
+		if wobbleStep then
+			wobbleStep:Disconnect()
+			wobbleStep = nil
+		end
+		if ambientThunderThread then
+			task.cancel(ambientThunderThread)
+			ambientThunderThread = nil
+		end
 		local loop = rainLoop
 		rainLoop = nil
 		if loop then

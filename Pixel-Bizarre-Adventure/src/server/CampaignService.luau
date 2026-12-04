@@ -1,6 +1,7 @@
 --!strict
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local AnalyticsService = game:GetService("AnalyticsService")
 local HttpService = game:GetService("HttpService")
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
@@ -188,6 +189,13 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		return session.get(userId)
 	end)
 	addFunction(folder, routes.SubmitCampaignAction.name, function(userId, payload)
+		if payload.kind == "DevAdmin" then
+			local authorized = RunService:IsStudio() or (game.CreatorId ~= 0 and userId == game.CreatorId)
+			if not authorized or type(payload.command) ~= "string" then
+				return errorResponse("InvalidRequest", "Admin action not permitted.")
+			end
+			return session.devAdmin(userId, payload.command, payload.value)
+		end
 		if not validAction(payload) then return errorResponse("InvalidRequest", "Invalid campaign action or session revision.") end
 		return session.submit(userId, (payload :: unknown) :: Remote.CampaignActionRequest)
 	end)
