@@ -128,6 +128,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 	coverArt.ResampleMode = Enum.ResamplerMode.Pixelated
 	coverArt.Image = (AssetManifest :: any).TutorialStage or ""
 	coverArt.ImageColor3 = Color3.fromRGB(165, 158, 190)
+	coverArt.ImageTransparency = 1
 	coverArt.ZIndex = 1
 	coverArt.Parent = backdrop
 
@@ -177,34 +178,37 @@ function TutorialScene.new(displayOrder: number?): Scene
 	nextMark.Visible = false
 
 	-- Large borderless upper-body speaker bust (4.2x on 640x360 overlay = ~2.1x world size).
-	-- Head sits cleanly near top of clip; waist meets top edge of dialogue box; legs are cropped out.
+	-- UIScale lives on `portraitScaler` so `portraitContent:ClearAllChildren()` never deletes it!
 	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 360, -163, 240, 165)
 	portraitClip.ClipsDescendants = true
 	portraitClip.ZIndex = 4
 	portraitClip.Visible = false
-	local portraitContent = PixelUi.frame(portraitClip, "Content", 120, 118, 96, 96)
-	portraitContent.AnchorPoint = Vector2.new(0.5, 0.5)
+	local portraitScaler = PixelUi.frame(portraitClip, "Scaler", 120, 118, 96, 96)
+	portraitScaler.AnchorPoint = Vector2.new(0.5, 0.5)
 	local portraitScale = Instance.new("UIScale")
 	portraitScale.Scale = 4.2
-	portraitScale.Parent = portraitContent
+	portraitScale.Parent = portraitScaler
+	local portraitContent = PixelUi.frame(portraitScaler, "Content", 0, 0, 96, 96)
 
-	local flash = PixelUi.frame(overlay, "Flash", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(1, 1, 1))
+	local flash = PixelUi.frame(gui, "Flash", 0, 0, 0, 0, Color3.new(1, 1, 1))
+	flash.Size = UDim2.fromScale(1, 1)
 	flash.BackgroundTransparency = 1
 	flash.ZIndex = 20
-	-- Start opaque black so the 3D world never flashes before the intro card.
-	local curtain = PixelUi.frame(overlay, "Curtain", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(0, 0, 0))
+	-- Full-screen black curtain directly on `gui` so it covers 100% edge-to-edge on any aspect ratio.
+	local curtain = PixelUi.frame(gui, "Curtain", 0, 0, 0, 0, Color3.new(0, 0, 0))
+	curtain.Size = UDim2.fromScale(1, 1)
 	curtain.BackgroundTransparency = 0
 	curtain.ZIndex = 21
-	local cardHeading = MenuKit.label(curtain, "CardHeading", 0, 146, PixelUi.HUD_WIDTH, 28, "", 24, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local cardHeading = MenuKit.label(overlay, "CardHeading", 0, 146, PixelUi.HUD_WIDTH, 28, "", 24, Colors.GoldHi, Enum.TextXAlignment.Center)
 	cardHeading.TextTransparency = 1
 	cardHeading.TextStrokeTransparency = 1
 	cardHeading.Visible = false
-	cardHeading.ZIndex = 22
-	local cardSub = MenuKit.label(curtain, "CardSub", 0, 178, PixelUi.HUD_WIDTH, 18, "", 12, Colors.Text, Enum.TextXAlignment.Center)
+	cardHeading.ZIndex = 25
+	local cardSub = MenuKit.label(overlay, "CardSub", 0, 178, PixelUi.HUD_WIDTH, 18, "", 12, Colors.Text, Enum.TextXAlignment.Center)
 	cardSub.TextTransparency = 1
 	cardSub.TextStrokeTransparency = 1
 	cardSub.Visible = false
-	cardSub.ZIndex = 22
+	cardSub.ZIndex = 25
 
 	-- Rain streaks: 1 x 4 world pixel drops falling on a slant.
 	type Drop = { frame: Frame, x: number, y: number, speed: number }
@@ -389,6 +393,9 @@ function TutorialScene.new(displayOrder: number?): Scene
 	function scene.fadeStageIn(seconds: number)
 		stageGround.Visible = true
 		stageCover.BackgroundTransparency = 0
+		coverArt.ImageTransparency = 1
+		coverArt.Visible = true
+		TweenService:Create(coverArt, TweenInfo.new(seconds, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ImageTransparency = 0 }):Play()
 		local tween = TweenService:Create(stageCover, TweenInfo.new(seconds, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { BackgroundTransparency = 1 })
 		tween:Play()
 		tween.Completed:Wait()
@@ -474,7 +481,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 		if portrait and (portrait.spriteKey or portrait.appearance) then
 			portraitClip.Visible = true
 			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 248, -163)
-			portraitContent.Position = UDim2.fromOffset(120, 118)
+			portraitScaler.Position = UDim2.fromOffset(120, 118)
 			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
 		else
 			portraitClip.Visible = false

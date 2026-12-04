@@ -441,19 +441,6 @@ local function buildMenu(parent: Frame): { MenuButton }
 		local y = TitleScreen.CONFIG.menu.top + (i - 1) * TitleScreen.CONFIG.menu.spacing * scale
 		local normal, lit = TitleScreen.imageFor(entry.normal), TitleScreen.imageFor(entry.highlighted)
 		if normal and lit then
-			local shadow = Instance.new("ImageLabel")
-			shadow.Name = `{entry.id}Shadow`
-			shadow.BackgroundTransparency = 1
-			shadow.BorderSizePixel = 0
-			shadow.Position = UDim2.fromOffset(x + 2, y + 5)
-			shadow.Size = UDim2.fromOffset(w, h)
-			shadow.Image = normal
-			shadow.ImageColor3 = Color3.new(0, 0, 0)
-			shadow.ImageTransparency = 0.68
-			shadow.ResampleMode = Enum.ResamplerMode.Pixelated
-			shadow.ZIndex = 6
-			shadow.Parent = parent
-
 			local button = Instance.new("ImageButton")
 			button.Name = entry.id
 			button.BackgroundTransparency = 1
@@ -465,6 +452,20 @@ local function buildMenu(parent: Frame): { MenuButton }
 			button.ResampleMode = Enum.ResamplerMode.Pixelated
 			button.ZIndex = 7
 			button.Parent = parent
+
+			-- Parent shadow inside button so it scales 1:1 with button on hover!
+			local shadow = Instance.new("ImageLabel")
+			shadow.Name = "DropShadow"
+			shadow.BackgroundTransparency = 1
+			shadow.BorderSizePixel = 0
+			shadow.Position = UDim2.fromOffset(2, 5)
+			shadow.Size = UDim2.fromScale(1, 1)
+			shadow.Image = normal
+			shadow.ImageColor3 = Color3.new(0, 0, 0)
+			shadow.ImageTransparency = 0.68
+			shadow.ResampleMode = Enum.ResamplerMode.Pixelated
+			shadow.ZIndex = 6
+			shadow.Parent = button
 
 			-- Keep the lit texture mounted as a child overlay so switching never blinks blank on first hover.
 			local litImg = Instance.new("ImageLabel")
@@ -688,7 +689,8 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			TweenService:Create(menuScale, info, { Scale = 1 }):Play()
 			for _, desc in menuLayer:GetDescendants() do
 				if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
-					TweenService:Create(desc, info, { ImageTransparency = 0 }):Play()
+					local targetAlpha = if desc.Name == "DropShadow" then 0.68 else 0
+					TweenService:Create(desc, info, { ImageTransparency = targetAlpha }):Play()
 				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
 					TweenService:Create(desc, info, { TextTransparency = 0 }):Play()
 				end
