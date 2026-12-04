@@ -90,13 +90,13 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 	return campaign(userId), first
 end
 
--- A fresh Stand profile: Part 1 and Part 3 (Level 1 Origins) are both open; Part 2 waits on Part 1 D3, Part 4 waits on Part 3 D3, Part 5 waits on both Part 2 & Part 4 D3.
+-- A fresh Stand profile: only Part 3 (your chosen Origin) is open at start; clearing it unlocks Part 4 + Part 1.
 local STAND = 1
 seed(STAND, "Part3_Stand")
 local view = campaign(STAND)
 assert(#assert(view.parts) == 5)
 assert(partState(view, 3).state == "Available" and partState(view, 3).act == 1)
-assert(partState(view, 1).state == "Available")
+assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Dungeon 3")
 assert(partState(view, 2).state == "Locked" and partState(view, 2).requirement == "Complete Part 1 Dungeon 3")
 assert(partState(view, 4).state == "Locked" and partState(view, 4).requirement == "Complete Part 3 Dungeon 3")
 assert(partState(view, 5).state == "Locked" and partState(view, 5).requirement == "Complete Part 2 & Part 4 Dungeon 3")
@@ -192,7 +192,8 @@ assert(view.focusPart == 3)
 local HAMON = 2
 seed(HAMON, "Part1_Hamon")
 local hamon = campaign(HAMON)
-assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).state == "Available")
+assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).state == "Locked")
+assert(partState(hamon, 3).requirement == "Complete Part 1 Dungeon 3")
 assert(partState(hamon, 2).requirement == "Complete Part 1 Dungeon 3")
 hamon = ok(submit(HAMON, hamon, { kind = "SetParty", companionIds = { "danny" } }))
 hamon = ok(submit(HAMON, hamon, { kind = "OpenPart", part = 1 }))

@@ -117,10 +117,13 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		return if view then view.age.currentAge else nil
 	end
 
-	-- Player-chosen cosmetic backdrop part (nil = auto follow current Part).
-	local customBackdropPart: number? = nil
+	-- Player-chosen cosmetic backdrop stage asset key (nil = auto follow current Part).
+	local customBackdropAsset: string? = nil
 	local function activeBackdrop(current: Snapshot): string?
-		local part = customBackdropPart or current.focusPart or 1
+		if customBackdropAsset then
+			return customBackdropAsset
+		end
+		local part = current.focusPart or 1
 		local stage = PartArt.backdrop(part, partCleared(current, part))
 		return stage
 	end
@@ -171,22 +174,60 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	-- Small [C] cosmetic backdrop button right under the player portrait.
 	local bgCosmeticBtn = WindowKit.button(bag, "CosmeticBg", 86 + (144 - 18) // 2, 8 + 144 - 7, 18, 13, "C", "Gold", MenuKit.TINY)
 	bgCosmeticBtn.frame.ZIndex = 6
-	local bgPicker = WindowKit.inset(bag, "BgPicker", 86, 18, 144, 130, Colors.PanelDark, Colors.Gold)
+	local bgPicker = WindowKit.inset(bag, "BgPicker", 68, 12, 180, 140, Colors.PanelDark, Colors.Gold)
 	bgPicker.ZIndex = 12
 	bgPicker.Visible = false
-	WindowKit.label(bgPicker, "Title", 4, 4, 136, 12, "BACKDROP COSMETIC", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
-	for p = 1, 5 do
-		local pBtn = WindowKit.button(bgPicker, `BgPart{p}`, 8, 20 + (p - 1) * 20, 128, 17, `PART {p} STAGE`, "Normal", MenuKit.TINY)
-		pBtn.frame.ZIndex = 13
-		pBtn.button.Activated:Connect(function()
-			customBackdropPart = p
+	WindowKit.label(bgPicker, "Title", 6, 4, 144, 12, "UNLOCKED BACKDROPS", MenuKit.TINY, Colors.GoldHi)
+	local bgClose = WindowKit.button(bgPicker, "Close", 156, 2, 20, 14, "X", "Normal", MenuKit.TINY)
+	bgClose.frame.ZIndex = 13
+	bgClose.button.Activated:Connect(function() bgPicker.Visible = false end)
+	local bgScroll, setBgHeight = WindowKit.scroller(bgPicker, "List", 4, 18, 172, 118)
+	bgScroll.ZIndex = 13
+	local function rebuildBgList(current: Snapshot)
+		for _, child in bgScroll:GetChildren() do
+			if child:IsA("GuiObject") then child:Destroy() end
+		end
+		local y = 2
+		-- Auto option
+		local autoBtn = WindowKit.button(bgScroll, "BgAuto", 2, y, 160, 18, "AUTO (CURRENT PART)", if customBackdropAsset == nil then "Gold" else "Normal", MenuKit.TINY)
+		autoBtn.frame.ZIndex = 14
+		autoBtn.button.Activated:Connect(function()
+			customBackdropAsset = nil
 			bgPicker.Visible = false
-			actions.toast(`Profile backdrop set to Part {p}!`)
+			actions.toast("Backdrop set to Auto.")
 			rerender()
 		end)
+		y += 21
+		-- List unlocked / cleared stages by Part & Node location name (never locked Parts!)
+		for _, partView in current.parts or {} do
+			if partView.state == "Locked" then continue end
+			local pData = PartArt.data(partView.part)
+			local maxIdx = math.max(1, math.min(#pData.nodes, partView.clearedNodes + 1))
+			for idx = 1, maxIdx do
+				local node = pData.nodes[idx]
+				local stageAsset = WindowKit.asset(node.stageAssetKey) or WindowKit.asset(PartArt.style(partView.part).stageKey)
+				if not stageAsset then continue end
+				local label = `P{partView.part} {node.id} · {string.upper(node.location)}`
+				local btn = WindowKit.button(bgScroll, `Bg_{partView.part}_{node.id}`, 2, y, 160, 18, label, if customBackdropAsset == stageAsset then "Gold" else "Normal", MenuKit.TINY)
+				btn.frame.ZIndex = 14
+				btn.button.TextXAlignment = Enum.TextXAlignment.Left
+				btn.button.TextTruncate = Enum.TextTruncate.AtEnd
+				btn.button.Activated:Connect(function()
+					customBackdropAsset = stageAsset
+					bgPicker.Visible = false
+					actions.toast(`Backdrop: {label}`)
+					rerender()
+				end)
+				y += 21
+			end
+		end
+		setBgHeight(y + 4)
 	end
 	bgCosmeticBtn.button.Activated:Connect(function()
 		bgPicker.Visible = not bgPicker.Visible
+		if bgPicker.Visible and snapshot then
+			rebuildBgList(snapshot)
+		end
 	end)
 	local bagLevel = WindowKit.label(bagPortrait.frame, "Level", 6, 4, 132, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 	bagLevel.ZIndex = 3

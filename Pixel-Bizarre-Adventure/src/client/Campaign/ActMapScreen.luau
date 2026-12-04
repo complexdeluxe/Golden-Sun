@@ -118,6 +118,22 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 380, 12, "", MenuKit.TINY, Colors.Text)
 	local stopReward = WindowKit.label(info, "Reward", 8, 52, 380, 12, "", MenuKit.TINY, Colors.Emerald)
 	local reasonLabel = WindowKit.label(info, "Reason", 200, 52, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
+	-- Choose-Your-Path Run Depth selector (3-Step Quick / 4-Step Standard / 5-Step Deep Run)
+	local runSteps = 3
+	local stepLabels = { [3] = "3-STEP", [4] = "4-STEP", [5] = "5-STEP" }
+	local stepButtons: { [number]: WindowKit.Button } = {}
+	for idx, count in { 3, 4, 5 } do
+		local sBtn = WindowKit.button(info, `Steps{count}`, WindowKit.WINDOW_W - 12 - 132 - 138 + (idx - 1) * 46, 52, 43, 16, stepLabels[count], if count == 3 then "Gold" else "Normal", MenuKit.TINY)
+		stepButtons[count] = sBtn
+		sBtn.button.Activated:Connect(function()
+			runSteps = count
+			for c, b in stepButtons do
+				b.setStyle(if c == runSteps then "Gold" else "Normal")
+			end
+			local bonus = if count == 5 then "+40% LOOT" elseif count == 4 then "+20% LOOT" else "STANDARD"
+			actions.toast(`Path Depth: {count}-Step Run ({bonus})`)
+		end)
+	end
 	local startButton = WindowKit.button(info, "Start", WindowKit.WINDOW_W - 12 - 132, 10, 124, 52, "START", "Primary", MenuKit.TITLE)
 
 	-- Final-attempt confirmation, over the window.

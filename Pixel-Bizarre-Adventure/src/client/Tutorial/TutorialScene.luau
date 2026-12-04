@@ -15,6 +15,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -135,36 +136,43 @@ function TutorialScene.new(displayOrder: number?): Scene
 	rain.ClipsDescendants = true
 
 	-- Overlay (640 x 360): dialogue with drop shadow + borderless enlarged bust portrait, then flash & curtain.
-	local dialogueGroup = PixelUi.frame(overlay, "DialogueGroup", 320, 307, 608, 90)
+	local dialogueGroup = PixelUi.frame(overlay, "DialogueGroup", 320, 294, 608, 88)
 	dialogueGroup.AnchorPoint = Vector2.new(0.5, 0.5)
 	dialogueGroup.ZIndex = 5
 	dialogueGroup.Visible = false
 	local dialogueScale = Instance.new("UIScale")
 	dialogueScale.Parent = dialogueGroup
 	-- Soft drop shadow cast onto the ground below the dialogue box.
-	local dialogueShadow = PixelUi.frame(dialogueGroup, "Shadow", 4, 88, 600, 8, Color3.fromRGB(6, 4, 12))
+	local dialogueShadow = PixelUi.frame(dialogueGroup, "Shadow", 4, 86, 600, 8, Color3.fromRGB(6, 4, 12))
 	dialogueShadow.BackgroundTransparency = 0.45
 	dialogueShadow.ZIndex = 4
-	local dialogue = MenuKit.panel(dialogueGroup, "Dialogue", 0, 0, 608, 90, nil)
+	local dialogue = MenuKit.panel(dialogueGroup, "Dialogue", 0, 0, 608, 88, nil)
 	dialogue.frame.ZIndex = 5
-	local nameplate = MenuKit.panel(dialogueGroup, "Nameplate", 12, -18, 160, 26, nil, Colors.Gold, Colors.Header)
-	nameplate.frame.ZIndex = 7
-	local speakerLabel = MenuKit.label(nameplate.frame, "Speaker", 10, 3, 140, 20, "", MenuKit.TEXT, Colors.GoldHi)
-	local line = MenuKit.label(dialogue.frame, "Line", 18, 14, 572, 62, "", 14, Colors.Text)
+	-- Auto-sizing nameplate (plain Frame + UIStroke so resizing always matches border & fill cleanly).
+	local nameplateFrame = PixelUi.frame(dialogueGroup, "Nameplate", 12, -18, 140, 24, Colors.Header)
+	nameplateFrame.ZIndex = 7
+	local nameplateStroke = Instance.new("UIStroke")
+	nameplateStroke.Color = Colors.Gold
+	nameplateStroke.Thickness = 2
+	nameplateStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	nameplateStroke.Parent = nameplateFrame
+	local speakerLabel = MenuKit.label(nameplateFrame, "Speaker", 10, 2, 120, 20, "", MenuKit.TEXT, Colors.GoldHi)
+	local line = MenuKit.label(dialogue.frame, "Line", 18, 14, 572, 60, "", 14, Colors.Text)
 	line.TextWrapped = true
 	line.TextYAlignment = Enum.TextYAlignment.Top
 	line.TextXAlignment = Enum.TextXAlignment.Left
-	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 66, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
+	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 64, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
 	nextMark.Visible = false
 
 	-- Borderless enlarged upper-body speaker bust rising behind the top edge of the dialogue box.
-	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 390, -148, 210, 150)
+	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 390, -138, 210, 140)
 	portraitClip.ClipsDescendants = true
 	portraitClip.ZIndex = 4
 	portraitClip.Visible = false
-	local portraitContent = PixelUi.frame(portraitClip, "Content", 0, 8, 96, 96)
+	local portraitContent = PixelUi.frame(portraitClip, "Content", 105, 198, 96, 96)
+	portraitContent.AnchorPoint = Vector2.new(0.5, 1)
 	local portraitScale = Instance.new("UIScale")
-	portraitScale.Scale = 2.35
+	portraitScale.Scale = 2.15
 	portraitScale.Parent = portraitContent
 
 	local flash = PixelUi.frame(overlay, "Flash", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(1, 1, 1))
@@ -416,10 +424,11 @@ function TutorialScene.new(displayOrder: number?): Scene
 		press.Visible = true
 		local upperSpeaker = string.upper(speaker)
 		local isAlly = portrait ~= nil and (portrait.spriteKey == "PlayerIdle" or portrait.appearance ~= nil)
-		-- Auto-fit nameplate width to speaker name length; enemies align left, player/allies align right.
-		local plateW = math.clamp(#upperSpeaker * 9 + 24, 72, 260)
-		nameplate.frame.Size = UDim2.fromOffset(plateW, 26)
-		nameplate.frame.Position = UDim2.fromOffset(if isAlly then 608 - plateW - 12 else 12, -18)
+		-- Auto-fit nameplate width to exact rendered text width; enemies align left, player/allies align right.
+		local measuredW = TextService:GetTextSize(upperSpeaker, MenuKit.TEXT, Enum.Font.Arcade, Vector2.new(420, 24)).X
+		local plateW = math.clamp(math.ceil(measuredW) + 22, 68, 340)
+		nameplateFrame.Size = UDim2.fromOffset(plateW, 24)
+		nameplateFrame.Position = UDim2.fromOffset(if isAlly then 608 - plateW - 12 else 12, -18)
 		speakerLabel.Size = UDim2.fromOffset(plateW - 20, 20)
 		speakerLabel.TextXAlignment = if isAlly then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left
 		speakerLabel.Text = upperSpeaker
@@ -442,7 +451,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 					return
 				end
 				local t = os.clock() - t0
-				dialogueGroup.Rotation = math.sin(t * 1.4) * 0.9
+				dialogueGroup.Rotation = math.sin(t * 1.4) * 0.75
 			end)
 		end
 
@@ -450,8 +459,8 @@ function TutorialScene.new(displayOrder: number?): Scene
 		portraitContent:ClearAllChildren()
 		if portrait and (portrait.spriteKey or portrait.appearance) then
 			portraitClip.Visible = true
-			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 218, -148)
-			portraitContent.Position = UDim2.fromOffset(if isAlly then -8 else -8, 12)
+			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 218, -138)
+			portraitContent.Position = UDim2.fromOffset(105, 198)
 			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
 		else
 			portraitClip.Visible = false

@@ -208,9 +208,11 @@ function ServerSelect.new(canvas: Frame, callbacks: Callbacks): Page
 		local now = os.time()
 		if entry then
 			detailName.Text = entry.name
-			detailPlayers.Text = `PLAYERS: {entry.players}/{entry.maxPlayers}`
-			detailPlayers.TextColor3 = if entry.players >= entry.maxPlayers then Colors.Crimson else Colors.Emerald
-			detailUptime.Text = `UPTIME:  {uptime(now - entry.startedAt)}`
+			local pct = math.floor((entry.players / math.max(1, entry.maxPlayers)) * 100)
+			detailPlayers.Text = `PLAYERS: {entry.players}/{entry.maxPlayers} ({pct}% FULL)`
+			detailPlayers.TextColor3 = if entry.players >= entry.maxPlayers then Colors.Crimson elseif pct >= 70 then Colors.GoldHi else Colors.Emerald
+			local pingMs = math.max(1, math.round(game:GetService("Players").LocalPlayer:GetNetworkPing() * 1000))
+			detailUptime.Text = `UPTIME: {uptime(now - entry.startedAt)}  ·  {pingMs}ms`
 			detailNote.Text = if entry.isCurrent then "YOU'RE IN THIS SERVER" else ""
 			friendsTitle.Text = `FRIENDS IN SERVER ({#entry.friends}):`
 			for i, line in friendLines do

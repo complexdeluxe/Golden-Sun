@@ -205,7 +205,7 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	local veil = PixelUi.frame(layer, name, 0, 0, WindowKit.W, WindowKit.H, Colors.Veil)
 	veil.BackgroundTransparency = 1
 	veil.Active = true
-	TweenService:Create(veil, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.68 }):Play()
+	TweenService:Create(veil, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.68 }):Play()
 	local outside = PixelUi.button(veil, "Outside", 0, 0, WindowKit.W, WindowKit.H, "")
 	outside.Activated:Connect(onClose)
 
@@ -214,9 +214,9 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
 	holder.Active = true
 	local pop = Instance.new("UIScale")
-	pop.Scale = 0.5
+	pop.Scale = 0.62
 	pop.Parent = holder
-	TweenService:Create(pop, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	TweenService:Create(pop, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 
 	local panel = MenuKit.panel(holder, "Panel", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, title)
 	-- Clicks inside the window must not reach the veil behind it.
@@ -228,6 +228,7 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	local close = WindowKit.button(panel.frame, "Close", WindowKit.WINDOW_W - 26, 3, 22, 16, "X", "Normal", MenuKit.SMALL)
 	close.frame.ZIndex = 4
 	close.button.Activated:Connect(onClose)
+	local closing = false
 	return {
 		veil = veil,
 		panel = panel.frame,
@@ -235,7 +236,16 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 		title = titleLabel,
 		close = close,
 		destroy = function()
-			veil:Destroy()
+			if closing or not veil.Parent then return end
+			closing = true
+			outside.Active = false
+			local shrink = TweenService:Create(pop, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.84 })
+			local fade = TweenService:Create(veil, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
+			shrink:Play()
+			fade:Play()
+			shrink.Completed:Once(function()
+				if veil.Parent then veil:Destroy() end
+			end)
 		end,
 	}
 end

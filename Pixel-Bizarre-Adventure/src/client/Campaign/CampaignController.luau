@@ -92,6 +92,36 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 	local screens = PixelUi.frame(root, "Screens", 0, 0, 320, 180)
 	local loading = PixelUi.label(root, "Loading", 0, 84, 320, 10, "LOADING...", Colors.TextDim, Enum.TextXAlignment.Center)
 
+	-- Server-wide Rare Drop Announcement Banner (slides down from top on rare/boss loot).
+	local rareBannerOutline, rareBannerFill = PixelUi.box(root, "RareDropBanner", 32, -24, 256, 18, Color3.fromRGB(40, 16, 68))
+	rareBannerOutline.BackgroundColor3 = CampaignUi.Colors.Gold
+	rareBannerOutline.ZIndex = 25
+	rareBannerOutline.Visible = false
+	local rareBannerLabel = PixelUi.label(rareBannerFill, "Text", 4, 2, 246, 12, "", CampaignUi.Colors.Gold, Enum.TextXAlignment.Center)
+	local rareToken = 0
+	local function announceRareDrop(who: string, itemName: string)
+		rareToken += 1
+		local token = rareToken
+		rareBannerLabel.Text = `★ RARE DROP! {string.upper(who)} OBTAINED {string.upper(itemName)}! ★`
+		rareBannerOutline.Position = UDim2.fromOffset(32, -22)
+		rareBannerOutline.Visible = true
+		local TweenService = game:GetService("TweenService")
+		TweenService:Create(rareBannerOutline, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(32, 4),
+		}):Play()
+		task.delay(4.0, function()
+			if rareToken == token and rareBannerOutline.Parent then
+				local out = TweenService:Create(rareBannerOutline, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+					Position = UDim2.fromOffset(32, -24),
+				})
+				out.Completed:Once(function()
+					if rareToken == token then rareBannerOutline.Visible = false end
+				end)
+				out:Play()
+			end
+		end)
+	end
+
 	-- Just under the top bar, clear of the station buttons and START.
 	local toastOutline, toastFill = PixelUi.box(root, "Toast", 60, 16, 200, 14, Colors.PanelLight)
 	toastOutline.ZIndex = 10
@@ -325,6 +355,13 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		if active then
 			active:setBusy(busy)
 			active:render(current)
+			if current.scene.kind == "ActResults" and current.scene.result.outcome == "Clear" then
+				local drops = current.scene.result.rewards.items
+				if #drops > 0 and current.scene.result.nodeId == "Castle" then
+					local who = if options and options.identity and options.identity.name then options.identity.name else "A STAND USER"
+					announceRareDrop(who, drops[1].item.label)
+				end
+			end
 		elseif kind == "Tutorial" or kind == "OriginSelect" then
 			loading.Text = "STARTING THE TUTORIAL..."
 			task.defer(runTutorial, kind)

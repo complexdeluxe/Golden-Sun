@@ -219,9 +219,9 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 	scene.setBackdrop(true)
 	scene.showRainStreaks(true)
 	Audio.stopMusic()
-	local darioRevealed = { spriteKey = "DarioIdle", hidden = false }
-	scene.say("Dario Brando", "Tch... this one's more trouble than a few trinkets are worth!", DARIO, darioRevealed)
-	scene.say("Dario Brando", "Come on, woman, we're leaving!", DARIO, darioRevealed)
+	-- Characters are already standing on stage here, so no duplicate dialogue portrait needed.
+	scene.say("Dario Brando", "Tch... this one's more trouble than a few trinkets are worth!", DARIO)
+	scene.say("Dario Brando", "Come on, woman, we're leaving!", DARIO)
 	scene.hideDialogue()
 	scene.run("dario", PixelUi.NATIVE_WIDTH + 20, 1.1)
 	task.wait(0.25)

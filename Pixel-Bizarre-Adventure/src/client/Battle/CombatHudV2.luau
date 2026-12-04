@@ -411,6 +411,92 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	tipBox.ZIndex = 9
 	tipBox.Visible = false
 
+	-- Defensive Block / Dodge QTE bar (triggers on incoming enemy hits) -------------
+	local defBox, defFill = Hud.box(hud, "DefendQte", 104, 112, 112, 16, Night.Dock)
+	defBox.BackgroundColor3 = Night.Gold
+	defBox.ZIndex = 12
+	defBox.Visible = false
+	local defLabel = Hud.label(defFill, "Prompt", 2, 0, 106, 7, "DEFEND! [SPACE / CLICK]", Night.GoldHi, Enum.TextXAlignment.Center)
+	local defTrack = Hud.frame(defFill, "Track", 4, 8, 102, 5, Colors.HpBack)
+	local defBlockZone = Hud.frame(defTrack, "Block", 30, 0, 42, 5, Colors.Active)
+	defBlockZone.BackgroundTransparency = 0.25
+	local defDodgeZone = Hud.frame(defTrack, "Dodge", 45, 0, 12, 5, Night.GoldHi)
+	local defCursor = Hud.frame(defTrack, "Cursor", 0, -1, 3, 7, Color3.new(1, 1, 1))
+	defCursor.ZIndex = 3
+	local defPress = Hud.button(defBox, "Press", 0, 0, 112, 16, "")
+	defPress.ZIndex = 13
+	local defActive = false
+	local defProgress = 0
+	local defConn: RBXScriptConnection? = nil
+	local function endDefendQte(grade: "Dodge" | "Block" | "Miss")
+		if not defActive then return end
+		defActive = false
+		if defConn then
+			defConn:Disconnect()
+			defConn = nil
+		end
+		if grade == "Dodge" then
+			defLabel.Text = "PERFECT DODGE!"
+			defLabel.TextColor3 = Night.GoldHi
+			local snap = lastSnapshot
+			local pv = if snap then fighters[snap.playerActorId] else nil
+			if pv and pv.sprite.Parent then
+				local step = TweenService:Create(pv.sprite, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(-12, 0) })
+				step.Completed:Once(function()
+					if pv.sprite.Parent then
+						TweenService:Create(pv.sprite, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = UDim2.fromOffset(0, 0) }):Play()
+					end
+				end)
+				step:Play()
+			end
+			task.delay(0.45, function() if not defActive then defBox.Visible = false end end)
+		elseif grade == "Block" then
+			defLabel.Text = "BLOCKED!"
+			defLabel.TextColor3 = Colors.Active
+			Audio.sfx("Guard")
+			task.delay(0.45, function() if not defActive then defBox.Visible = false end end)
+		else
+			defBox.Visible = false
+		end
+	end
+	local function triggerDefendInput()
+		if not defActive then return end
+		if defProgress >= 0.43 and defProgress <= 0.57 then
+			endDefendQte("Dodge")
+		elseif defProgress >= 0.28 and defProgress <= 0.72 then
+			endDefendQte("Block")
+		else
+			endDefendQte("Miss")
+		end
+	end
+	defPress.Activated:Connect(triggerDefendInput)
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed or not defActive then return end
+		if input.KeyCode == Enum.KeyCode.Space then
+			triggerDefendInput()
+		end
+	end)
+	local function startDefendQte()
+		if defActive then return end
+		defActive = true
+		defProgress = 0
+		defLabel.Text = "DEFEND! [SPACE / CLICK]"
+		defLabel.TextColor3 = Night.GoldHi
+		defCursor.Position = Hud.offset(0, -1)
+		defBox.Visible = true
+		local duration = if speedFast then 0.45 else 0.65
+		local t0 = os.clock()
+		defConn = RunService.RenderStepped:Connect(function()
+			if not defActive then return end
+			defProgress = (os.clock() - t0) / duration
+			if defProgress >= 1 then
+				endDefendQte("Miss")
+				return
+			end
+			defCursor.Position = Hud.offset(math.round(defProgress * 99), -1)
+		end)
+	end
+
 	-- Top-centre turn order bar -----------------------------------------------------
 	local turnBar, turnBarFill = Hud.box(hud, "TurnQueue", TURN_BAR_X, TURN_BAR_Y, TURN_BAR_W, TURN_BAR_H, Night.Dock)
 	turnBar.BackgroundColor3 = Night.Gold
@@ -1340,43 +1426,59 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			chipFrame:Destroy()
 		end
 		table.clear(turnChips)
-		local rawList = snapshot.turnOrder
-		local visibleCount = math.min(#rawList, 4)
-		turnBar.Visible = visibleCount > 0 and snapshot.outcome == "InProgress"
-		if not turnBar.Visible then
+		if snapshot.outcome ~= "InProgress" then
+			turnBar.Visible = false
 			return
 		end
-		-- Rotate queue so the active fighter is always first on the left,
-		-- and finished fighters wrap smoothly to the back of the queue.
-		local startIdx = 1
-		for i, entry in rawList do
-			if entry.actorId == snapshot.activeActorId then
-				startIdx = i
-				break
+		-- Build a full rotating queue of ALL living actors (never shrinking to 1 chip mid-round):
+		-- remaining turnOrder entries first, then already-acted living actors sorted by speed.
+		local queueIds: { string } = {}
+		local seen: { [string]: boolean } = {}
+		if snapshot.activeActorId and actors[snapshot.activeActorId] and actors[snapshot.activeActorId].hp > 0 then
+			table.insert(queueIds, snapshot.activeActorId)
+			seen[snapshot.activeActorId] = true
+		end
+		for _, entry in snapshot.turnOrder do
+			local a = actors[entry.actorId]
+			if a and a.hp > 0 and not seen[a.id] then
+				table.insert(queueIds, a.id)
+				seen[a.id] = true
 			end
 		end
-		local ordered = {}
-		for offset = 0, visibleCount - 1 do
-			local idx = ((startIdx - 1 + offset) % #rawList) + 1
-			table.insert(ordered, rawList[idx])
+		local rest: { Actor } = {}
+		for _, a in snapshot.actors do
+			if a.hp > 0 and not seen[a.id] then
+				table.insert(rest, a)
+			end
+		end
+		table.sort(rest, function(a, b) return a.speed > b.speed end)
+		for _, a in rest do
+			table.insert(queueIds, a.id)
+		end
+
+		local visibleCount = math.min(#queueIds, 4)
+		turnBar.Visible = visibleCount > 0
+		if not turnBar.Visible then
+			return
 		end
 		local shifted = lastTurnActiveId ~= nil and lastTurnActiveId ~= snapshot.activeActorId
 		lastTurnActiveId = snapshot.activeActorId
 		turnBarFill.ClipsDescendants = true
-		local slotW = math.floor((TURN_BAR_W - 4 - (visibleCount - 1) * 2) / visibleCount)
+		local innerW = TURN_BAR_W - 2
+		local slotW = math.floor((innerW - 2 - (visibleCount - 1) * 2) / visibleCount)
 		local x = 1
 		for index = 1, visibleCount do
-			local entry = ordered[index]
-			local actor = actors[entry.actorId]
-			local isActive = entry.actorId == snapshot.activeActorId
+			local actorId = queueIds[index]
+			local actor = actors[actorId]
+			local isActive = actorId == snapshot.activeActorId
 			local isEnemy = actor ~= nil and actor.team == "Enemy"
 			local fillCol = if isActive then Night.GoldHi elseif isEnemy then Night.Banner else Night.Select
 			local textCol = if isActive then Colors.Ink elseif isEnemy then Colors.Heavy else Colors.Text
-			local startX = if shifted then x + slotW + 2 else x
-			local outline = chip(turnBarFill, `Turn{index}`, startX, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, entry.actorId), fillCol, textCol)
+			local startX = if shifted then x + math.min(slotW, 36) else x
+			local outline = chip(turnBarFill, `Turn{index}`, startX, 1, slotW, TURN_BAR_H - 4, shortName(snapshot, actorId), fillCol, textCol)
 			outline.BackgroundColor3 = if isActive then Night.Gold else Night.Dock
 			if shifted then
-				TweenService:Create(outline, TweenInfo.new(0.22 / speedMultiplier, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				TweenService:Create(outline, TweenInfo.new(0.20 / speedMultiplier, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 					Position = Hud.offset(x, 1),
 				}):Play()
 			end
@@ -2448,6 +2550,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				schedule(baseDelay, function() Audio.sfx("Guard") end)
 			end
 			if event.kind == "Damage" and event.targetId then
+				if event.targetId == snapshot.playerActorId and event.actorId ~= snapshot.playerActorId and snapshot.outcome == "InProgress" then
+					schedule(math.max(0, baseDelay - 0.12), startDefendQte)
+				end
 				if event.actorId and not acted[event.actorId] then
 					acted[event.actorId] = true
 					animate(event.actorId, attackClip(event.moveId), baseDelay)

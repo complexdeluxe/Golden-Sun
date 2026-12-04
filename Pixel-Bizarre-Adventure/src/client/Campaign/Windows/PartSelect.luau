@@ -98,15 +98,57 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	local body = window.body
 	body.ClipsDescendants = true
 
-	-- The selected Part's art behind everything, dimmed and greyed.
-	local backdrop = PixelUi.image(body, "Backdrop", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
-	backdrop.ScaleType = Enum.ScaleType.Crop
-	backdrop.ImageColor3 = Color3.fromRGB(120, 112, 136)
-	backdrop.ImageTransparency = 0.35
+	-- Crossfading dual backdrops so switching Parts fades smoothly instead of jump-cutting.
+	local backdropA = PixelUi.image(body, "BackdropA", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
+	backdropA.ScaleType = Enum.ScaleType.Crop
+	backdropA.ImageColor3 = Color3.fromRGB(120, 112, 136)
+	backdropA.ImageTransparency = 0.35
+	local backdropB = PixelUi.image(body, "BackdropB", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
+	backdropB.ScaleType = Enum.ScaleType.Crop
+	backdropB.ImageColor3 = Color3.fromRGB(120, 112, 136)
+	backdropB.ImageTransparency = 1
 	local dim = PixelUi.frame(body, "Dim", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, Colors.Veil)
 	dim.BackgroundTransparency = 0.35
 
 	local centerX, centerY = WindowKit.WINDOW_W // 2, 118
+	-- Animated 5-fps pixel fire aura behind the center card for PERFECT CLEAR Parts (11/11).
+	local fireAura = PixelUi.frame(body, "PerfectFireAura", centerX, centerY, CENTER_W + 24, CENTER_H + 24)
+	fireAura.AnchorPoint = Vector2.new(0.5, 0.5)
+	fireAura.ZIndex = 1
+	fireAura.Visible = false
+	local flames: { Frame } = {}
+	local flameColors = { Color3.fromRGB(255, 110, 40), Color3.fromRGB(255, 196, 56), Color3.fromRGB(196, 96, 255) }
+	for i = 1, 24 do
+		local side = (i - 1) % 4
+		local t = ((i - 1) // 4 + 0.5) / 6
+		local fx, fy = 0, 0
+		if side == 0 then fx = math.round(t * (CENTER_W + 16)); fy = 2
+		elseif side == 1 then fx = math.round(t * (CENTER_W + 16)); fy = CENTER_H + 14
+		elseif side == 2 then fx = 2; fy = math.round(t * (CENTER_H + 14))
+		else fx = CENTER_W + 14; fy = math.round(t * (CENTER_H + 14))
+		end
+		local flame = PixelUi.frame(fireAura, `Flame{i}`, fx, fy, 10, 10, flameColors[(i % 3) + 1])
+		flame.BackgroundTransparency = 0.2
+		table.insert(flames, flame)
+	end
+	local fireAlive = true
+	task.spawn(function()
+		local tickIdx = 0
+		while fireAlive and fireAura.Parent do
+			if fireAura.Visible then
+				tickIdx += 1
+				for i, flame in flames do
+					local phase = (tickIdx + i) % 3
+					flame.BackgroundColor3 = flameColors[phase + 1]
+					local sz = if phase == 0 then 12 elseif phase == 1 then 9 else 7
+					flame.Size = UDim2.fromOffset(sz, sz)
+					flame.BackgroundTransparency = if phase == 2 then 0.45 else 0.15
+				end
+			end
+			task.wait(0.2) -- 5 fps retro pixel fire flicker
+		end
+	end)
+
 	local left = card(body, "Left", SIDE_W, SIDE_H)
 	left.frame.Position = UDim2.fromOffset(centerX - 206, centerY)
 	local right = card(body, "Right", SIDE_W, SIDE_H)
@@ -161,33 +203,73 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		target.title.Text = if big then "" else style.short
 	end
 
-	local function render()
+	local lastBackdropArt = ""
+	local function render(slideDir: number?)
 		paint(center, index, true)
 		paint(left, if index > 1 then index - 1 else nil, false)
 		paint(right, if index < 5 then index + 1 else nil, false)
 		prev.Visible = index > 1
 		nextButton.Visible = index < 5
+
+		-- Smooth sliding + scaling carousel transition when stepping left/right.
+		if slideDir and slideDir ~= 0 then
+			local info = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			center.frame.Position = UDim2.fromOffset(centerX + slideDir * 130, centerY)
+			center.frame.Size = UDim2.fromOffset(SIDE_W + 40, SIDE_H + 22)
+			TweenService:Create(center.frame, info, {
+				Position = UDim2.fromOffset(centerX, centerY),
+				Size = UDim2.fromOffset(CENTER_W, CENTER_H),
+			}):Play()
+			if left.frame.Visible then
+				left.frame.Position = UDim2.fromOffset(centerX - 206 + slideDir * 80, centerY)
+				TweenService:Create(left.frame, info, { Position = UDim2.fromOffset(centerX - 206, centerY) }):Play()
+			end
+			if right.frame.Visible then
+				right.frame.Position = UDim2.fromOffset(centerX + 206 + slideDir * 80, centerY)
+				TweenService:Create(right.frame, info, { Position = UDim2.fromOffset(centerX + 206, centerY) }):Play()
+			end
+		end
+
 		local style = PartArt.style(index)
 		local view = byPart(index)
-		backdrop.Image = PartArt.thumbnail(index) or ""
+		local nextArt = PartArt.thumbnail(index) or ""
+		if nextArt ~= lastBackdropArt then
+			backdropB.Image = lastBackdropArt
+			backdropB.ImageTransparency = if lastBackdropArt ~= "" then 0.35 else 1
+			backdropA.Image = nextArt
+			backdropA.ImageTransparency = 1
+			lastBackdropArt = nextArt
+			local fadeInfo = TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			TweenService:Create(backdropA, fadeInfo, { ImageTransparency = 0.35 }):Play()
+			TweenService:Create(backdropB, fadeInfo, { ImageTransparency = 1 }):Play()
+		end
 		heading.Text = `PART {index}  ·  {string.upper(style.title)}`
-		centerStroke.Color = if view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
+		local perfectClear = view ~= nil and view.castleCleared and view.clearedNodes >= view.totalNodes
+		fireAura.Visible = perfectClear
+		centerStroke.Color = if perfectClear then Color3.fromRGB(196, 96, 255) elseif view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
 		if not view or view.state == "Locked" then
 			status.Text = if view and view.requirement then string.upper(view.requirement) else "COMING SOON"
 			status.TextColor3 = Colors.Muted
 			go.setStyle("Muted")
+		elseif perfectClear then
+			status.Text = `PERFECT CLEAR  ·  {view.clearedNodes} / {view.totalNodes}`
+			status.TextColor3 = Color3.fromRGB(204, 118, 255)
+			go.setStyle("Primary")
 		else
-			status.Text = if view.state == "Cleared" then `CLEARED  ·  {view.clearedNodes} / {view.totalNodes}`
-				else `{view.clearedNodes} / {view.totalNodes} CLEARED`
-			status.TextColor3 = if view.state == "Cleared" then Colors.Emerald else Colors.Text
+			-- Show out of 10 until the secret Castle is unlocked/cleared so it isn't spoiled.
+			local shownTotal = if view.clearedNodes >= 10 then view.totalNodes else math.max(10, view.totalNodes - 1)
+			status.Text = `{view.clearedNodes} / {shownTotal} CLEARED`
+			status.TextColor3 = Colors.Text
 			go.setStyle("Primary")
 		end
 	end
 
 	local function step(delta: number)
 		if leaving then return end
-		index = math.clamp(index + delta, 1, 5)
-		render()
+		local nextIdx = math.clamp(index + delta, 1, 5)
+		if nextIdx == index then return end
+		index = nextIdx
+		render(delta)
 	end
 
 	local function pick()
@@ -232,6 +314,7 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 			if not leaving then render() end
 		end,
 		destroy = function()
+			fireAlive = false
 			window.destroy()
 		end,
 	}

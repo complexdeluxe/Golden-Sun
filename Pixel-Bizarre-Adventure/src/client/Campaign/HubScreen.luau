@@ -34,6 +34,7 @@ local HallScreen = require(script.Parent.Parent.Lineage.HallScreen)
 local ActivitiesScreen = require(script.Parent.Parent.Activities.ActivitiesScreen)
 local WindowKit = require(script.Parent.Windows.WindowKit)
 local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
+local BazaarWindow = require(script.Parent.Windows.BazaarWindow)
 local PartyWindow = require(script.Parent.Windows.PartyWindow)
 local PartSelect = require(script.Parent.Windows.PartSelect)
 local StationWindow = require(script.Parent.Windows.StationWindow)
@@ -815,12 +816,14 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		picker = nil
 		if open then open.destroy() end
 	end
-	local function openPopup(kind: "Bag" | "Party")
+	local function openPopup(kind: "Bag" | "Party" | "Shop")
 		if busy or overlay or openingStation or popup or picker then return end
 		local current = snapshot
 		if not current then return end
 		if kind == "Bag" then
 			popup = CharacterWindow.open(windowLayer, { actions = actions, identity = actions.identity, onClose = closePopup })
+		elseif kind == "Shop" then
+			popup = BazaarWindow.open(windowLayer, { actions = actions, onClose = closePopup })
 		else
 			local identity = actions.identity
 			popup = PartyWindow.open(windowLayer, {
@@ -1043,28 +1046,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	setOut.button.Activated:Connect(venture)
 
 	local function openTab(tab: Station)
-		if tab == "Bag" or tab == "Party" then
+		if tab == "Bag" or tab == "Party" or (town and tab == "Shop") then
 			openPopup(tab)
 			return
 		end
 		if busy or overlay or openingStation or popup or picker or shopWindow then return end
 		station, selection = tab, nil
-		if town and tab == "Shop" then
-			local window = StationWindow.open(windowLayer, "Shop", "BAZAAR", closeShop)
-			shopWindow = window
-			-- Strip old hardcoded Hub left column (character preview, Origin, Bag, Party, Back) in Bazaar mode.
-			stage.Visible = false
-			originLabel.Visible = false
-			stationButtons.Bag.outline.Visible = false
-			stationButtons.Party.outline.Visible = false
-			backToTown.outline.Visible = false
-			content.Position = UDim2.fromOffset(52, 16)
-			frame.Parent = window.holder
-			frame.Visible = true
-			window.theme()
-			rerender()
-			return
-		end
 		showTown(false)
 		rerender()
 	end
