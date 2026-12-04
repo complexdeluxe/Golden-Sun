@@ -176,15 +176,16 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 64, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
 	nextMark.Visible = false
 
-	-- Borderless enlarged upper-body speaker bust rising cleanly above the top edge of the dialogue box.
-	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 390, -134, 210, 136)
+	-- Large borderless upper-body speaker bust (4.2x on 640x360 overlay = ~2.1x world size).
+	-- Head sits cleanly near top of clip; waist meets top edge of dialogue box; legs are cropped out.
+	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 360, -163, 240, 165)
 	portraitClip.ClipsDescendants = true
 	portraitClip.ZIndex = 4
 	portraitClip.Visible = false
-	local portraitContent = PixelUi.frame(portraitClip, "Content", 105, 96, 96, 96)
+	local portraitContent = PixelUi.frame(portraitClip, "Content", 120, 118, 96, 96)
 	portraitContent.AnchorPoint = Vector2.new(0.5, 0.5)
 	local portraitScale = Instance.new("UIScale")
-	portraitScale.Scale = 2.0
+	portraitScale.Scale = 4.2
 	portraitScale.Parent = portraitContent
 
 	local flash = PixelUi.frame(overlay, "Flash", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT, Color3.new(1, 1, 1))
@@ -468,12 +469,12 @@ function TutorialScene.new(displayOrder: number?): Scene
 			end)
 		end
 
-		-- Borderless enlarged upper-body speaker bust (allies on left, enemies on right).
+		-- Large borderless upper-body speaker bust (allies on left, enemies on right).
 		portraitContent:ClearAllChildren()
 		if portrait and (portrait.spriteKey or portrait.appearance) then
 			portraitClip.Visible = true
-			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 218, -134)
-			portraitContent.Position = UDim2.fromOffset(105, 96)
+			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 248, -163)
+			portraitContent.Position = UDim2.fromOffset(120, 118)
 			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
 		else
 			portraitClip.Visible = false
