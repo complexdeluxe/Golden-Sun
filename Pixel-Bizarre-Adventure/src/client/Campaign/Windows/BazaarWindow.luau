@@ -32,6 +32,7 @@ local BazaarWindow = {}
 function BazaarWindow.open(layer: Frame, options: Options): Window
 	local actions = options.actions
 	local window = WindowKit.window(layer, "BazaarWindow", "BAZAAR", options.onClose)
+	window.setBackdrop(WindowKit.asset("StationBazaarLuxury"))
 	local body = window.body
 	local snapshot: Snapshot? = nil
 	local busy = false

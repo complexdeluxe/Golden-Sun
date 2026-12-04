@@ -104,8 +104,18 @@ export type Host = {
 
 local StationWindow = {}
 
+local STATION_BACKDROPS: { [string]: string } = {
+	["THE BLACKSMITH"] = "StationBlacksmith",
+	["BLACKSMITH"] = "StationBlacksmith",
+	["EXPEDITION BOARD"] = "StationExpeditionBoard",
+}
+
 function StationWindow.open(layer: Frame, name: string, title: string, onClose: () -> ()): Host
 	local window = WindowKit.window(layer, name, title, onClose)
+	local bgKey = STATION_BACKDROPS[string.upper(title)]
+	if bgKey then
+		window.setBackdrop(WindowKit.asset(bgKey))
+	end
 	local bodyW, bodyH = WindowKit.WINDOW_W - 16, WindowKit.WINDOW_H - WindowKit.BODY_Y - 10
 	local scale = math.min(bodyW / 320, bodyH / 180)
 	local holder = PixelUi.frame(window.body, "Station",
@@ -122,6 +132,13 @@ function StationWindow.open(layer: Frame, name: string, title: string, onClose: 
 		holder = holder,
 		theme = function()
 			hooks = theme(holder)
+			if bgKey then
+				for _, child in holder:GetChildren() do
+					if child:IsA("Frame") then
+						child.BackgroundTransparency = 0.55
+					end
+				end
+			end
 		end,
 		destroy = function()
 			if closed then return end

@@ -127,6 +127,10 @@ export type AssetKey =
 	| "TheWorldSheet"
 	| "EmperorSheet"
 	| "AnubisSheet"
+	| "StationBazaarLuxury"
+	| "StationExpeditionBoard"
+	| "StationBlacksmith"
+	| "StationCatacombs"
 
 -- Asset 0 is an unset placeholder. Render a local fallback for it.
 local assets: { [AssetKey]: AssetId } = {
@@ -253,6 +257,10 @@ local assets: { [AssetKey]: AssetId } = {
 	TheWorldSheet = "rbxassetid://73191403027477", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmperorSheet = "rbxassetid://104152246077452", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	AnubisSheet = "rbxassetid://138418549971432", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
+	StationBazaarLuxury = "rbxthumb://type=Asset&id=103538250244974&w=768&h=432", -- [STATION] Bazaar Luxury Boutique backdrop (decal 103538250244974)
+	StationExpeditionBoard = "rbxthumb://type=Asset&id=78525820061978&w=768&h=432", -- [STATION] Expedition Board backdrop (decal 78525820061978)
+	StationBlacksmith = "rbxthumb://type=Asset&id=102985889516505&w=768&h=432", -- [STATION] Blacksmith Forge backdrop (decal 102985889516505)
+	StationCatacombs = "rbxthumb://type=Asset&id=137124691594120&w=768&h=432", -- [STATION] Catacombs Subway backdrop (decal 137124691594120)
 }
 
 return table.freeze(assets)

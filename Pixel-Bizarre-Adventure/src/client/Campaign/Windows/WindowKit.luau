@@ -196,6 +196,7 @@ export type Window = {
 	body: Frame,
 	title: TextLabel,
 	close: Button,
+	setBackdrop: (assetId: string?) -> (),
 	destroy: () -> (),
 }
 
@@ -224,6 +225,24 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	if panelFill and panelFill:IsA("Frame") then
 		panelFill.BackgroundTransparency = 0.14
 	end
+	-- Optional soft-blurred station art backdrop inside the window behind the translucent purple tint.
+	local stationBg = Instance.new("ImageLabel")
+	stationBg.Name = "StationBackdrop"
+	stationBg.BackgroundTransparency = 1
+	stationBg.BorderSizePixel = 0
+	stationBg.Position = UDim2.fromOffset(2, WindowKit.BODY_Y)
+	stationBg.Size = UDim2.fromOffset(WindowKit.WINDOW_W - 4, WindowKit.WINDOW_H - WindowKit.BODY_Y - 2)
+	stationBg.ScaleType = Enum.ScaleType.Crop
+	stationBg.ResampleMode = Enum.ResamplerMode.Default
+	stationBg.ImageColor3 = Color3.fromRGB(190, 175, 220)
+	stationBg.ImageTransparency = 0.28
+	stationBg.ZIndex = 0
+	stationBg.Visible = false
+	stationBg.Parent = panel.frame
+	local stationTint = PixelUi.frame(panel.frame, "StationTint", 2, WindowKit.BODY_Y, WindowKit.WINDOW_W - 4, WindowKit.WINDOW_H - WindowKit.BODY_Y - 2, Colors.PanelDark)
+	stationTint.BackgroundTransparency = 0.55
+	stationTint.ZIndex = 0
+	stationTint.Visible = false
 	-- Clicks inside the window must not reach the veil behind it.
 	local swallow = PixelUi.button(panel.frame, "Swallow", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, "")
 	swallow.ZIndex = 0
@@ -240,6 +259,15 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 		body = body,
 		title = titleLabel,
 		close = close,
+		setBackdrop = function(assetId: string?)
+			local has = assetId ~= nil and assetId ~= ""
+			stationBg.Image = assetId or ""
+			stationBg.Visible = has
+			stationTint.Visible = has
+			if panelFill and panelFill:IsA("Frame") then
+				panelFill.BackgroundTransparency = if has then 0.52 else 0.14
+			end
+		end,
 		destroy = function()
 			if closing or not veil.Parent then return end
 			closing = true
