@@ -39,8 +39,6 @@ local FRAME_COUNTS: { [string]: number } = {
 
 -- Static battle idles whose character has a sheet.
 local SHEET_FOR_STATIC: { [string]: string } = {
-	KakyoinIdle = "HierophantGreenSheet",
-	AvdolIdle = "MagiciansRedSheet",
 	BlackSabbathIdle = "BlackSabbathStandSheet",
 }
 
