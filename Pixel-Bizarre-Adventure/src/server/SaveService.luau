@@ -20,13 +20,24 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	elseif useStudioDataStore then
 		dataStore = DataStoreService:GetDataStore("PBA_TutorialProfiles_Studio_v1")
 	end
+	local getOptions: any = nil
+	if dataStore then
+		local okOpt, opt = pcall(function()
+			local o = Instance.new("DataStoreGetOptions")
+			o.UseCache = false
+			return o
+		end)
+		if okOpt then getOptions = opt end
+	end
 
 	local function loadKey(key: string): (unknown, boolean)
 		local db = dataStore
 		if not db then return memory[key], true end
-		local ok, raw = pcall(function() return db:GetAsync(key) end)
+		local ok, raw = pcall(function()
+			return if getOptions then (db :: any):GetAsync(key, getOptions) else db:GetAsync(key)
+		end)
 		if not ok then
-			warn("Profile load failed")
+			warn("Profile load failed:", raw)
 			return nil, false
 		end
 		return raw, true
@@ -41,7 +52,7 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 		end
 		local ok, raw = pcall(function() return db:UpdateAsync(key, transform) end)
 		if not ok then
-			warn("Profile update failed")
+			warn("Profile update failed:", raw)
 			return nil, false
 		end
 		return raw, true

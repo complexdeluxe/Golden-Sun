@@ -65,8 +65,9 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 	end)
 
 	local function sendAdmin(command: string, value: any?, label: string)
-		actions.submit({ kind = "DevAdmin", command = command, value = value })
-		actions.toast(`DEV: {label}`)
+		if actions.submit({ kind = "DevAdmin", command = command, value = value }) then
+			actions.toast(`DEV: {label}`)
+		end
 	end
 
 	-- Progression & Typed Yen / Level Inputs

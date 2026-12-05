@@ -483,6 +483,22 @@ local function new(
 		return campaign
 	end
 
+	local function adoptLoadedRow(userId: number, state: State, value: unknown): Remote.CampaignResponse?
+		local record = decode(value)
+		if not record then return reject("SaveUnavailable", "Could not refresh this campaign profile.", nil) end
+		local lease = record.lease
+		if not lease or lease.sessionId ~= state.sessionId or lease.expiresAt <= clock() then
+			sessions[userId] = nil
+			return reject("ProfileLocked", "Campaign session expired. Refresh to reconnect.", nil)
+		end
+		local previous = state.record
+		if record.writeRevision >= previous.writeRevision and (not previous.tutorial.tutorialCompleted or record.tutorial.tutorialCompleted)
+			and (not previous.tutorial.origin or previous.tutorial.origin == record.tutorial.origin) then
+			replaceRecord(state, record)
+		end
+		return nil
+	end
+
 	local function get(userId: number): Remote.CampaignResponse
 		local state = sessions[userId]
 		if not state then
@@ -498,19 +514,22 @@ local function new(
 			sessions[userId] = opened
 		else
 			local value, available = store.load(userId)
-			local record = if available then decode(value) else nil
-			if not record then return reject("SaveUnavailable", "Could not refresh this campaign profile.", nil) end
-			local lease = record.lease
-			if not lease or lease.sessionId ~= state.sessionId or lease.expiresAt <= clock() then
-				sessions[userId] = nil
-				return reject("ProfileLocked", "Campaign session expired. Refresh to reconnect.", nil)
-			end
-			local previous = state.record
-			if record.writeRevision >= previous.writeRevision and (not previous.tutorial.tutorialCompleted or record.tutorial.tutorialCompleted)
-				and (not previous.tutorial.origin or previous.tutorial.origin == record.tutorial.origin) then
-				replaceRecord(state, record)
-			end
+			local rejected = if available then adoptLoadedRow(userId, state, value)
+				else reject("SaveUnavailable", "Could not refresh this campaign profile.", nil)
+			if rejected then return rejected end
 		end
+		local settled = settle(userId, state, true)
+		if not settled and not state.fight then drain(userId, state) end
+		return { ok = true, snapshot = settled or snapshot(state) }
+	end
+
+	-- Adopt an already-committed UpdateAsync row directly so Roblox's 4-second
+	-- GetAsync read cache cannot hide live dev workbench edits from the session.
+	local function syncRow(userId: number, value: unknown): Remote.CampaignResponse
+		local state = sessions[userId]
+		if not state then return get(userId) end
+		local rejected = adoptLoadedRow(userId, state, value)
+		if rejected then return rejected end
 		local settled = settle(userId, state, true)
 		if not settled and not state.fight then drain(userId, state) end
 		return { ok = true, snapshot = settled or snapshot(state) }
@@ -905,7 +924,7 @@ local function new(
 	end
 
 	return table.freeze({
-		get = get, submit = submit, renew = renew, close = close,
+		get = get, syncRow = syncRow, submit = submit, renew = renew, close = close,
 		appearance = function(userId: number)
 			local state = sessions[userId]
 			return if state then state.record.profile.appearance else nil

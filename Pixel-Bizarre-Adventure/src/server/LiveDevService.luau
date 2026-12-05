@@ -12,7 +12,7 @@ type Reply = { ok: boolean, message: string?, state: Workbench.Row? }
 type Access = {
 	isSafeHub: (number) -> boolean,
 	withHubAction: <T>(number, () -> T, T) -> T,
-	refreshDevProfile: (Player) -> (),
+	refreshDevProfile: (Player, unknown?) -> (),
 }
 
 local function bind(store: Campaign.Store, access: Access)
@@ -45,7 +45,7 @@ local function bind(store: Campaign.Store, access: Access)
 				return updated
 			end)
 			if not available or type(result) ~= "table" then return { ok = false, message = reason or "Profile change failed." } end
-			access.refreshDevProfile(player)
+			access.refreshDevProfile(player, result)
 			return { ok = true, state = Workbench.read(result :: Workbench.Row) }
 		end, busy)
 	end

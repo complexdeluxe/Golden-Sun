@@ -161,4 +161,86 @@ assert(spLoadout.slotMoveIds[1] == "star_platinum_basic"
 	and spLoadout.finisherMoveId == "star_platinum_finisher",
 	"LoadoutValidator.effective must auto-equip Star Platinum's 4 moves")
 
-print("DevAuth, ClaimBonusYen, devAdmin, and DevWorkbench passed!")
+-- 5. Live DataStore stale-cache simulation: syncRow adopts committed UpdateAsync row
+local liveBacking: { [string]: unknown } = {
+	version = 1,
+	tutorialCompleted = true,
+	origin = "Part3_Stand",
+	campaignWriteRevision = 0,
+	campaign = baseCampaign,
+}
+local cachedRow: { [string]: unknown }? = nil
+local function shallowClone(t: { [string]: unknown }): { [string]: unknown }
+	local out: { [string]: unknown } = {}
+	for k, v in t do out[k] = v end
+	return out
+end
+local staleCacheStore: CampaignSession.Store = {
+	-- Simulate Roblox GetAsync 4s cache returning the pre-workbench row.
+	load = function(_userId) return cachedRow or liveBacking, true end,
+	update = function(_userId, transform)
+		local updated = transform(liveBacking)
+		if updated then
+			liveBacking = updated
+		end
+		return updated, true
+	end,
+}
+local liveSession = CampaignSession.new(
+	staleCacheStore,
+	function() return now end,
+	function() ids += 1; return `live-id-{ids}` end,
+	function() return now end,
+	function() return 0.5 end,
+	bridge
+)
+local liveSnap0 = okSnap(liveSession.get(USER))
+cachedRow = shallowClone(liveBacking)
+local committedRow, staleWbErr = staleCacheStore.update(USER, function(raw)
+	if type(raw) ~= "table" then return nil end
+	local updated, err = DevWorkbench.apply(raw :: DevWorkbench.Row, "stand", "star_platinum", "guid-live", function() return 0.5 end)
+	assert(err == nil, err)
+	return updated
+end)
+assert(committedRow ~= nil and staleWbErr == true)
+
+-- syncRow must adopt Star Platinum + bump revision even though load() returns cachedRow!
+local syncedSnap = okSnap(liveSession.syncRow(USER, committedRow))
+assert(syncedSnap.revision > liveSnap0.revision, "syncRow must advance revision after DevWorkbench commit")
+assert(syncedSnap.loadout ~= nil and syncedSnap.loadout.equippedStand == "star_platinum",
+	"syncRow must equip Star Platinum even when GetAsync is cached")
+assert(syncedSnap.loadout.equipped.slotMoveIds[1] == "star_platinum_basic",
+	"syncRow must expose Star Platinum moves immediately")
+
+-- Subsequent devAdmin write + ActMap battle StartNode must succeed without StaleRevision
+syncedSnap = okSnap(liveSession.devAdmin(USER, "AddYen", 250))
+syncedSnap = okSnap(liveSession.submit(USER, {
+	sessionId = syncedSnap.sessionId,
+	expectedRevision = syncedSnap.revision,
+	kind = "Navigate",
+	destination = "ActMap",
+}))
+assert(syncedSnap.scene.kind == "ActMap")
+local f1Resp = okSnap(liveSession.submit(USER, {
+	sessionId = syncedSnap.sessionId,
+	expectedRevision = syncedSnap.revision,
+	kind = "StartNode",
+	nodeId = "F1",
+	playOptionId = "F1:first",
+}))
+assert(f1Resp.scene.kind == "ActEncounter")
+local battleResp = liveSession.battle(USER, {
+	kind = "Get",
+	request = { battleId = f1Resp.scene.encounter.battleId },
+})
+assert(battleResp.ok == true, "battle Get after syncRow must succeed")
+local foundStarPlatinumBasic = false
+for _, opt in battleResp.snapshot.primaryOptions do
+	if opt.moveId == "star_platinum_basic" then
+		foundStarPlatinumBasic = true
+		break
+	end
+end
+assert(foundStarPlatinumBasic, "StartNode after syncRow must enter battle with Star Platinum's moves")
+
+print("DevAuth, ClaimBonusYen, devAdmin, DevWorkbench, and live syncRow passed!")

@@ -294,9 +294,12 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		return withHubAction(userId, handler, { ok = false, code = "SaveUnavailable", message = "Wait for the current campaign request." })
 	end
 
-	local function refreshDevProfile(player: Player)
-		local response = session.get(player.UserId)
-		if response.ok then updates:FireClient(player, response.snapshot) end
+	local function refreshDevProfile(player: Player, raw: unknown?)
+		local response = if raw ~= nil then session.syncRow(player.UserId, raw) else session.get(player.UserId)
+		if response.ok then
+			hubWorld.sync(player)
+			updates:FireClient(player, response.snapshot)
+		end
 	end
 
 	return table.freeze({ isSafeHub = session.isSafeHub, withLineageAction = withLineageAction, withHubAction = withHubAction,

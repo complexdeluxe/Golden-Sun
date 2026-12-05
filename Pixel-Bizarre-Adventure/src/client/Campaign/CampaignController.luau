@@ -399,10 +399,10 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 	end
 
 	actions = {
-		submit = function(fields: { [string]: any })
+		submit = function(fields: { [string]: any }): boolean
 			local current = snapshot
 			if busy or not current then
-				return
+				return false
 			end
 			local request = table.clone(fields)
 			request.sessionId = current.sessionId
@@ -417,6 +417,7 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 				refresh()
 			end
 			setBusy(false)
+			return response.ok == true
 		end,
 		toast = toast,
 		isMock = connection.isMock,

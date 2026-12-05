@@ -16,8 +16,8 @@ local pages = { "Build", "Stats", "Life", "Bag", "Moves" }
 local function start(playerGui: Instance)
 	local localPlayer = Players.LocalPlayer
 	if not localPlayer or not DevAuth.isAllowed(localPlayer.UserId, RunService:IsStudio()) then return end
-	local remote = ReplicatedStorage.Shared:WaitForChild("LocalDevWorkbench", 5)
-	if not remote or not remote:IsA("RemoteFunction") then return end
+	local remote = ReplicatedStorage.Shared:WaitForChild("LocalDevWorkbench")
+	if not remote:IsA("RemoteFunction") then return end
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "LiveDevPanel"
@@ -116,11 +116,11 @@ local function start(playerGui: Instance)
 		busy = false
 		if ok and type(reply) == "table" and reply.ok then
 			selected = reply.state
-			status.Text = confirmation or "Local test profile"
+			status.Text = confirmation or "Test profile ready"
 			render()
 			return true
 		else
-			status.Text = if ok and type(reply) == "table" then reply.message or "Action unavailable." else "Local server unavailable."
+			status.Text = if ok and type(reply) == "table" then reply.message or "Action unavailable." else "Server unavailable."
 			if key == "read" then selected = nil; render() end
 			return false
 		end

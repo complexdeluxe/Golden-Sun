@@ -14,7 +14,7 @@ export type Identity = { name: string?, bloodline: string?, gender: string? }
 export type Actions = {
 	-- The action fields without sessionId / expectedRevision, for example
 	-- { kind = "Navigate", destination = "Hub" }.
-	submit: (fields: { [string]: any }) -> (),
+	submit: (fields: { [string]: any }) -> boolean,
 	toast: (message: string) -> (),
 	isMock: boolean,
 	-- Mock only: finish the current encounter (Act combat is not wired yet).
