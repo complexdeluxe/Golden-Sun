@@ -6,6 +6,7 @@ local Remote = require("../Contracts/RemoteContract")
 local Math = require("./SandboxMath")
 local Encounter = require("../Data/BlackSabbathEncounter")
 local MoveCatalog = require("../Data/MoveCatalogData")
+local CompanionCatalog = require("../Data/CompanionCatalog")
 
 local Limits = Combat.Phase2Limits
 local Heavy = Combat.HighRiskHeavy
@@ -41,7 +42,28 @@ export type ActOpponent = {
 	silhouette: boolean?,
 }
 
+-- A companion's Stand skill. Power is a multiple of the companion's basic hit.
+export type CompanionSkill = {
+	id: string,
+	label: string,
+	target: "Single" | "AllFoes" | "Self" | "Ally",
+	power: number,
+	trueDamage: boolean?,
+	freezeTurns: number?,
+	-- Heals this fraction of the target's max HP.
+	heal: number?,
+	-- Heals the companion for this fraction of the damage dealt.
+	drain: number?,
+	cooldown: number?,
+}
+
 export type ActCompanion = {
+	-- CompanionCatalog id; fills skills when they are not given.
+	companionId: string?,
+	-- The companion's own skills. Nil or empty: basic strikes only.
+	skills: { CompanionSkill }?,
+	-- The server plays the companion's turns (default). False hands them to the client.
+	auto: boolean?,
 	label: string,
 	spriteKey: Assets.AssetKey?,
 	-- Party companions scale the base companion. Nil keeps the base numbers.
@@ -125,6 +147,8 @@ export type State = {
 	defense: Defense?,
 	-- Torment and bosses shrink the defence windows (1 = normal).
 	defenseWindowScale: number?,
+	companionSkills: { CompanionSkill }?,
+	companionAuto: boolean?,
 	random: () -> number,
 	clock: () -> number,
 	charges: number,
@@ -137,6 +161,7 @@ export type State = {
 }
 
 local Battle = {}
+local finishTurn: (actor: Actor) -> ()
 
 local function blocked(reason: string): Combat.ActionLegality
 	return { canUse = false, disabledReason = reason }
@@ -572,6 +597,134 @@ local function expireAntiRegen(actor: Actor)
 	end
 end
 
+function finishTurn(actor: Actor)
+	local view = actor.view
+	expireAntiRegen(actor)
+	view.primaryAvailable = false
+	view.secondaryAvailable = false
+	view.bonusPrimaryAvailable = false
+	actor.whetstone = false
+	if view.onFireTurnsRemaining > 0 and not actor.fireStartedAfterPrimary then
+		view.onFireTurnsRemaining -= 1
+		if view.onFireTurnsRemaining == 0 then stopFire(actor) end
+	end
+end
+
+local COMPANION_STRIKE: CompanionSkill = { id = "CompanionStrike", label = "Strike", target = "Single", power = 1 }
+local COMPANION_CRIT_PERCENT = 10
+
+local function livingTeam(state: State, team: "Player" | "Enemy"): { Actor }
+	local list: { Actor } = {}
+	for _, id in state.roster do
+		local actor = state.actors[id]
+		if actor and actor.view.team == team and actor.view.hp > 0 then table.insert(list, actor) end
+	end
+	return list
+end
+
+local function hpRatio(actor: Actor): number
+	return actor.view.hp / math.max(1, actor.view.maxHp)
+end
+
+-- Lowest (or highest) current HP; ties keep roster order.
+local function pickByHp(list: { Actor }, lowest: boolean, ratio: boolean?): Actor?
+	local best: Actor? = nil
+	local bestValue = 0
+	for _, actor in list do
+		local value = if ratio then hpRatio(actor) else actor.view.hp
+		if not best or (if lowest then value < bestValue else value > bestValue) then
+			best, bestValue = actor, value
+		end
+	end
+	return best
+end
+
+local function skillReady(actor: Actor, skill: CompanionSkill): boolean
+	return (actor.readyTurnByMove[skill.id] or 0) <= actor.naturalTurns
+end
+
+export type CompanionPlan = { skill: CompanionSkill, targetIds: { string } }
+
+-- What the companion does this turn. Heals go to the most hurt ally once one
+-- drops under half HP (three quarters on Support). Area skills fire when two or
+-- more foes stand. Single hits pick the lowest-HP foe on Aggressive (finish
+-- someone off) and the highest-HP foe otherwise (wear the big one down).
+function Battle.planCompanionTurn(state: State, actor: Actor): CompanionPlan?
+	local foes = livingTeam(state, "Enemy")
+	if #foes == 0 then return nil end
+	local allies = livingTeam(state, "Player")
+	local ready: { CompanionSkill } = {}
+	for _, skill in state.companionSkills or {} do
+		if skillReady(actor, skill) then table.insert(ready, skill) end
+	end
+	local healLine = if state.tactic == "Support" then 0.75 else 0.5
+	for _, skill in ready do
+		if not skill.heal then continue end
+		local hurt = if skill.target == "Self" then actor else pickByHp(allies, true, true)
+		if hurt and hpRatio(hurt) < healLine then return { skill = skill, targetIds = { hurt.view.id } } end
+	end
+	local best: CompanionSkill? = nil
+	if #foes >= 2 then
+		for _, skill in ready do
+			if skill.target == "AllFoes" and skill.power > 0 and (not best or skill.power > best.power) then best = skill end
+		end
+	end
+	if best then
+		local ids: { string } = {}
+		for _, foe in foes do table.insert(ids, foe.view.id) end
+		return { skill = best, targetIds = ids }
+	end
+	for _, skill in ready do
+		if skill.target == "Single" and skill.power > 0 and (not best or skill.power > best.power) then best = skill end
+	end
+	local target = assert(pickByHp(foes, state.tactic == "Aggressive"))
+	return { skill = best or COMPANION_STRIKE, targetIds = { target.view.id } }
+end
+
+local function companionTurn(state: State, actor: Actor)
+	local plan = Battle.planCompanionTurn(state, actor)
+	if not plan then return end
+	local skill = plan.skill
+	local view = actor.view
+	if skill.cooldown then actor.readyTurnByMove[skill.id] = actor.naturalTurns + skill.cooldown + 1 end
+	raise(state, {
+		turn = state.round, kind = "Action", actorId = view.id, targetId = if #plan.targetIds == 1 then plan.targetIds[1] else nil,
+		moveId = skill.id, clipKey = if skill.id == COMPANION_STRIKE.id then "basic" else "skill",
+		message = view.displayName .. " uses " .. skill.label .. ".",
+	})
+	if skill.heal then
+		local target = state.actors[plan.targetIds[1]]
+		local gain = math.min(target.view.maxHp - target.view.hp, math.floor(target.view.maxHp * skill.heal))
+		target.view.hp += gain
+		note(state, "Status", string.format("%s recovers %d HP.", target.view.displayName, gain), target.view.id)
+		return
+	end
+	local raw = Math.basicRaw(state.level, math.max(actor.physical, actor.special)) * skill.power
+	for _, id in plan.targetIds do
+		local target = state.actors[id]
+		if not target or target.view.hp == 0 or state.outcome ~= "InProgress" then continue end
+		local critical = chance(state, COMPANION_CRIT_PERCENT)
+		local damage = if skill.trueDamage
+			then Math.damage({ raw = raw, critical = critical, critMultiplier = Math.critMultiplier(actor.focus), defense = 0, armor = 0, act = state.act, roll = state.random() })
+			else Math.damage({
+				raw = raw, critical = critical, critMultiplier = Math.critMultiplier(actor.focus), defense = target.defense,
+				armor = target.view.armor, guarding = target.view.isDefending, act = state.act, roll = state.random(),
+			})
+		applyDamage(state, actor, target, damage, skill.id, nil, nil, if skill.id == COMPANION_STRIKE.id then "basic" else "skill", critical)
+		if skill.drain and view.hp > 0 then
+			view.hp = math.min(view.maxHp, view.hp + math.floor(damage * skill.drain))
+		end
+		local intent = state.intents[id] or (if id == state.enemyId then state.intent else nil)
+		if skill.freezeTurns and target.view.hp > 0 and intent then
+			state.intents[id] = nil
+			if state.intent == intent then state.intent = nil end
+			syncPrimaryEnemy(state)
+			note(state, "Status", target.view.displayName .. " is frozen and loses " .. intent.label .. ".", id)
+		end
+	end
+	if state.outcome == "InProgress" then addResolve(state, actor, 8) end
+end
+
 local function nextTurn(state: State)
 	state.active = nil
 	while state.outcome == "InProgress" do
@@ -615,22 +768,20 @@ local function nextTurn(state: State)
 		actor.fireStartedAfterPrimary = false
 		if state.round > 1 then view.stamina = math.min(view.maxStamina, view.stamina + 1) end
 		if actor.stunned then note(state, "Status", view.displayName .. " loses the Primary to Stun.", view.id) end
+		if state.companionAuto and view.id ~= PLAYER then
+			if not actor.stunned then companionTurn(state, actor) end
+			actor.stunned = false
+			state.active = nil
+			finishTurn(actor)
+			continue
+		end
 		actor.stunned = false
 		return
 	end
 end
 
 local function endTurn(state: State, actor: Actor)
-	local view = actor.view
-	expireAntiRegen(actor)
-	view.primaryAvailable = false
-	view.secondaryAvailable = false
-	view.bonusPrimaryAvailable = false
-	actor.whetstone = false
-	if view.onFireTurnsRemaining > 0 and not actor.fireStartedAfterPrimary then
-		view.onFireTurnsRemaining -= 1
-		if view.onFireTurnsRemaining == 0 then stopFire(actor) end
-	end
+	finishTurn(actor)
 	nextTurn(state)
 end
 
@@ -1028,6 +1179,22 @@ local function actEnemy(opponent: ActOpponent, level: number, act: number): Acto
 	return enemy
 end
 
+-- The catalog skills for a companion, found by id or else by label.
+function Battle.companionSkills(companion: ActCompanion): { CompanionSkill }
+	local entry = (if companion.companionId then CompanionCatalog.ById[companion.companionId] else nil)
+		or CompanionCatalog.ByLabel[companion.label]
+	local skills: { CompanionSkill } = {}
+	if not entry then return skills end
+	for _, ability in entry.abilities do
+		table.insert(skills, {
+			id = ability.id, label = ability.name, target = ability.target, power = ability.power,
+			trueDamage = ability.trueDamage, freezeTurns = ability.freezeTurns, heal = ability.heal,
+			drain = ability.drain, cooldown = ability.cooldown,
+		})
+	end
+	return skills
+end
+
 function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> number, clock: () -> number): State
 	local act = setup.act or 1
 	local player = newActor(PLAYER, "You", setup.level, act)
@@ -1085,6 +1252,8 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 			companion.view.power = companion.physical
 		end
 		companion.view.speed = setup.companion.speed or companion.view.speed
+		state.companionSkills = setup.companion.skills or Battle.companionSkills(setup.companion)
+		state.companionAuto = setup.companion.auto ~= false
 		state.actors[COMPANION] = companion
 		table.insert(state.roster, 2, COMPANION)
 		state.tieOrder[COMPANION] = 10
