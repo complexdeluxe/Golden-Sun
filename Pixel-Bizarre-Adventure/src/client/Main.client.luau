@@ -49,6 +49,7 @@ ClientSettings.watch(function(settings)
 	Audio.setVolumes(settings.masterVolume, settings.musicVolume, settings.sfxVolume)
 end)
 task.spawn(ClientSettings.load)
+task.spawn(require(script.Parent.Campaign.LiveDevPanel).start, playerGui)
 
 if workspace:GetAttribute("PBA_StartInSandbox") == true then
 	local screenGui = Instance.new("ScreenGui")

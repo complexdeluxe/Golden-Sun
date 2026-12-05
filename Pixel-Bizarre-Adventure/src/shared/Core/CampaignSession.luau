@@ -36,6 +36,7 @@ type State = {
 	fullRoute: boolean,
 	-- The Act picked in the Part carousel for this session.
 	selectedAct: number?,
+	lastBonusAt: number?,
 }
 
 local LEASE_SECONDS = 180
@@ -330,6 +331,7 @@ local function new(
 				campaign.stats = profile.stats
 				campaign.equippedLoadout = profile.equippedLoadout
 				campaign.starterStand = profile.starterStand
+				campaign.devLevelOverride = profile.devLevelOverride
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
 				raw.campaign = record.profile
@@ -666,6 +668,24 @@ local function new(
 				table.insert(grown, offer.companionId)
 				updated.party = grown
 			end
+		elseif request.kind == "ClaimBonusYen" then
+			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" then
+				return reject("IllegalAction", "Claim bonus Yen from the Hub or Act map.", state)
+			end
+			local source = request.source
+			local cap = if source == "GoldenCar" then 35 elseif source == "GoldenTrain" then 100 elseif source == "Expedition" then 150 else 0
+			local amount = request.amount
+			if cap == 0 or type(amount) ~= "number" or amount < 1 or amount > cap or amount % 1 ~= 0 then
+				return reject("InvalidRequest", "Invalid bonus Yen amount.", state)
+			end
+			if (source == "GoldenCar" or source == "GoldenTrain") and state.lastBonusAt and (clock() - state.lastBonusAt) < 3 then
+				return reject("IllegalAction", "Bonus cooldown active.", state)
+			end
+			if source == "GoldenCar" or source == "GoldenTrain" then
+				state.lastBonusAt = clock()
+			end
+			updated = table.clone(state.record.profile)
+			updated.yen += amount
 		else
 			local menuAction = request.kind == "SetParty" or request.kind == "SpendStatPoints" or request.kind == "ResetStatPoints"
 			if request.kind == "CommitAppearance" then
@@ -777,6 +797,86 @@ local function new(
 			and state.destination == "Hub" and scene(state).kind == "Hub"
 	end
 
+	local function devAdmin(userId: number, command: string, value: unknown): Remote.CampaignResponse
+		local state = sessions[userId]
+		if not state then return reject("NotReady", "Open the campaign first.", nil) end
+		local profile = table.clone(state.record.profile)
+		if command == "UnlockAll" then
+			local allNodes: { [Map.NodeId]: boolean } = {
+				F1 = true, F2 = true, D1 = true, F3 = true, F4 = true,
+				D2 = true, F5 = true, F6 = true, F7 = true, D3 = true, Castle = true,
+			}
+			local actOne = table.clone(profile.actOne)
+			actOne.clears = table.clone(allNodes)
+			profile.actOne = actOne
+			local prog = table.clone(profile.progression)
+			local clears: { [string]: { [Map.NodeId]: boolean } } = {}
+			for act = 2, 5 do
+				clears[tostring(act)] = table.clone(allNodes)
+			end
+			prog.clears = clears
+			profile.progression = prog
+		elseif command == "SetLevel" then
+			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 100) else 10
+			local needed = math.max(0, math.min(50, lv) - 1)
+			local nodeOrder: { Map.NodeId } = { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" }
+			local actOne = table.clone(profile.actOne)
+			actOne.clears = {}
+			local prog = table.clone(profile.progression)
+			local clears: { [string]: { [Map.NodeId]: boolean } } = {}
+			for act = 1, 5 do
+				local bucket: { [Map.NodeId]: boolean } = {}
+				for _, nodeId in nodeOrder do
+					if needed > 0 then
+						bucket[nodeId] = true
+						needed -= 1
+					end
+				end
+				if act == 1 then
+					actOne.clears = bucket
+				elseif next(bucket) ~= nil then
+					clears[tostring(act)] = bucket
+				end
+			end
+			-- Store bonus level above 50 on devLevelOverride for testing Lv 60-100 borders.
+			profile.devLevelOverride = if lv > 50 then lv else nil
+			prog.clears = clears
+			profile.actOne = actOne
+			profile.progression = prog
+		elseif command == "AddYen" then
+			local amount = if type(value) == "number" then math.floor(value) else 1000
+			profile.yen = math.max(0, profile.yen + amount)
+		elseif command == "SetYen" then
+			local amount = if type(value) == "number" then math.max(0, math.floor(value)) else 0
+			profile.yen = amount
+		elseif command == "JumpPart" then
+			local part = if type(value) == "number" then math.clamp(math.floor(value), 1, 5) else 1
+			local origin: Save.Origin = state.record.tutorial.origin or "Part3_Stand"
+			local act = Progression.actForPart(origin, part) or 1
+			state.selectedAct = act
+			state.destination = "ActMap"
+			state.fight = nil
+			state.revision += 1
+			return { ok = true, snapshot = snapshot(state) }
+		elseif command == "WipeSave" then
+			profile = Profile.default()
+			profile.appearance = state.record.profile.appearance
+			state.selectedAct = 1
+			state.destination = "Hub"
+			state.fight = nil
+		else
+			return reject("InvalidRequest", "Unknown admin command.", state)
+		end
+		local saved, code, newer = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
+		if not saved then
+			if newer then replaceRecord(state, newer) end
+			return reject(code, "Could not save admin change.", state)
+		end
+		replaceRecord(state, saved)
+		state.revision += 1
+		return { ok = true, snapshot = snapshot(state) }
+	end
+
 	return table.freeze({
 		get = get, submit = submit, renew = renew, close = close,
 		appearance = function(userId: number)
@@ -785,6 +885,7 @@ local function new(
 		end,
 		isSafeHub = isSafeHub, onboarding = onboarding,
 		battle = battle, nextCheck = nextCheck, expireChecks = expireChecks,
+		devAdmin = devAdmin,
 	})
 end
 

@@ -3,6 +3,7 @@
 local ActivityService = require("./ActivityService")
 local BattleService = require("./BattleService")
 local CampaignService = require("./CampaignService")
+local LiveDevService = require("./LiveDevService")
 local Phase4Service = require("./Phase4Service")
 local SaveService = require("./SaveService")
 local SuccessionService = require("./SuccessionService")
@@ -31,6 +32,7 @@ local options: Succession.Options = {
 local lineage = Succession.new(saves.campaign, options)
 local activity = Activity.new(saves.campaign, options)
 local campaignAccess = CampaignService.bind(saves.campaign, Bridge.new(lineage, activity))
+LiveDevService.bind(saves.campaign, campaignAccess)
 checkHub = campaignAccess.isSafeHub
 BattleService.bind(saves.tutorial, campaignAccess.recordOnboarding)
 Phase4Service.bind(saves.campaign)

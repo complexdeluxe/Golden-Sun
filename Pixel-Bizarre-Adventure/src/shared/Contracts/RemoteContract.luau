@@ -113,6 +113,7 @@ export type CampaignActionRequest = {
 	| { read kind: "SetParty", read companionIds: { string } }
 	| { read kind: "SpendStatPoints", read stat: Hub.StatId, read amount: number }
 	| { read kind: "ResetStatPoints" }
+	| { read kind: "ClaimBonusYen", read source: "GoldenCar" | "GoldenTrain" | "Expedition", read amount: number }
 )
 
 export type CampaignErrorCode = "InvalidRequest" | "NotReady" | "SaveUnavailable" | "ProfileLocked"

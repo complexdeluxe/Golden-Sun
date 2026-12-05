@@ -1,6 +1,7 @@
 --!strict
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local AnalyticsService = game:GetService("AnalyticsService")
 local HttpService = game:GetService("HttpService")
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
@@ -8,6 +9,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract")
 local Session = require("@game/ReplicatedStorage/Shared/Core/CampaignSession")
 local ActBattle = require("@game/ReplicatedStorage/Shared/Core/CampaignActBattle")
+local DevAuth = require("@game/ReplicatedStorage/Shared/Core/DevAuth")
 local Progression = require("@game/ReplicatedStorage/Shared/Core/CampaignProgression")
 local PublicHubWorld = require("./PublicHubWorld")
 local HubMusicService = require("./HubMusicService")
@@ -58,6 +60,12 @@ local function validAction(payload: Payload): boolean
 	end
 	if kind == "PurchaseOffer" then return type(payload.offerId) == "string" and type(payload.quantity) == "number" end
 	if kind == "RecruitCompanion" then return type(payload.offerId) == "string" end
+	if kind == "ClaimBonusYen" then
+		local src = payload.source
+		local amt = payload.amount
+		return (src == "GoldenCar" or src == "GoldenTrain" or src == "Expedition")
+			and type(amt) == "number" and amt >= 1 and amt <= 150 and amt % 1 == 0
+	end
 	if kind == "SetGearSlot" or kind == "SetBeltSlot" then
 		if payload.entryId ~= nil and type(payload.entryId) ~= "string" then return false end
 		if kind == "SetBeltSlot" then return type(payload.index) == "number" end
@@ -190,6 +198,12 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		return session.get(userId)
 	end)
 	addFunction(folder, routes.SubmitCampaignAction.name, function(userId, payload)
+		if payload.kind == "DevAdmin" then
+			if not DevAuth.isAllowed(userId, RunService:IsStudio()) or type(payload.command) ~= "string" then
+				return errorResponse("InvalidRequest", "Admin action not permitted.")
+			end
+			return session.devAdmin(userId, payload.command, payload.value)
+		end
 		if not validAction(payload) then return errorResponse("InvalidRequest", "Invalid campaign action or session revision.") end
 		return session.submit(userId, (payload :: unknown) :: Remote.CampaignActionRequest)
 	end)
@@ -280,7 +294,13 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		return withHubAction(userId, handler, { ok = false, code = "SaveUnavailable", message = "Wait for the current campaign request." })
 	end
 
-	return table.freeze({ isSafeHub = session.isSafeHub, withLineageAction = withLineageAction, withHubAction = withHubAction, recordOnboarding = recordOnboarding })
+	local function refreshDevProfile(player: Player)
+		local response = session.get(player.UserId)
+		if response.ok then updates:FireClient(player, response.snapshot) end
+	end
+
+	return table.freeze({ isSafeHub = session.isSafeHub, withLineageAction = withLineageAction, withHubAction = withHubAction,
+		recordOnboarding = recordOnboarding, refreshDevProfile = refreshDevProfile })
 end
 
 return table.freeze({ bind = bind })

@@ -14,6 +14,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TeleportService = game:GetService("TeleportService")
 local ServerDirectory = require(ReplicatedStorage.Shared.Core.ServerDirectory)
+local DevAuth = require(ReplicatedStorage.Shared.Core.DevAuth)
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local CampaignParts = require(ReplicatedStorage.Shared.Data.CampaignPartsData)
@@ -127,8 +128,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 	end)
 	LevelFrame.apply(hudAvatarBox, 1, 5)
-	local localUid = Players.LocalPlayer.UserId
-	local isDevUser = RunService:IsStudio() or localUid == 140138148 or localUid == 134390604 or (game.CreatorId ~= 0 and localUid == game.CreatorId)
+	local isDevUser = DevAuth.isAllowed(Players.LocalPlayer.UserId, RunService:IsStudio())
 	local hudName = WindowKit.label(hudBar, "Name", 38, 2, 128, 12, string.upper(Players.LocalPlayer.DisplayName), 9, MenuKit.Colors.GoldHi)
 	local hudTitle = WindowKit.label(hudBar, "Title", 38, 13, 128, 10, if isDevUser then "<DEVELOPER>" else "<STAND USER>", 7, Color3.fromRGB(196, 152, 255))
 	local hudXpOuter = WindowKit.frame(hudBar, "XpTrack", 38, 24, 180, 6, Color3.fromRGB(12, 8, 22))
@@ -1082,8 +1082,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			else nil
 		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay, {
 			onBonusYen = function(amount: number, source: string)
-				-- TODO(Wave 3): submit ClaimHubBonus server action for Yen award.
 				actions.toast(`★ {source}! +{amount} YEN!`)
+				actions.submit({
+					kind = "ClaimBonusYen",
+					source = if source == "Golden Train" then "GoldenTrain" else "GoldenCar",
+					amount = amount,
+				})
 			end,
 			onInspectPlayer = function(plr: Player)
 				local isMe = plr == Players.LocalPlayer

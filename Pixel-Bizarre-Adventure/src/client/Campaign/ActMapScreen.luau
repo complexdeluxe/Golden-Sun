@@ -557,8 +557,8 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 						runMode = pickedMode,
 						onBattle = function(runBonusYen: number, runBuffNote: string?)
 							if runBonusYen > 0 then
-								-- TODO(Wave 3): submit ClaimExpeditionBonus server action for Yen award.
 								actions.toast(`Expedition Loot: +{runBonusYen} Yen!`)
+								actions.submit({ kind = "ClaimBonusYen", source = "Expedition", amount = math.min(150, math.floor(runBonusYen)) })
 							end
 							if runBuffNote then
 								actions.toast(`Expedition Buff Active: {runBuffNote}`)

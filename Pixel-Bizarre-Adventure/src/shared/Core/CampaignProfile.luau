@@ -32,6 +32,7 @@ export type Profile = {
 	stats: Stats.Spent,
 	equippedLoadout: Loadout.Saved?,
 	starterStand: "silver_chariot"?,
+	devLevelOverride: number?,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -148,12 +149,19 @@ function Profile.decode(value: unknown): Profile?
 	local stats = Stats.decode(raw.stats)
 	if not stats then return nil end
 
+	local devLv = if type(raw.devLevelOverride) == "number" and raw.devLevelOverride >= 1
+		then math.clamp(math.floor(raw.devLevelOverride), 1, 100) else nil
 	return {
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
 		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
 		starterStand = if raw.starterStand == "silver_chariot" then "silver_chariot" else nil,
+		devLevelOverride = devLv,
 	}
+end
+
+function Profile.default(): Profile
+	return assert(Profile.decode(nil))
 end
 
 -- Companion ids this profile owns, in catalog order.
@@ -185,12 +193,15 @@ function Profile.partyMembers(profile: Profile, tutorial: Save.Profile): { strin
 end
 
 function Profile.level(profile: Profile): number
+	if type(profile.devLevelOverride) == "number" and profile.devLevelOverride >= 1 then
+		return math.clamp(math.floor(profile.devLevelOverride), 1, 100)
+	end
 	local level = 1
 	for id in profile.actOne.clears do if id ~= "Castle" then level += 1 end end
 	for _, clears in profile.progression.clears do
 		for id in clears do if id ~= "Castle" then level += 1 end end
 	end
-	return math.min(50, level)
+	return math.min(100, level)
 end
 
 local function shop(profile: Profile): { Hub.ShopOffer }
