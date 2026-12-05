@@ -34,8 +34,8 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 	scale.Scale = 0.5
 	scale.Parent = layer
 
-	-- Small unobtrusive DEV toggle pill in the bottom-left corner.
-	local toggle = WindowKit.button(layer, "DevToggle", 8, WindowKit.H - 28, 54, 20, "DEV F4", "Gold", MenuKit.TINY)
+	-- Small unobtrusive DEV toggle pill in the bottom-right corner (clear of Expedition Board).
+	local toggle = WindowKit.button(layer, "DevToggle", WindowKit.W - 60, WindowKit.H - 22, 52, 16, "DEV F4", "Gold", MenuKit.TINY)
 	toggle.frame.ZIndex = 92
 
 	local panel = MenuKit.panel(layer, "AdminWindow", 140, 44, 360, 272, "DEV ADMIN PANEL")
@@ -107,17 +107,17 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 		sendAdmin("AddYen", n, `+{math.floor(n)} Yen`)
 	end)
 
-	-- Custom Level input (type 1..50!)
-	WindowKit.label(body, "LvTitle", 12, 96, 160, 12, "SET LEVEL (1 - 50)", MenuKit.TINY, Colors.Gold)
-	local lvInput = makeInput("LvBox", 12, 110, 120, "1 - 50")
+	-- Custom Level input (1..100 to test every Level Frame milestone up to Lv 100 Joestar Star!)
+	WindowKit.label(body, "LvTitle", 12, 96, 160, 12, "SET LEVEL (1 - 100)", MenuKit.TINY, Colors.Gold)
+	local lvInput = makeInput("LvBox", 12, 110, 120, "1 - 100")
 	local setLvBtn = WindowKit.button(body, "SetLv", 138, 110, 100, 22, "SET LEVEL", "Gold", MenuKit.TINY)
-	local maxLvBtn = WindowKit.button(body, "MaxLv", 244, 110, 104, 22, "MAX LV 50", "Normal", MenuKit.TINY)
+	local maxLvBtn = WindowKit.button(body, "MaxLv", 244, 110, 104, 22, "LV 100 STAR", "Normal", MenuKit.TINY)
 	setLvBtn.button.Activated:Connect(function()
-		local n = math.clamp(math.floor(tonumber(lvInput.Text) or 25), 1, 50)
+		local n = math.clamp(math.floor(tonumber(lvInput.Text) or 25), 1, 100)
 		sendAdmin("SetLevel", n, `Level set to {n}`)
 	end)
 	maxLvBtn.button.Activated:Connect(function()
-		sendAdmin("SetLevel", 50, "Level set to 50")
+		sendAdmin("SetLevel", 100, "Level set to 100 (Joestar Star Border)")
 	end)
 
 	-- Direct Part Jump
@@ -130,15 +130,32 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 		end)
 	end
 
-	-- Navigation
-	local goHub = WindowKit.button(body, "GoHub", 12, 186, 164, 26, "RETURN TO HUB", "Normal", MenuKit.TINY)
+	-- Navigation + 2-click Save Wipe
+	local goHub = WindowKit.button(body, "GoHub", 12, 186, 108, 26, "TO HUB", "Normal", MenuKit.TINY)
 	goHub.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "Hub" })
 		setOpen(false)
 	end)
-	local goMap = WindowKit.button(body, "GoMap", 184, 186, 164, 26, "OPEN ACT MAP", "Normal", MenuKit.TINY)
+	local goMap = WindowKit.button(body, "GoMap", 126, 186, 108, 26, "ACT MAP", "Normal", MenuKit.TINY)
 	goMap.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "ActMap" })
+		setOpen(false)
+	end)
+	local wipeArmedAt = -math.huge
+	local wipeBtn = WindowKit.button(body, "WipeSave", 240, 186, 108, 26, "WIPE SAVE", "Danger", MenuKit.TINY)
+	wipeBtn.button.Activated:Connect(function()
+		local now = os.clock()
+		if now - wipeArmedAt > 3 then
+			wipeArmedAt = now
+			wipeBtn.setText("CONFIRM WIPE?")
+			task.delay(3, function()
+				if os.clock() - wipeArmedAt >= 3 then wipeBtn.setText("WIPE SAVE") end
+			end)
+			return
+		end
+		wipeArmedAt = -math.huge
+		wipeBtn.setText("WIPE SAVE")
+		sendAdmin("WipeSave", nil, "Save data wiped cleanly back to Lv 1!")
 		setOpen(false)
 	end)
 

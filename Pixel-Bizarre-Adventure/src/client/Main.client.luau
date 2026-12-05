@@ -28,11 +28,11 @@ local TweenService = game:GetService("TweenService")
 ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Contracts")
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 
--- Warm UI, stage, and icon assets in the background so screens never open blank.
+-- Warm UI, stage, station backdrop (rbxthumb://), and icon assets in the background.
 task.spawn(function()
 	local ids: { string } = {}
 	for _, value in AssetManifest :: { [string]: unknown } do
-		if type(value) == "string" and string.sub(value, 1, 13) == "rbxassetid://" and value ~= "rbxassetid://0" then
+		if type(value) == "string" and value ~= "rbxassetid://0" and (string.sub(value, 1, 13) == "rbxassetid://" or string.sub(value, 1, 11) == "rbxthumb://") then
 			table.insert(ids, value)
 		end
 	end

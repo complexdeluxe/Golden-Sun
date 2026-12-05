@@ -161,9 +161,9 @@ do
 	assert(prompt.mode == "Manual")
 	local first = prompt.checks[1]
 	local second = prompt.checks[2]
-	assert(math.abs(first.overlapAtServerTime - first.approachStartsAtServerTime - 1.15) < 1e-8)
-	assert(math.abs(first.closesAtServerTime - first.opensAtServerTime - 0.75) < 1e-8)
-	assert(math.abs(second.approachStartsAtServerTime - first.closesAtServerTime - 0.30) < 1e-8)
+	assert(math.abs(first.overlapAtServerTime - first.approachStartsAtServerTime - 0.65) < 1e-8)
+	assert(math.abs(first.closesAtServerTime - first.opensAtServerTime - 0.45) < 1e-8)
+	assert(math.abs(second.approachStartsAtServerTime - first.closesAtServerTime - 0.22) < 1e-8)
 	local function submit(index: number, input: Combat.QteSubmissionInput): Remote.SandboxResponse
 		return Battle.submitCheck(state, { battleId = state.id, challengeId = prompt.id, checkIndex = index, input = input })
 	end

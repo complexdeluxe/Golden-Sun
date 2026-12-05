@@ -197,7 +197,7 @@ export type Window = {
 	title: TextLabel,
 	close: Button,
 	setBackdrop: (assetId: string?) -> (),
-	destroy: () -> (),
+	destroy: (instant: boolean?) -> (),
 }
 
 -- An 85% window with a header and a close button. `onClose` runs when the
@@ -220,12 +220,11 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	TweenService:Create(pop, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 
 	local panel = MenuKit.panel(holder, "Panel", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, title)
-	-- Slightly translucent purple interior so the Hub / station backdrop shows subtly behind windows.
+	-- Keep purple interior solid opaque; render station backdrop ON TOP at high transparency (subtle pixel watermark).
 	local panelFill = panel.frame:FindFirstChild("Fill")
 	if panelFill and panelFill:IsA("Frame") then
-		panelFill.BackgroundTransparency = 0.14
+		panelFill.BackgroundTransparency = 0
 	end
-	-- Optional soft-blurred station art backdrop inside the window behind the translucent purple tint.
 	local stationBg = Instance.new("ImageLabel")
 	stationBg.Name = "StationBackdrop"
 	stationBg.BackgroundTransparency = 1
@@ -233,15 +232,15 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	stationBg.Position = UDim2.fromOffset(2, WindowKit.BODY_Y)
 	stationBg.Size = UDim2.fromOffset(WindowKit.WINDOW_W - 4, WindowKit.WINDOW_H - WindowKit.BODY_Y - 2)
 	stationBg.ScaleType = Enum.ScaleType.Crop
-	stationBg.ResampleMode = Enum.ResamplerMode.Default
-	stationBg.ImageColor3 = Color3.fromRGB(190, 175, 220)
-	stationBg.ImageTransparency = 0.28
-	stationBg.ZIndex = 0
+	stationBg.ResampleMode = Enum.ResamplerMode.Pixelated
+	stationBg.ImageColor3 = Color3.fromRGB(160, 138, 204)
+	stationBg.ImageTransparency = 0.84
+	stationBg.ZIndex = 1
 	stationBg.Visible = false
 	stationBg.Parent = panel.frame
 	local stationTint = PixelUi.frame(panel.frame, "StationTint", 2, WindowKit.BODY_Y, WindowKit.WINDOW_W - 4, WindowKit.WINDOW_H - WindowKit.BODY_Y - 2, Colors.PanelDark)
-	stationTint.BackgroundTransparency = 0.55
-	stationTint.ZIndex = 0
+	stationTint.BackgroundTransparency = 1
+	stationTint.ZIndex = 1
 	stationTint.Visible = false
 	-- Clicks inside the window must not reach the veil behind it.
 	local swallow = PixelUi.button(panel.frame, "Swallow", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H, "")
@@ -249,6 +248,7 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 	local titleLabel = assert(panel.title)
 	titleLabel.TextSize = MenuKit.TEXT
 	local body = PixelUi.frame(panel.frame, "Body", 0, WindowKit.BODY_Y, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y)
+	body.ZIndex = 2
 	local close = WindowKit.button(panel.frame, "Close", WindowKit.WINDOW_W - 26, 3, 22, 16, "X", "Normal", MenuKit.SMALL)
 	close.frame.ZIndex = 4
 	close.button.Activated:Connect(onClose)
@@ -263,15 +263,20 @@ function WindowKit.window(layer: Frame, name: string, title: string, onClose: ()
 			local has = assetId ~= nil and assetId ~= ""
 			stationBg.Image = assetId or ""
 			stationBg.Visible = has
-			stationTint.Visible = has
+			stationTint.Visible = false
+			-- Keep purple interior fully opaque; station art sits subtly on top at high transparency.
 			if panelFill and panelFill:IsA("Frame") then
-				panelFill.BackgroundTransparency = if has then 0.52 else 0.14
+				panelFill.BackgroundTransparency = 0
 			end
 		end,
-		destroy = function()
+		destroy = function(instant: boolean?)
 			if closing or not veil.Parent then return end
 			closing = true
 			outside.Active = false
+			if instant then
+				veil:Destroy()
+				return
+			end
 			local shrink = TweenService:Create(pop, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.84 })
 			local fade = TweenService:Create(veil, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
 			shrink:Play()

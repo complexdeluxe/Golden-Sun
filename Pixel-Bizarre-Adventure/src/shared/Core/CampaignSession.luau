@@ -75,18 +75,18 @@ end
 
 -- The Act the map opens on: the Part picked this session while it is still
 -- open and unfinished, otherwise the earliest unfinished open Part.
-local function chooseAct(profile: Profile.Profile, selected: number?): number
+local function chooseAct(profile: Profile.Profile, origin: Save.Origin, selected: number?): number
 	local first = profile.actOne.clears
 	-- A Part the player picked opens even when it is finished, so cleared
 	-- Parts can be replayed.
-	if selected and Progression.unlocked(profile.progression, first, selected, profile.origin) then
+	if selected and Progression.unlocked(profile.progression, first, selected, origin) then
 		return selected
 	end
 	local current = Progression.currentAct(profile.progression, first)
 	for act = 1, current do
 		if not partFinished(profile, act) then return act end
 	end
-	return if selected and Progression.unlocked(profile.progression, first, selected, profile.origin) then selected else current
+	return if selected and Progression.unlocked(profile.progression, first, selected, origin) then selected else current
 end
 
 local function routeMap(profile: Profile.Profile, origin: Save.Origin, act: number): Hub.Scene
@@ -229,7 +229,7 @@ local function scene(state: State): Hub.Scene
 	local base = Profile.scene(record.profile, record.tutorial, state.destination)
 	if state.fullRoute and base.kind == "ActMap" then
 		local origin = assert(record.tutorial.origin)
-		return routeMap(record.profile, origin, chooseAct(record.profile, state.selectedAct))
+		return routeMap(record.profile, origin, chooseAct(record.profile, origin, state.selectedAct))
 	end
 	return base
 end
@@ -314,6 +314,7 @@ local function new(
 				campaign.progression = profile.progression
 				campaign.party = profile.party
 				campaign.stats = profile.stats
+				campaign.devLevelOverride = (profile :: any).devLevelOverride
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
 				raw.campaign = record.profile
@@ -737,8 +738,8 @@ local function new(
 			prog.clears = clears
 			profile.progression = prog
 		elseif command == "SetLevel" then
-			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 50) else 10
-			local needed = math.max(0, lv - 1)
+			local lv = if type(value) == "number" then math.clamp(math.floor(value), 1, 100) else 10
+			local needed = math.max(0, math.min(50, lv) - 1)
 			local nodeOrder: { Map.NodeId } = { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" }
 			local actOne = table.clone(profile.actOne)
 			actOne.clears = {}
@@ -758,6 +759,8 @@ local function new(
 					clears[tostring(act)] = bucket
 				end
 			end
+			-- Store any bonus level above 50 on profile.devLevelOverride for testing Lv 60-100 borders!
+			(profile :: any).devLevelOverride = if lv > 50 then lv else nil
 			prog.clears = clears
 			profile.actOne = actOne
 			profile.progression = prog
@@ -776,6 +779,13 @@ local function new(
 			state.fight = nil
 			state.revision += 1
 			return { ok = true, snapshot = snapshot(state) }
+		elseif command == "WipeSave" then
+			-- Reset campaign progress cleanly back to Lv 1 while keeping appearance & current session alive in Hub.
+			profile = Profile.default()
+			profile.appearance = state.record.profile.appearance
+			state.selectedAct = 1
+			state.destination = "Hub"
+			state.fight = nil
 		else
 			return reject("InvalidRequest", "Unknown admin command.", state)
 		end

@@ -8,6 +8,7 @@
 -- the window's size and calls onPick; the campaign map then opens with that
 -- picture over it, fading away (see ActMapScreen and takeReveal).
 
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
@@ -120,7 +121,8 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	center.frame.ZIndex = 2
 	local centerStroke = center.frame:FindFirstChildOfClass("UIStroke") :: UIStroke
 
-	-- Rising pixel fire border parented directly to center.frame so it tracks seamlessly when sliding/growing!
+	-- Organic multi-layer Red/Orange/Yellow/White-Hot rising pixel fire border (ZERO purple!).
+	-- Parented directly to center.frame with Scale coordinates so it tracks seamlessly during slide/expand!
 	local fireAura = Instance.new("Frame")
 	fireAura.Name = "PerfectFireBorder"
 	fireAura.BackgroundTransparency = 1
@@ -129,61 +131,165 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	fireAura.ZIndex = 0
 	fireAura.Visible = false
 	fireAura.Parent = center.frame
-	type FlameCol = { frame: Frame, baseX: number, baseY: number, edge: "Top" | "Left" | "Right" | "Bottom", phase: number }
-	local flames: { FlameCol } = {}
-	local flamePalette = {
-		Color3.fromRGB(255, 232, 92),  -- hot yellow core
-		Color3.fromRGB(255, 138, 36),  -- bright orange mid
-		Color3.fromRGB(228, 52, 42),   -- crimson tip
-		Color3.fromRGB(196, 86, 255),  -- purple aura spark
+	-- Warm ember base glow hugging all 4 sides so there are zero dead gaps.
+	local baseGlow = Instance.new("UIStroke")
+	baseGlow.Color = Color3.fromRGB(255, 112, 18)
+	baseGlow.Thickness = 4
+	baseGlow.Transparency = 0.25
+	baseGlow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	baseGlow.Parent = fireAura
+	type FlameTongue = {
+		frame: Frame,
+		core: Frame?,
+		edge: "Top" | "Left" | "Right",
+		frac: number,
+		baseW: number,
+		minH: number,
+		maxH: number,
+		freq: number,
+		phase: number,
+		lean: number,
 	}
-	-- Top edge rising flames (32 dense pixel flame columns)
-	for i = 0, 31 do
-		local fx = i / 31
+	local flames: { FlameTongue } = {}
+	local FIRE_OUTER = {
+		Color3.fromRGB(184, 24, 8),   -- deep crimson
+		Color3.fromRGB(236, 58, 12),  -- scarlet
+		Color3.fromRGB(255, 124, 16), -- bright orange
+	}
+	local FIRE_CORE = {
+		Color3.fromRGB(255, 212, 48),  -- molten gold
+		Color3.fromRGB(255, 246, 178), -- white-hot base core
+	}
+	-- Top edge: 28 non-uniform overlapping flame tongues (varying widths, heights & frequencies!)
+	for i = 0, 27 do
+		local frac = i / 27
+		local w = math.random(7, 13)
+		local minH = math.random(6, 11)
+		local maxH = math.random(16, 28)
 		local f = Instance.new("Frame")
 		f.BorderSizePixel = 0
 		f.AnchorPoint = Vector2.new(0.5, 1)
-		f.Position = UDim2.new(fx, 0, 0, 2)
-		f.Size = UDim2.fromOffset(8, 12)
-		f.BackgroundColor3 = flamePalette[(i % 3) + 1]
+		f.Position = UDim2.new(frac, 0, 0, 2)
+		f.Size = UDim2.fromOffset(w, minH)
+		f.BackgroundColor3 = FIRE_OUTER[(i % #FIRE_OUTER) + 1]
+		f.ZIndex = 0
 		f.Parent = fireAura
-		table.insert(flames, { frame = f, baseX = fx, baseY = 0, edge = "Top", phase = i })
+		local core = Instance.new("Frame")
+		core.BorderSizePixel = 0
+		core.AnchorPoint = Vector2.new(0.5, 1)
+		core.Position = UDim2.new(0.5, 0, 1, 0)
+		core.Size = UDim2.fromOffset(math.max(3, w - 4), math.max(4, minH // 2))
+		core.BackgroundColor3 = FIRE_CORE[(i % #FIRE_CORE) + 1]
+		core.ZIndex = 1
+		core.Parent = f
+		table.insert(flames, {
+			frame = f,
+			core = core,
+			edge = "Top",
+			frac = frac,
+			baseW = w,
+			minH = minH,
+			maxH = maxH,
+			freq = 4.2 + math.random() * 5.6,
+			phase = math.random() * math.pi * 2,
+			lean = (math.random() - 0.5) * 3,
+		})
 	end
-	-- Left & right side rising flames
+	-- Left & right side organic rising flames
 	for i = 0, 11 do
-		local fy = i / 11
+		local frac = i / 11
 		for _, side in { "Left", "Right" } do
+			local w = math.random(5, 9)
+			local minH = math.random(7, 12)
+			local maxH = math.random(14, 22)
 			local f = Instance.new("Frame")
 			f.BorderSizePixel = 0
 			f.AnchorPoint = Vector2.new(0.5, 1)
-			f.Position = UDim2.new(if side == "Left" then 0 else 1, if side == "Left" then -2 else 2, fy, 4)
-			f.Size = UDim2.fromOffset(6, 12)
-			f.BackgroundColor3 = flamePalette[(i % 3) + 1]
+			f.Position = UDim2.new(if side == "Left" then 0 else 1, if side == "Left" then -2 else 2, frac, 4)
+			f.Size = UDim2.fromOffset(w, minH)
+			f.BackgroundColor3 = FIRE_OUTER[(i % #FIRE_OUTER) + 1]
+			f.ZIndex = 0
 			f.Parent = fireAura
-			table.insert(flames, { frame = f, baseX = if side == "Left" then 0 else 1, baseY = fy, edge = side :: any, phase = i + (if side == "Left" then 1 else 3) })
+			local core = Instance.new("Frame")
+			core.BorderSizePixel = 0
+			core.AnchorPoint = Vector2.new(0.5, 1)
+			core.Position = UDim2.new(0.5, 0, 1, 0)
+			core.Size = UDim2.fromOffset(math.max(2, w - 3), math.max(4, minH // 2))
+			core.BackgroundColor3 = FIRE_CORE[1]
+			core.ZIndex = 1
+			core.Parent = f
+			table.insert(flames, {
+				frame = f,
+				core = core,
+				edge = side :: any,
+				frac = frac,
+				baseW = w,
+				minH = minH,
+				maxH = maxH,
+				freq = 4.5 + math.random() * 5.0,
+				phase = math.random() * math.pi * 2,
+				lean = if side == "Left" then -1.5 else 1.5,
+			})
 		end
 	end
+	-- Rising detached pixel sparks/embers
+	local emberTimer = 0
+	local function spawnEmber()
+		local onTop = math.random() < 0.7
+		local ex = if onTop then math.random() else (if math.random() < 0.5 then 0 else 1)
+		local ey = if onTop then 0 else math.random()
+		local sz = if math.random() < 0.45 then 3 else 2
+		local ember = Instance.new("Frame")
+		ember.BorderSizePixel = 0
+		ember.BackgroundColor3 = if math.random() < 0.5 then Color3.fromRGB(255, 224, 68) else Color3.fromRGB(255, 118, 22)
+		ember.Position = UDim2.new(ex, math.random(-3, 3), ey, math.random(-6, 0))
+		ember.Size = UDim2.fromOffset(sz, sz)
+		ember.ZIndex = 1
+		ember.Parent = fireAura
+		local tw = TweenService:Create(ember, TweenInfo.new(0.55 + math.random() * 0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.new(ex, math.random(-10, 10), ey, -math.random(18, 36)),
+			BackgroundTransparency = 1,
+		})
+		tw.Completed:Once(function()
+			if ember.Parent then ember:Destroy() end
+		end)
+		tw:Play()
+	end
 	local fireAlive = true
-	task.spawn(function()
-		local tickIdx = 0
-		while fireAlive and fireAura.Parent do
-			if fireAura.Visible then
-				tickIdx += 1
-				for _, col in flames do
-					local wave = (tickIdx + col.phase) % 4
-					local rise = if wave == 0 then 0 elseif wave == 1 then -4 elseif wave == 2 then -8 else -2
-					local h = if wave == 1 or wave == 2 then 16 else 10
-					col.frame.BackgroundColor3 = flamePalette[wave + 1]
-					col.frame.Size = UDim2.fromOffset(if col.edge == "Top" then 8 else 6, h)
-					col.frame.BackgroundTransparency = if wave == 3 then 0.38 else 0.08
-					if col.edge == "Top" then
-						col.frame.Position = UDim2.new(col.baseX, 0, 0, 2 + rise)
-					else
-						col.frame.Position = UDim2.new(col.baseX, if col.edge == "Left" then -2 else 2, col.baseY, 4 + rise)
-					end
-				end
+	local fireT = 0
+	local fireConn: RBXScriptConnection? = nil
+	fireConn = RunService.RenderStepped:Connect(function(dt: number)
+		if not fireAlive or not fireAura.Parent then
+			if fireConn then fireConn:Disconnect() end
+			return
+		end
+		if not fireAura.Visible then return end
+		fireT += dt
+		for idx, col in flames do
+			-- Multi-harmonic organic flame wave (never uniform sawtooth!)
+			local n1 = math.sin(fireT * col.freq + col.phase)
+			local n2 = math.sin(fireT * (col.freq * 1.73) + col.phase * 2.1) * 0.45
+			local intensity = math.clamp(0.5 + 0.36 * n1 + 0.24 * n2, 0, 1)
+			local h = math.round(col.minH + (col.maxH - col.minH) * intensity)
+			local w = math.max(4, math.round(col.baseW * (0.82 + 0.28 * intensity)))
+			local sway = math.round(math.sin(fireT * 3.1 + col.phase) * 2 + col.lean)
+			col.frame.Size = UDim2.fromOffset(w, h)
+			col.frame.BackgroundColor3 = if intensity > 0.72 then FIRE_OUTER[3] elseif intensity > 0.38 then FIRE_OUTER[2] else FIRE_OUTER[1]
+			col.frame.BackgroundTransparency = 0.04 + (1 - intensity) * 0.22
+			if col.core then
+				col.core.Size = UDim2.fromOffset(math.max(2, w - 4), math.max(3, math.round(h * 0.48)))
+				col.core.BackgroundColor3 = if intensity > 0.78 then FIRE_CORE[2] else FIRE_CORE[1]
 			end
-			task.wait(0.14) -- crisp flickering rising pixel fire
+			if col.edge == "Top" then
+				col.frame.Position = UDim2.new(col.frac, sway, 0, 3)
+			else
+				col.frame.Position = UDim2.new(col.edge == "Left" and 0 or 1, (if col.edge == "Left" then -2 else 2) + sway // 2, col.frac, 4)
+			end
+		end
+		emberTimer += dt
+		if emberTimer >= 0.08 then
+			emberTimer = 0
+			spawnEmber()
 		end
 	end)
 
@@ -275,14 +381,14 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		heading.Text = `PART {index}  ·  {string.upper(style.title)}`
 		local perfectClear = view ~= nil and view.castleCleared and view.clearedNodes >= view.totalNodes
 		fireAura.Visible = perfectClear
-		centerStroke.Color = if perfectClear then Color3.fromRGB(196, 96, 255) elseif view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
+		centerStroke.Color = if perfectClear then Color3.fromRGB(255, 146, 36) elseif view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
 		if not view or view.state == "Locked" then
 			status.Text = if view and view.requirement then string.upper(view.requirement) else "COMING SOON"
 			status.TextColor3 = Colors.Muted
 			go.setStyle("Muted")
 		elseif perfectClear then
 			status.Text = `PERFECT CLEAR  ·  {view.clearedNodes} / {view.totalNodes}`
-			status.TextColor3 = Color3.fromRGB(204, 118, 255)
+			status.TextColor3 = Color3.fromRGB(255, 206, 72)
 			go.setStyle("Primary")
 		else
 			-- Show out of 10 until the secret Castle is unlocked/cleared so it isn't spoiled.
@@ -344,7 +450,12 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		end,
 		destroy = function()
 			fireAlive = false
-			window.destroy()
+			if fireConn then
+				fireConn:Disconnect()
+				fireConn = nil
+			end
+			-- Skip shrink-back tween when leaving via SET OUT so the reveal crossfade is seamless!
+			window.destroy(leaving)
 		end,
 	}
 end

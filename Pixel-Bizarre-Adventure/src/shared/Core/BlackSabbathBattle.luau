@@ -12,10 +12,10 @@ local PLAYER = "player"
 local COMPANION = "companion"
 local SABBATH = "black_sabbath"
 local ALLOWED: Combat.ActionLegality = { canUse = true }
-local RING_LEAD_SECONDS = 0.15
-local RING_APPROACH_SECONDS = 1.15
-local RING_HIT_WINDOW_SECONDS = 0.75
-local RING_RESET_SECONDS = 0.30
+local RING_LEAD_SECONDS = 0.12
+local RING_APPROACH_SECONDS = 0.65
+local RING_HIT_WINDOW_SECONDS = 0.45
+local RING_RESET_SECONDS = 0.22
 
 export type ActOpponent = {
 	id: string,

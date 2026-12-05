@@ -114,28 +114,51 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 		}
 	end
 
+	local selected: Site = Format.SITE_ORDER[1]
+	local confirmRemove: Site? = nil
+	local confirmReplace: { site: Site, tier: number }? = nil
+	local function selectSite(site: Site)
+		if shell.busy() or site == selected then
+			return
+		end
+		selected = site
+		confirmRemove = nil
+		confirmReplace = nil
+		shell.setStatus(nil)
+		shell.render()
+	end
+
 	-- IMPLANT tab: Bit Heroes-style body augment diagram + remove + active routines
 	local implantGroup = PixelUi.frame(detail, "ImplantGroup", 0, 33, DETAIL_W, 115)
 	implantGroup.Visible = false
-	-- Center body diagram with 5 clickable cyberware site slots around the silhouette.
-	local diagram = PixelUi.frame(implantGroup, "BodyDiagram", 0, 2, 108, 66, Palette.PurpleDark)
-	local bodySil = PixelUi.frame(diagram, "Torso", 48, 20, 12, 22, Colors.PanelLight)
-	local headSil = PixelUi.frame(diagram, "Head", 49, 8, 10, 10, Colors.PanelLight)
-	local legL = PixelUi.frame(diagram, "LegL", 48, 43, 5, 16, Colors.PanelLight)
-	local legR = PixelUi.frame(diagram, "LegR", 55, 43, 5, 16, Colors.PanelLight)
-	local _ = bodySil; local _ = headSil; local _ = legL; local _ = legR
+	-- Bit Heroes-inspired cyan lab-tank body augment diagram with wired slots.
+	local diagram = PixelUi.frame(implantGroup, "BodyDiagram", 0, 1, 110, 68, Color3.fromRGB(22, 40, 56))
+	local tankBg = PixelUi.frame(diagram, "Tank", 32, 3, 46, 62, Color3.fromRGB(46, 108, 126))
+	local _ = tankBg
+	PixelUi.frame(diagram, "Head", 50, 9, 10, 10, Color3.fromRGB(168, 224, 152))
+	PixelUi.frame(diagram, "Torso", 47, 20, 16, 22, Color3.fromRGB(134, 198, 122))
+	PixelUi.frame(diagram, "ArmL", 42, 21, 5, 16, Color3.fromRGB(118, 178, 108))
+	PixelUi.frame(diagram, "ArmR", 63, 21, 5, 16, Color3.fromRGB(118, 178, 108))
+	PixelUi.frame(diagram, "LegL", 48, 43, 6, 18, Color3.fromRGB(102, 162, 94))
+	PixelUi.frame(diagram, "LegR", 56, 43, 6, 18, Color3.fromRGB(102, 162, 94))
+	-- Connector wires from body to augment squares
+	PixelUi.frame(diagram, "Wire1", 34, 14, 16, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire2", 60, 14, 16, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire3", 34, 34, 13, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire4", 63, 34, 13, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire5", 54, 42, 2, 8, Color3.new(1, 1, 1))
 	local slotSpots = {
-		{ 4, 4 },   -- Site 1 (top-left)
-		{ 66, 4 },  -- Site 2 (top-right)
-		{ 4, 26 },  -- Site 3 (mid-left)
-		{ 66, 26 }, -- Site 4 (mid-right)
-		{ 35, 49 }, -- Site 5 (bottom-center)
+		{ 3, 6 },   -- Site 1 (Head/Optics)
+		{ 73, 6 },  -- Site 2 (Right Arm)
+		{ 3, 27 },  -- Site 3 (Left Arm)
+		{ 73, 27 }, -- Site 4 (Legs/Mobility)
+		{ 38, 49 }, -- Site 5 (Chest/Core)
 	}
 	for i, site in Format.SITE_ORDER do
 		local spot = slotSpots[i] or { 4, 4 }
-		local nodeBtn = CampaignUi.button(diagram, `Diag_{site}`, spot[1], spot[2], 38, 13, string.sub(string.upper(Format.site(site)), 1, 5))
+		local nodeBtn = CampaignUi.button(diagram, `Diag_{site}`, spot[1], spot[2], 34, 14, string.sub(string.upper(Format.site(site)), 1, 5))
 		nodeBtn.button.Activated:Connect(function()
-			rows[i].press.Activated:Fire()
+			selectSite(site)
 		end)
 	end
 	local removeButton = CampaignUi.button(implantGroup, "Remove", 112, 6, 98, 14, "REMOVE IMPLANT")
@@ -164,16 +187,13 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 	setClinicTab("Buy")
 	local statusLine = line("Status", 150, Colors.TextDim)
 
-	-- Act 2 lock, drawn over the detail controls.
-	local lock = PixelUi.frame(detail, "Lock", 0, 20, DETAIL_W, 128, Palette.Backdrop)
-	lock.ZIndex = 2
-	PixelUi.label(lock, "Title", 0, 30, DETAIL_W, 10, "CLINIC LOCKED", Colors.Hp, Enum.TextXAlignment.Center)
-	local lockReason = PixelUi.label(lock, "Reason", 0, 42, DETAIL_W, 10, "", Colors.Text, Enum.TextXAlignment.Center)
-	PixelUi.label(lock, "Hint", 0, 54, DETAIL_W, 10, "IMPLANTS AND ROUTINES OPEN THEN.", Colors.TextDim, Enum.TextXAlignment.Center)
+	-- Act 2 lock, covering the entire detail pane so zero buttons peek out below.
+	local lock = PixelUi.frame(detail, "Lock", 0, 12, DETAIL_W, 150, Palette.Backdrop)
+	lock.ZIndex = 4
+	PixelUi.label(lock, "Title", 0, 38, DETAIL_W, 10, "CLINIC LOCKED", Colors.Hp, Enum.TextXAlignment.Center)
+	local lockReason = PixelUi.label(lock, "Reason", 0, 52, DETAIL_W, 10, "", Colors.Text, Enum.TextXAlignment.Center)
+	PixelUi.label(lock, "Hint", 0, 66, DETAIL_W, 10, "IMPLANTS AND ROUTINES OPEN THEN.", Colors.TextDim, Enum.TextXAlignment.Center)
 
-	local selected: Site = Format.SITE_ORDER[1]
-	local confirmRemove: Site? = nil
-	local confirmReplace: { site: Site, tier: number }? = nil
 	-- The routines the player is choosing, before EQUIP ROUTINES. Reset when the
 	-- server's list changes.
 	local draft: { Routine } = {}
@@ -334,14 +354,7 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 
 	for i, row in rows do
 		row.press.Activated:Connect(function()
-			local site = Format.SITE_ORDER[i]
-			if shell.busy() or site == selected then
-				return
-			end
-			selected = site
-			clearConfirm()
-			shell.setStatus(nil)
-			shell.render()
+			selectSite(Format.SITE_ORDER[i])
 		end)
 	end
 

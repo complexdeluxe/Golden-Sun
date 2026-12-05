@@ -512,6 +512,20 @@ local function fill(parent: Instance, name: string, color: Color3, transparency:
 	return frame
 end
 
+local function soundGroupFor(isMusic: boolean): SoundGroup
+	local groupName = if isMusic then "PBA_Music" else "PBA_Sfx"
+	local existing = SoundService:FindFirstChild(groupName)
+	if existing and existing:IsA("SoundGroup") then
+		return existing
+	end
+	local made = Instance.new("SoundGroup")
+	made.Name = groupName
+	-- Match default 50% Master x 70% Music / 90% SFX until saved settings load.
+	made.Volume = if isMusic then 0.35 else 0.45
+	made.Parent = SoundService
+	return made
+end
+
 local function newSound(name: string, id: string, volume: number, parent: Instance): Sound?
 	if not isSet(id) then
 		return nil
@@ -520,6 +534,8 @@ local function newSound(name: string, id: string, volume: number, parent: Instan
 	sound.Name = name
 	sound.SoundId = id
 	sound.Volume = volume
+	local isMusic = string.find(string.lower(name), "theme") ~= nil
+	sound.SoundGroup = soundGroupFor(isMusic)
 	sound.Parent = parent
 	return sound
 end

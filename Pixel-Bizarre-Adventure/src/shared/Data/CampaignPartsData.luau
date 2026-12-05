@@ -80,21 +80,21 @@ end
 -- The two Act 1 openers use the live labels and default approaches from CampaignStarter/ActOneEncounters.
 local parts: { Part } = {
 	part(1, "Phantom Blood", {
-		flag("F1", "Ogre Street Brawler", "Ogre Street", "Guard or interrupt the heavy windup.", "OgreStreetStage", "ogre_brawler", "Neutral"),
-		flag("F2", "Ogre Street Knifeman", "Night Alley", "Aimed delayed slash applies Bleed.", "NightAlleyStage", "ogre_knifeman", "Night"),
+		flag("F1", "Street Thug", "Ogre Street", "Guard or interrupt the heavy windup.", "OgreStreetStage", "ogre_brawler", "Neutral"),
+		flag("F2", "Jack the Ripper", "Night Alley", "Street Thugs & Rare Jack the Ripper / Tattoo ambush.", "NightAlleyStage", "ogre_knifeman", "Night"),
 		dungeon("D1", "Speedwagon", "Ogre Street Hideout", "Hat toss threatens the back line. Nonlethal surrender opens recruitment.", {
 			approach("ogre_lookout", "Ogre Street Lookout", "Interrupt the low-HP rally."),
 			approach("tattoo", "Tattoo", "Fast strike followed by an aimed knife attack and a nonlethal retreat."),
 		}, "OgreHideoutStage", "speedwagon", "ogre_lookout", "speedwagon", "Neutral"),
-		flag("F3", "Estate Infiltrator", "London cobblestones", "Feint followed by a visible lunge."),
-		flag("F4", "Weak Zombie", "Joestar Estate gates", "Bleed and regeneration; Hamon or burst can finish it."),
-		dungeon("D2", "Dio Brando, Mansion Escape", "Burning Joestar Mansion", "Interrupt the drain and force Dio to retreat.", {
-			approach("estate_straggler", "Estate Straggler", "Guards, then exposes an opening."),
+		flag("F3", "Police Officer", "London Cobblestones", "Police Officers, Imposter Police & Organized Crime members."),
+		flag("F4", "Weak Zombie", "Joestar Estate Gates", "Weak Zombies & Police Officers; Hamon or burst finishes them."),
+		dungeon("D2", "Dio Brando", "Burning Joestar Mansion", "Interrupt the drain and force Dio to retreat.", {
+			approach("estate_straggler", "Undead Officer", "Guards, then exposes an opening."),
 			approach("ceiling_zombie", "Ceiling Zombie", "An overhead shadow warns which position the drop attack hits."),
 		}),
-		flag("F5", "Jack the Ripper", "Windknight's Lot tunnel", "Marks a lane before a blade fan."),
-		flag("F6", "Wang Chan", "Windknight's Lot ruins", "Queues a strike on a wounded ally."),
-		flag("F7", "Doobie", "Windknight's Lot courtyard", "Names the concealed bite target. Cleanse if it lands."),
+		flag("F5", "Tunnel Ghoul", "Windknight's Lot Tunnel", "Marks a lane before a shadow lunge."),
+		flag("F6", "Wang Chan", "Windknight's Lot Ruins", "Queues a strike on a wounded ally."),
+		flag("F7", "Doobie", "Windknight's Lot Courtyard", "Names the concealed bite target. Cleanse if it lands."),
 		dungeon("D3", "Bruford and Tarkus", "Double-Chain Training Crypt", "Sequential stance and delayed heavy phases share one dungeon clear.", {
 			approach("crypt_chain_guard", "Crypt Chain Guard", "An armored guard telegraphs a wide swing."),
 			approach("adams", "Adams", "A zombie officer pressures the guarded front line."),
@@ -138,20 +138,20 @@ local parts: { Part } = {
 		flag("F1", "Stand-Awakened Jail Thug", "Tokyo Jail", "Stand Jab and the Guard lesson work with or without a Stand.", "TokyoJailStage", "jail_thug", "Neutral"),
 		flag("F2", "Kakyoin", "Tokyo Schoolyard", "Emerald Splash and Barrier Snare precede the flesh-bud release.", "TokyoSchoolyardStage", "kakyoin", "Neutral"),
 		dungeon("D1", "Avdol", "Tiger Balm Garden", "Hong Kong harbor spar with a telegraphed fire lane and guaranteed companion milestone.", {
-			approach("polnareff", "Polnareff / Silver Chariot", "Optional nonlethal duel; fall back to the swordsman if declined."),
+			approach("polnareff", "Jean Pierre Polnareff", "Optional nonlethal duel; fall back to the swordsman if declined."),
 			approach("harbor_duelist", "Harbor Sword Duelist", "Windup lunge as the standard harbor opponent."),
 		}, "TigerBalmGardenStage", "avdol", "harbor_duelist", "avdol", "Neutral"),
-		flag("F3", "Imposter Captain Tennille / Dark Blue Moon", "South China Sea freighter", "Barnacle Slash and visible dive tell."),
-		flag("F4", "Hol Horse and J. Geil", "Calcutta streets", "Gun-line windup tied to a reflected strike.", "CalcuttaStage"),
-		dungeon("D2", "Enya / Justice", "Foggy Town", "Bleed sets up a named-target stun; Cleanse or Guard.", {
-			approach("fog_corpse", "Fog Corpse", "Strikes once from Justice's fog markers."),
+		flag("F3", "Imposter Captain Tennille", "South China Sea freighter", "Barnacle Slash and visible dive tell."),
+		flag("F4", "Hol Horse & J. Geil", "Calcutta streets", "Gun-line windup tied to a reflected strike.", "CalcuttaStage"),
+		dungeon("D2", "Enya the Hag", "Foggy Town", "Enya commands Justice's fog; Cleanse or Guard the stun.", {
+			approach("fog_corpse", "Fog Zombie", "Strikes once from Justice's fog markers."),
 			approach("mirror_ambusher", "Mirror Ambusher", "One announced target and strike on the Calcutta approach."),
 		}, "DesertedTownStage"),
-		flag("F5", "N’Doul / Geb", "Desert Road", "Shows the water strike's target before it lands."),
-		flag("F6", "Alessi / Sethan", "Luxor Alley", "Shadow exposure precedes fight-local aging."),
-		flag("F7", "Pet Shop / Horus", "Mansion gates", "Queues an icicle for a single ally.", "DioMansionGatesStage"),
-		dungeon("D3", "Vanilla Ice / Cream", "DIO’s hallway", "Telegraph the void's path and its recovery window.", {
-			approach("chaka", "Chaka / Anubis", "Preview a melee counter on the katana chase."),
+		flag("F5", "N'Doul", "Desert Road", "Shows Geb's water strike target before it lands."),
+		flag("F6", "Alessi", "Luxor Alley", "Sethan shadow exposure precedes fight-local aging."),
+		flag("F7", "Pet Shop", "Mansion gates", "Horus queues an icicle for a single ally.", "DioMansionGatesStage"),
+		dungeon("D3", "Vanilla Ice", "DIO's hallway", "Telegraph Cream's void path and its recovery window.", {
+			approach("chaka", "Chaka", "Preview Anubis melee counter on the katana chase."),
 			approach("mansion_watchguard", "Mansion Watchguard", "Charges before a front-line strike."),
 		}, "DioMansionHallStage"),
 		castle("DIO & The World", "Cairo rooftops and Clock Tower", "Visible Time Stop with a shared bonus Primary cap.", "crusaders_world",
@@ -160,24 +160,24 @@ local parts: { Part } = {
 			"CairoBridgeStage"),
 	}),
 	part(4, "Diamond Is Unbreakable", {
-		flag("F1", "Angelo / Aqua Necklace", "Morioh Station, rain", "Water marks one target before a grab.", "MoriohTownStage"),
-		flag("F2", "Keicho / Bad Company", "Nijimura House", "Platoon volley and missile telegraph.", "NijimuraHouseStage"),
-		dungeon("D1", "Akira / Red Hot Chili Pepper", "Morioh power lines", "Guard the target of the Stamina-draining hit.", {
+		flag("F1", "Angelo", "Morioh Station, rain", "Aqua Necklace marks one target before a grab.", "MoriohTownStage"),
+		flag("F2", "Keicho Nijimura", "Nijimura House", "Bad Company platoon volley and missile telegraph.", "NijimuraHouseStage"),
+		dungeon("D1", "Akira Otoishi", "Morioh power lines", "Guard the target of Red Hot Chili Pepper's Stamina-draining hit.", {
 			approach("morioh_delinquent", "Morioh Delinquent", "One low-cost heavy."),
-			approach("okuyasu", "Okuyasu / The Hand", "Optional nonlethal duel with a visible pull. The delinquent fills the slot if declined."),
+			approach("okuyasu", "Okuyasu Nijimura", "Optional nonlethal duel with The Hand's pull. The delinquent fills the slot if declined."),
 		}),
-		flag("F3", "Shigechi / Harvest", "Budogaoka", "Nonlethal collection dispute and recruitment offer."),
-		flag("F4", "Yuya / Highway Star", "Morioh Tunnel", "Marks a pursuit target before the drain."),
-		dungeon("D2", "Rohan / Heaven’s Door", "Rohan’s studio", "Named-target Page Lock and a nonlethal mastery trial.", {
-			approach("tamami", "Tamami / The Lock", "A marked ally gains a removable burden if the windup finishes."),
-			approach("hazamada", "Hazamada / Surface", "A copied stance previews one repeated action."),
+		flag("F3", "Shigechi", "Budogaoka", "Nonlethal Harvest collection dispute and recruitment offer."),
+		flag("F4", "Yuya Fungami", "Morioh Tunnel", "Highway Star marks a pursuit target before the drain."),
+		dungeon("D2", "Rohan Kishibe", "Rohan's studio", "Heaven's Door named-target Page Lock and mastery trial.", {
+			approach("tamami", "Tamami Kobayashi", "The Lock places a removable burden if the windup finishes."),
+			approach("hazamada", "Toshikazu Hazamada", "Surface previews one repeated copied action."),
 		}),
 		flag("F5", "Stray Cat", "Kawajiri Garden", "An air bubble primes the next hit."),
-		flag("F6", "Yukako / Love Deluxe", "Boyoyoing Cape", "One round to interrupt or defend against the hair bind.", "BoyoyoingCapeStage"),
+		flag("F6", "Yukako Yamagishi", "Boyoyoing Cape", "One round to interrupt or defend against Love Deluxe's hair bind.", "BoyoyoingCapeStage"),
 		flag("F7", "Sheer Heart Attack", "Mukade Shoe Store", "Thermal Lock and Iron Shell teach defense penetration.", "TailorDistrictStage"),
-		dungeon("D3", "Yoshikage Kira / Killer Queen", "Kira Estate", "Coin Bomb teaches Cleanse and builds on Stray Cat.", {
-			approach("terunosuke", "Terunosuke / Enigma", "A fear tell precedes the paper trap."),
-			approach("yoshihiro", "Yoshihiro / Atom Heart Father", "A photograph marks a target for next-round burst."),
+		dungeon("D3", "Yoshikage Kira", "Kira Estate", "Killer Queen Coin Bomb teaches Cleanse and builds on Stray Cat.", {
+			approach("terunosuke", "Terunosuke Miyamoto", "Enigma's fear tell precedes the paper trap."),
+			approach("yoshihiro", "Yoshihiro Kira", "Atom Heart Father marks a target for next-round burst."),
 		}, "KiraEstateStage"),
 		castle("Yoshikage Kira, The Salaryman", "Chaos in Morioh", "The roster retains the loop-reset story beat. The audited combat rotation uses Air Bomb and Thermal Lock.", "quiet_life",
 			phase(100, { move("Coin Bomb", "Removable mark detonates at the end of the target's next turn; Cleanse defuses and Guard mitigates.", 1.50), move("Detonate Jab", "Direct attack.", 1) }),
@@ -187,20 +187,20 @@ local parts: { Part } = {
 			}), "ChaosInMoriohStage"),
 	}),
 	part(5, "Golden Wind", {
-		flag("F1", "Bruno / Sticky Fingers", "Naples arrival", "Zipper marks the lunge in a nonlethal companion beat.", "NaplesTrainStationStage"),
-		flag("F2", "Black Sabbath, Polpo’s trial", "Polpo’s courtyard", "Audited light, Guard, interrupt, and redirect sequence.", "BlackSabbathStage"),
-		dungeon("D1", "Zucchero and Sale", "Capri and Marina", "Sequential hidden attacker and stopped projectile share one clear.", {
+		flag("F1", "Bruno Bucciarati", "Naples arrival", "Sticky Fingers marks the lunge in a nonlethal companion beat.", "NaplesTrainStationStage"),
+		flag("F2", "Black Sabbath", "Polpo's courtyard", "Audited light, Guard, interrupt, and redirect sequence.", "BlackSabbathStage"),
+		dungeon("D1", "Zucchero & Sale", "Capri and Marina", "Sequential hidden attacker and stopped projectile share one clear.", {
 			approach("passione_dock_enforcer", "Passione Dock Enforcer", "A front-line guard protects the backliner for one action."),
 			approach("leaky_eye_luca", "Leaky-Eye Luca", "Visible shovel windup on the Naples-to-marina approach."),
 		}),
-		flag("F3", "Illuso / Man in the Mirror", "Pompeii ruins", "Names the isolated fighter before the mirror closes."),
-		flag("F4", "Prosciutto and Pesci", "Florence Express", "Fight-local aging and an announced hook in one linked fight."),
-		dungeon("D2", "Ghiaccio / White Album", "Venice canals", "Telegraphed armor and deflection windows.", {
-			approach("formaggio", "Formaggio / Little Feet", "Warned shrink effect stays local to the fight."),
-			approach("melone", "Melone / Baby Face", "A construct marks a threatened target before attacking."),
+		flag("F3", "Illuso", "Pompeii ruins", "Man in the Mirror names the isolated fighter before closing."),
+		flag("F4", "Prosciutto & Pesci", "Florence Express", "Fight-local aging and an announced hook in one linked fight."),
+		dungeon("D2", "Ghiaccio", "Venice canals", "White Album telegraphed armor and deflection windows.", {
+			approach("formaggio", "Formaggio", "Little Feet shrink effect stays local to the fight."),
+			approach("melone", "Melone", "Baby Face construct marks a threatened target before attacking."),
 		}, "VeniceCanalsStage"),
-		flag("F5", "Doppio / Epitaph", "Colosseum steps route marker", "Counter stance invites a delayed or alternate attack."),
-		flag("F6", "Risotto / Metallica", "Sardinia cliffs", "Iron-drain mark, concealment, and the Boss Disc chase."),
+		flag("F5", "Doppio", "Colosseum steps route marker", "Epitaph counter stance invites a delayed or alternate attack."),
+		flag("F6", "Risotto Nero", "Sardinia cliffs", "Metallica iron-drain mark, concealment, and the Boss Disc chase."),
 		flag("F7", "Cioccolata and Secco", "Rome outskirts", "Stagger mold pressure and the ground strike.", "RomeOutskirtsStage"),
 		dungeon("D3", "Chariot Requiem", "Roman Colosseum", "Shadow-light objective and Requiem Arrow fragment milestone.", {
 			approach("squalo_tizzano", "Squalo and Tizzano", "One mark and one burst window on the canal detour."),

@@ -1,11 +1,18 @@
 --!strict
 -- After an Act encounter: what this run earned (from ActResults.result) and the
--- new totals (from CampaignSnapshot.character). If a companion offer is open,
--- a recruit card shows here too. MAP and HUB leave the results.
+-- new totals (from CampaignSnapshot.character).
+-- Includes:
+--   - Pixel Lineage Boss Treasure Chest ("CLICK TO OPEN!") on Dungeon/Castle clears
+--   - Bit Heroes Post-Battle STATS Damage Breakdown Modal (# / NAME / TEAM / DAMAGE DONE)
+--   - Recruit Card shown ONLY when a companion is genuinely offered (never haunting later nodes!)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local BattleStatsStore = require(script.Parent.Parent.Battle.BattleStatsStore)
+local MenuKit = require(script.Parent.Parent.Title.MenuKit)
+local WindowKit = require(script.Parent.Windows.WindowKit)
 local RecruitCard = require(script.Parent.RecruitCard)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
@@ -23,6 +30,8 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local frame = PixelUi.frame(root, "Results", 0, 0, 320, 180, Palette.Backdrop)
 	local snapshot: Snapshot? = nil
 	local busy = false
+	local recruitedHere = false
+	local chestOpenedForNode: string? = nil
 	local recruitPressed: () -> ()
 	local topBar = CampaignUi.topBar(frame)
 
@@ -43,7 +52,7 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 	local totals = PixelUi.label(rewards, "Totals", 4, 89, 136, 9, "", Colors.Text)
 
-	-- Recruit card, in the Bag and Party window style on a 640 x 360 layer.
+	-- High-res 640x360 overlay layer for RecruitCard, Boss Chest & Bit Heroes STATS modal.
 	local hiRes = PixelUi.frame(frame, "RecruitLayer", 0, 0, 640, 360)
 	local hiScale = Instance.new("UIScale")
 	hiScale.Scale = 0.5
@@ -53,9 +62,100 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end)
 	recruitCard.frame.Visible = false
 
-	local mapButton = CampaignUi.button(frame, "MapButton", 92, 156, 64, 18, "MAP")
-	local hubButton = CampaignUi.button(frame, "HubButton", 164, 156, 64, 18, "HUB")
+	-- Pixel Lineage Boss Treasure Chest Overlay (shown on Dungeon/Castle clears before loot reveal!)
+	local chestLayer = WindowKit.frame(hiRes, "BossChestOverlay", 0, 0, 640, 360, MenuKit.Colors.Veil)
+	chestLayer.BackgroundTransparency = 0.18
+	chestLayer.Active = true
+	chestLayer.ZIndex = 20
+	chestLayer.Visible = false
+	local chestTitle = WindowKit.label(chestLayer, "Title", 0, 58, 640, 24, "BOSS TREASURE CHEST!", MenuKit.TITLE, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Center)
+	chestTitle.ZIndex = 22
+	local chestBody = WindowKit.inset(chestLayer, "Chest", 260, 124, 120, 96, Color3.fromRGB(132, 74, 34), MenuKit.Colors.GoldHi)
+	chestBody.ZIndex = 22
+	local chestStroke = chestBody:FindFirstChildOfClass("UIStroke")
+	if chestStroke then chestStroke.Thickness = 3 end
+	-- Wooden bands + gold clasp + lock pixel art
+	WindowKit.frame(chestBody, "Lid", 0, 0, 120, 36, Color3.fromRGB(158, 92, 42)).ZIndex = 23
+	WindowKit.frame(chestBody, "BandH", 0, 34, 120, 8, MenuKit.Colors.Gold).ZIndex = 24
+	WindowKit.frame(chestBody, "BandL", 16, 0, 10, 96, MenuKit.Colors.Gold).ZIndex = 23
+	WindowKit.frame(chestBody, "BandR", 94, 0, 10, 96, MenuKit.Colors.Gold).ZIndex = 23
+	local clasp = WindowKit.inset(chestBody, "Clasp", 50, 28, 20, 24, MenuKit.Colors.GoldHi, MenuKit.Colors.Ink)
+	clasp.ZIndex = 25
+	WindowKit.frame(clasp, "Hole", 8, 9, 4, 8, MenuKit.Colors.Ink).ZIndex = 26
+	local chestPrompt = WindowKit.label(chestLayer, "Prompt", 0, 234, 640, 22, "CLICK TO OPEN!", MenuKit.TITLE, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Center)
+	chestPrompt.ZIndex = 22
+	local chestClick = PixelUi.button(chestLayer, "OpenChest", 0, 0, 640, 360, "")
+	chestClick.ZIndex = 28
+	chestClick.Activated:Connect(function()
+		if not chestLayer.Visible then return end
+		-- Gold flash burst into Rewards!
+		local pop = Instance.new("UIScale")
+		pop.Parent = chestBody
+		local tw = TweenService:Create(pop, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.25 })
+		tw.Completed:Once(function()
+			chestLayer.Visible = false
+			pop:Destroy()
+		end)
+		tw:Play()
+	end)
 
+	-- Bit Heroes Post-Battle STATS Damage Breakdown Modal (# / NAME / TEAM / DAMAGE DONE)
+	local statsModal = WindowKit.frame(hiRes, "StatsModal", 0, 0, 640, 360, MenuKit.Colors.Veil)
+	statsModal.BackgroundTransparency = 0.25
+	statsModal.Active = true
+	statsModal.ZIndex = 30
+	statsModal.Visible = false
+	local statsCloseBg = PixelUi.button(statsModal, "CloseBg", 0, 0, 640, 360, "")
+	statsCloseBg.ZIndex = 30
+	statsCloseBg.Activated:Connect(function() statsModal.Visible = false end)
+	local statsPanel = MenuKit.panel(statsModal, "Panel", 104, 52, 432, 256, "BATTLE STATS  ·  DAMAGE DONE").frame
+	statsPanel.ZIndex = 31
+	local statsSwallow = PixelUi.button(statsPanel, "Swallow", 0, 0, 432, 256, "")
+	statsSwallow.ZIndex = 31
+	local statsCloseBtn = WindowKit.button(statsPanel, "Close", 404, 3, 22, 16, "X", "Danger", MenuKit.SMALL)
+	statsCloseBtn.frame.ZIndex = 35
+	statsCloseBtn.button.Activated:Connect(function() statsModal.Visible = false end)
+	-- Column headers
+	WindowKit.label(statsPanel, "H1", 12, 28, 22, 12, "#", MenuKit.TINY, MenuKit.Colors.Muted).ZIndex = 32
+	WindowKit.label(statsPanel, "H2", 36, 28, 130, 12, "NAME", MenuKit.TINY, MenuKit.Colors.Muted).ZIndex = 32
+	WindowKit.label(statsPanel, "H3", 170, 28, 70, 12, "TEAM", MenuKit.TINY, MenuKit.Colors.Muted).ZIndex = 32
+	WindowKit.label(statsPanel, "H4", 244, 28, 174, 12, "DAMAGE DONE", MenuKit.TINY, MenuKit.Colors.GoldHi).ZIndex = 32
+	local statsRows = WindowKit.frame(statsPanel, "Rows", 10, 44, 412, 200)
+	statsRows.ZIndex = 32
+
+	local function openStatsModal()
+		statsRows:ClearAllChildren()
+		local list = BattleStatsStore.list()
+		local maxDmg = 1
+		for _, e in list do
+			if e.damage > maxDmg then maxDmg = e.damage end
+		end
+		if #list == 0 then
+			WindowKit.label(statsRows, "None", 0, 40, 412, 20, "NO DAMAGE RECORDED FOR THIS ENCOUNTER.", MenuKit.SMALL, MenuKit.Colors.Muted, Enum.TextXAlignment.Center).ZIndex = 33
+		else
+			for i = 1, math.min(7, #list) do
+				local entry = list[i]
+				local yy = (i - 1) * 28
+				local isAlly = entry.team == "Player"
+				local row = WindowKit.inset(statsRows, `Row{i}`, 0, yy, 412, 24, Color3.fromRGB(24, 18, 42), if isAlly then MenuKit.Colors.Emerald else MenuKit.Colors.Crimson)
+				row.ZIndex = 33
+				WindowKit.label(row, "Rank", 4, 4, 20, 16, tostring(i), MenuKit.SMALL, MenuKit.Colors.GoldHi).ZIndex = 34
+				WindowKit.label(row, "Name", 26, 4, 132, 16, entry.name, MenuKit.SMALL, MenuKit.Colors.Text).ZIndex = 34
+				WindowKit.label(row, "Team", 160, 4, 70, 16, if isAlly then "MY TEAM" else "FOES", MenuKit.TINY, if isAlly then MenuKit.Colors.Emerald else MenuKit.Colors.Crimson).ZIndex = 34
+				local barBack = WindowKit.frame(row, "BarBack", 234, 6, 170, 12, Color3.fromRGB(14, 10, 26))
+				barBack.ZIndex = 34
+				local barW = math.max(6, math.round(170 * (entry.damage / maxDmg)))
+				local barFill = WindowKit.frame(barBack, "BarFill", 0, 0, barW, 12, if isAlly then Color3.fromRGB(72, 206, 114) else Color3.fromRGB(214, 68, 78))
+				barFill.ZIndex = 35
+				WindowKit.label(barBack, "Val", 4, 0, 162, 12, tostring(entry.damage), MenuKit.TINY, Color3.new(1, 1, 1), Enum.TextXAlignment.Right).ZIndex = 36
+			end
+		end
+		statsModal.Visible = true
+	end
+
+	local statsButton = CampaignUi.button(frame, "StatsButton", 48, 156, 62, 18, "STATS")
+	local mapButton = CampaignUi.button(frame, "MapButton", 128, 156, 64, 18, "MAP")
+	local hubButton = CampaignUi.button(frame, "HubButton", 208, 156, 64, 18, "HUB")
 
 	local function render(current: Snapshot)
 		local scene = current.scene
@@ -65,6 +165,15 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local result = scene.result
 		local character = current.character
 		topBar.set("RESULTS", character.level, character.yen, nil)
+
+		-- Show Boss Treasure Chest once on Dungeon or Castle clear!
+		local isBossNode = result.outcome == "Clear" and (string.sub(result.nodeId, 1, 1) == "D" or result.nodeId == "Castle")
+		local chestKey = `{result.nodeId}:{result.mode}:{current.revision}`
+		if isBossNode and chestOpenedForNode == nil then
+			chestOpenedForNode = chestKey
+			chestTitle.Text = `{result.nodeId} TREASURE CHEST!`
+			chestLayer.Visible = true
+		end
 
 		if result.outcome == "Clear" then
 			title.Text = `{result.nodeId} CLEARED!`
@@ -104,22 +213,26 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		totals.Text = `NOW LV {character.level}  ·  {character.yen} YEN`
 
+		-- ONLY show the Recruit Card when a companion is genuinely Offered here (or just recruited on this screen)!
+		-- Fixes Speedwagon haunting every future stage's Results screen once recruited.
 		local companion = current.companion
 		local offered = companion.state == "Offered"
-		recruitCard.frame.Visible = companion.state ~= "Locked"
+		local showCard = offered or (recruitedHere and companion.state == "Recruited")
+		recruitCard.frame.Visible = showCard
 		local rewardsBox = rewards.Parent
 		if rewardsBox and rewardsBox:IsA("Frame") then
-			rewardsBox.Position = UDim2.fromOffset(if recruitCard.frame.Visible then 20 else 88, 50)
+			rewardsBox.Position = UDim2.fromOffset(if showCard then 20 else 88, 50)
 		end
-		if companion.state ~= "Locked" then
+		if showCard then
 			recruitCard.set({
 				companionId = companion.companionId, label = companion.label,
 				description = companion.description, spriteKey = companion.spriteKey,
 			}, if offered then "Offered" else "Recruited")
-			if companion.state == "Offered" then
+			if offered then
 				recruitCard.setEnabled(companion.legality.canUse and not busy)
 			end
 		end
+		statsButton.setState(if busy then "Disabled" else "Normal")
 		mapButton.setState(if busy then "Disabled" else "Normal")
 		hubButton.setState(if busy then "Disabled" else "Normal")
 	end
@@ -134,8 +247,14 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.toast(CampaignUi.reason(companion.legality))
 			return
 		end
+		recruitedHere = true
 		actions.submit({ kind = "RecruitCompanion", offerId = companion.offerId })
 	end
+	statsButton.button.Activated:Connect(function()
+		if not busy then
+			openStatsModal()
+		end
+	end)
 	mapButton.button.Activated:Connect(function()
 		if not busy then
 			actions.submit({ kind = "Navigate", destination = "ActMap" })

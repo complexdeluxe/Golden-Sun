@@ -63,15 +63,22 @@ end
 -- Music and effects play through these groups so the Settings volumes
 -- (master x music, master x effects) apply to every Sound, current and new.
 local groups: { [string]: SoundGroup } = {}
-local volumes = { master = 0.8, music = 0.7, sfx = 0.9 }
+local volumes = { master = 0.5, music = 0.7, sfx = 0.9 }
 
 local function group(name: "Music" | "Sfx"): SoundGroup
 	local existing = groups[name]
 	if existing and existing.Parent then
 		return existing
 	end
+	local groupName = `PBA_{name}`
+	local shared = SoundService:FindFirstChild(groupName)
+	if shared and shared:IsA("SoundGroup") then
+		shared.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+		groups[name] = shared
+		return shared
+	end
 	local made = Instance.new("SoundGroup")
-	made.Name = `PBA_{name}`
+	made.Name = groupName
 	made.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
 	made.Parent = SoundService
 	groups[name] = made

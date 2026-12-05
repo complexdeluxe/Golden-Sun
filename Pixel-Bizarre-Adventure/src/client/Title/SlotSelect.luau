@@ -25,6 +25,7 @@ local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
 local MenuMotion = require(script.Parent.MenuMotion)
+local LevelFrame = require(script.Parent.Parent.Campaign.Windows.LevelFrame)
 
 local RunService = game:GetService("RunService")
 
@@ -69,13 +70,13 @@ end
 
 local function drawLock(parent: Frame)
 	local white = Color3.new(1, 1, 1)
-	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 72) // 2, 30, 72, 84)
+	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 50) // 2, (PORTRAIT_H - 60) // 2, 50, 60)
 	lock.ZIndex = 3
-	for _, part in { { "ShackleLeft", 12, 0, 10, 40 }, { "ShackleRight", 50, 0, 10, 40 }, { "ShackleTop", 12, 0, 48, 10 }, { "Body", 0, 36, 72, 48 } } do
+	for _, part in { { "ShackleLeft", 8, 0, 8, 28 }, { "ShackleRight", 34, 0, 8, 28 }, { "ShackleTop", 8, 0, 34, 8 }, { "Body", 0, 26, 50, 34 } } do
 		local piece = PixelUi.frame(lock, part[1] :: string, part[2] :: number, part[3] :: number, part[4] :: number, part[5] :: number, white)
 		piece.ZIndex = 3
 	end
-	local keyhole = PixelUi.frame(lock, "Keyhole", 32, 50, 8, 20, Colors.Input)
+	local keyhole = PixelUi.frame(lock, "Keyhole", 22, 36, 6, 14, Colors.Input)
 	keyhole.ZIndex = 4
 	return lock
 end
@@ -108,6 +109,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		frame: Frame,
 		name: TextLabel,
 		sub: TextLabel,
+		portrait: Frame,
 		preview: CampaignUi.Preview,
 		question: TextLabel,
 		lock: Frame,
@@ -182,6 +184,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			frame = frame,
 			name = name,
 			sub = sub,
+			portrait = portrait,
 			preview = preview,
 			question = question,
 			lock = lock,
@@ -294,6 +297,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 					local line = Bloodlines.byId(character.bloodlineId)
 					card.name.Text = string.upper(SlotSelect.fullName(character))
 					card.sub.Text = `LEVEL {character.level} || AGE: {character.age}`
+					LevelFrame.apply(card.portrait, character.level, 5)
 					card.preview.set(character.appearance, Looks.swatchHex(character.appearance.skinToneId), Looks.spritesFor(character.appearance))
 					if line then
 						card.rarity = line.rarity
@@ -311,6 +315,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 					card.question.Visible = not slot.locked
 					card.name.Text = if slot.locked then "LOCKED" else "??? ???"
 					card.sub.Text = if slot.locked then "UNLOCK WITH ROBUX" else "LEVEL 0 || AGE: 0"
+					LevelFrame.apply(card.portrait, 1, 5)
 					card.bloodlineName.Text = "NONE"
 					RarityFx.paintText(card.bloodlineName, nil, Colors.Text)
 					card.bloodlineRarity.Text = ""

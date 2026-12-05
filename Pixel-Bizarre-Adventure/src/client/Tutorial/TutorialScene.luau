@@ -12,6 +12,7 @@
 -- Every timing and sound is in CONFIG. A sound left at rbxassetid://0 is
 -- skipped.
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
@@ -118,7 +119,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 	world.BackgroundColor3 = Color3.new(0, 0, 0)
 	local letterbox = world.Parent :: Frame
 	local backdrop = gui:FindFirstChild("Backdrop") :: Frame
-	-- Edge-to-edge Cover-scaled stage image behind the 16:9 root so ultrawide viewports have zero side bars.
+	-- Edge-to-edge Cover-scaled stage image behind the 16:9 root so ultrawide viewports have zero harsh seams.
 	local coverArt = Instance.new("ImageLabel")
 	coverArt.Name = "CoverStage"
 	coverArt.BackgroundTransparency = 1
@@ -127,10 +128,23 @@ function TutorialScene.new(displayOrder: number?): Scene
 	coverArt.ScaleType = Enum.ScaleType.Crop
 	coverArt.ResampleMode = Enum.ResamplerMode.Pixelated
 	coverArt.Image = (AssetManifest :: any).TutorialStage or ""
-	coverArt.ImageColor3 = Color3.fromRGB(165, 158, 190)
+	coverArt.ImageColor3 = Color3.fromRGB(120, 114, 146)
 	coverArt.ImageTransparency = 1
 	coverArt.ZIndex = 1
 	coverArt.Parent = backdrop
+	-- Preload tutorial speaker sprites so Dario's Wife / Dario never pop in late.
+	task.spawn(function()
+		local warm: { string } = {}
+		for _, key in { "TutorialStage", "DarioIdle", "DarioWifeIdle", "GeorgeIdle", "PlayerIdle" } do
+			local id = (AssetManifest :: any)[key]
+			if type(id) == "string" and id ~= "" and id ~= PixelUi.UNSET_ASSET then
+				table.insert(warm, id)
+			end
+		end
+		if #warm > 0 then
+			pcall(function() ContentProvider:PreloadAsync(warm) end)
+		end
+	end)
 
 	local stage = PixelUi.frame(world, "Stage", 0, 0, W, H, Color3.new(0, 0, 0))
 	stage.ClipsDescendants = true
@@ -177,13 +191,13 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local nextMark = MenuKit.label(dialogue.frame, "Next", 576, 64, 20, 16, ">", MenuKit.TEXT, Colors.Gold, Enum.TextXAlignment.Right)
 	nextMark.Visible = false
 
-	-- Large borderless upper-body speaker bust (4.2x on 640x360 overlay = ~2.1x world size).
-	-- UIScale lives on `portraitScaler` so `portraitContent:ClearAllChildren()` never deletes it!
-	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 360, -163, 240, 165)
+	-- Large borderless upper-body speaker bust clipped STRICTLY above the dialogue box.
+	-- CRITICAL: Never rotate dialogueGroup or portraitClip, because Roblox disables ClipsDescendants on any rotated ancestor!
+	local portraitClip = PixelUi.frame(dialogueGroup, "PortraitClip", 360, -158, 240, 160)
 	portraitClip.ClipsDescendants = true
 	portraitClip.ZIndex = 4
 	portraitClip.Visible = false
-	local portraitScaler = PixelUi.frame(portraitClip, "Scaler", 120, 118, 96, 96)
+	local portraitScaler = PixelUi.frame(portraitClip, "Scaler", 120, 134, 96, 96)
 	portraitScaler.AnchorPoint = Vector2.new(0.5, 0.5)
 	local portraitScale = Instance.new("UIScale")
 	portraitScale.Scale = 4.2
@@ -238,7 +252,14 @@ function TutorialScene.new(displayOrder: number?): Scene
 	local rainLoop: Sound? = nil
 	local ambientThunderThread: thread? = nil
 	local wobbleStep: RBXScriptConnection? = nil
-	local sprites: { [string]: Frame } = {}
+	type SpriteEntry = {
+		holder: Frame,
+		spriteKey: string?,
+		facingLeft: boolean,
+		appearance: AppearanceTypes.Appearance?,
+		layers: AppearanceTypes.AppearanceSprites?,
+	}
+	local sprites: { [string]: SpriteEntry } = {}
 	local typing = false
 	local skipTyping = false
 	local advance: BindableEvent = Instance.new("BindableEvent")
@@ -404,12 +425,18 @@ function TutorialScene.new(displayOrder: number?): Scene
 	function scene.addSprite(id, spriteKey, x, facingLeft, appearance, layers)
 		local old = sprites[id]
 		if old then
-			old:Destroy()
+			old.holder:Destroy()
 		end
 		local holder = PixelUi.frame(actors, id, x, TutorialScene.FEET_Y - FighterSprite.FEET_ROW, FighterSprite.CANVAS, FighterSprite.CANVAS)
 		BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
 		FighterSprite.create(holder, spriteKey :: any, facingLeft, appearance, layers)
-		sprites[id] = holder
+		sprites[id] = {
+			holder = holder,
+			spriteKey = spriteKey,
+			facingLeft = facingLeft,
+			appearance = appearance,
+			layers = layers,
+		}
 	end
 
 	-- An even walk (no speed-up), same bob.
@@ -418,11 +445,22 @@ function TutorialScene.new(displayOrder: number?): Scene
 	end
 
 	function scene.run(id, x, seconds, steady)
-		local holder = sprites[id]
-		if not holder then
+		local entry = sprites[id]
+		if not entry then
 			return
 		end
+		local holder = entry.holder
 		local startX = holder.Position.X.Offset
+		-- Auto-flip facing direction so retreating characters never run backwards!
+		if x ~= startX then
+			local shouldFaceLeft = x < startX
+			if shouldFaceLeft ~= entry.facingLeft then
+				entry.facingLeft = shouldFaceLeft
+				holder:ClearAllChildren()
+				BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
+				FighterSprite.create(holder, entry.spriteKey :: any, shouldFaceLeft, entry.appearance, entry.layers)
+			end
+		end
 		local baseY = TutorialScene.FEET_Y - FighterSprite.FEET_ROW
 		local started = os.clock()
 		task.spawn(function()
@@ -463,26 +501,29 @@ function TutorialScene.new(displayOrder: number?): Scene
 			dialogueScale.Scale = 0.86
 			TweenService:Create(dialogueScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		end
-		-- Subtle smooth rotation rock instead of janky pixel-jumping.
+		-- Subtle smooth rock ONLY on dialogue.frame (never dialogueGroup!) so portraitClip.ClipsDescendants stays active!
 		if not wobbleStep then
 			local t0 = os.clock()
 			wobbleStep = RunService.RenderStepped:Connect(function()
 				if not dialogueGroup.Visible then
-					dialogueGroup.Rotation = 0
+					dialogue.frame.Rotation = 0
 					return
 				end
 				local t = os.clock() - t0
-				dialogueGroup.Rotation = math.sin(t * 1.4) * 0.75
+				dialogue.frame.Rotation = math.sin(t * 1.4) * 0.45
 			end)
 		end
 
-		-- Large borderless upper-body speaker bust (allies on left, enemies on right).
+		-- Large borderless upper-body speaker bust (allies on left, enemies on right) with smooth slide/fade in.
 		portraitContent:ClearAllChildren()
 		if portrait and (portrait.spriteKey or portrait.appearance) then
 			portraitClip.Visible = true
-			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 248, -163)
-			portraitScaler.Position = UDim2.fromOffset(120, 118)
+			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 248, -158)
+			portraitScaler.Position = UDim2.fromOffset(120, 146)
 			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
+			TweenService:Create(portraitScaler, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.fromOffset(120, 134),
+			}):Play()
 		else
 			portraitClip.Visible = false
 		end
@@ -520,7 +561,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 			shrink.Completed:Wait()
 		end
 		dialogueGroup.Visible = false
-		dialogueGroup.Rotation = 0
+		dialogue.frame.Rotation = 0
 		portraitClip.Visible = false
 		press.Visible = false
 	end

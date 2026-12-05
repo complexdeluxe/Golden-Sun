@@ -1,16 +1,14 @@
 --!strict
--- Settings, laid out like the Settings concept (build_menu_ui_concepts.py,
--- screen 2). COMBAT & QTE is the working tab: QTE mode, the colorblind
--- dashed ring, menacing FX, the title's scroll and star spin, and the
--- three volumes. AUDIO & OST, VIDEO & PIXEL and CONTROLS are coming soon.
---
--- Changes are a draft until APPLY & SAVE, which saves them to the player's
--- profile on the server. RESET DEFAULTS fills the draft with the defaults.
--- BACK with unsaved changes asks once, then leaves without saving.
+-- Full 4-tab Settings screen:
+--   1. COMBAT & QTE  — QTE timing mode, colorblind dashed ring, menacing FX, quick volumes
+--   2. AUDIO & OST   — Live-preview Master (default 50%), BGM (JoJo OST), SFX & Stand Cries + Mute toggle
+--   3. VIDEO & PIXEL — Title BG Scroll, Star Spin, Menacing FX & Hit Shake, Pixel Crispness
+--   4. CONTROLS      — Full keyboard, mouse, and controller reference
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.MenuKit)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
+local Audio = require(script.Parent.Parent.Audio.Audio)
 local MenuMotion = require(script.Parent.MenuMotion)
 
 local Colors = MenuKit.Colors
@@ -25,10 +23,12 @@ export type Page = { root: Frame, destroy: () -> () }
 local SettingsScreen = {}
 
 local QTE_HINT: { [string]: string } = {
-	Manual = "Manual = contracting ring (1.15s / 0.75s window)",
+	Manual = "Manual = contracting ring (tighter, snappier timing window)",
 	AutoGood = "Auto = every timing check lands a Good",
 	UntimedCue = "Cue = press when the cue shows, no timing",
 }
+
+type TabId = "Combat" | "Audio" | "Video" | "Controls"
 
 function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	local root = PixelUi.frame(canvas, "Settings", 0, 0, 640, 360)
@@ -37,6 +37,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	local closed = false
 	local saving = false
 	local warnedUnsaved = false
+	local activeTab: TabId = "Combat"
 
 	local saved = ClientSettings.get()
 	local draft = table.clone(saved)
@@ -46,44 +47,53 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	MenuKit.banner(root, "SETTINGS", "AUDIO, COMBAT QTE ACCESSIBILITY, PIXEL VISUALS & CONTROLS")
 
 	local categories = MenuKit.panel(root, "Categories", 16, 48, 158, 264, "CATEGORIES").frame
-	local tabs = {
-		{ id = "Combat", label = "COMBAT & QTE", live = true },
-		{ id = "Audio", label = "AUDIO & OST", live = false },
-		{ id = "Video", label = "VIDEO & PIXEL", live = false },
-		{ id = "Controls", label = "CONTROLS", live = false },
+	local tabDefs: { { id: TabId, label: string, heading: string } } = {
+		{ id = "Combat", label = "COMBAT & QTE", heading = "COMBAT & QTE  +  QUICK AUDIO" },
+		{ id = "Audio", label = "AUDIO & OST", heading = "AUDIO & JOJO OST MIXER" },
+		{ id = "Video", label = "VIDEO & PIXEL", heading = "VIDEO, PIXEL & TITLE VISUALS" },
+		{ id = "Controls", label = "CONTROLS", heading = "CONTROLS & SHORTCUTS" },
 	}
-	for i, tab in tabs do
-		local button = MenuKit.button(categories, tab.id, 10, 30 + (i - 1) * 36, 138, 28, tab.label, if tab.live then "Gold" else "Normal", MenuKit.SMALL, tab.live)
-		if not tab.live then
-			table.insert(connections, button.button.Activated:Connect(function()
-				callbacks.toast(`{tab.label} settings are coming soon.`)
-			end))
-		end
+	local tabButtons: { [TabId]: MenuKit.Button } = {}
+	for i, tab in tabDefs do
+		local button = MenuKit.button(categories, tab.id, 10, 30 + (i - 1) * 36, 138, 28, tab.label, "Normal", MenuKit.SMALL, true)
+		tabButtons[tab.id] = button
+		table.insert(connections, button.button.Activated:Connect(function()
+			activeTab = tab.id
+			refresh()
+		end))
 	end
 
-	local card = MenuKit.panel(root, "Combat", 186, 48, 438, 264, "COMBAT & QTE  +  QUICK AUDIO / PIXEL").frame
-	local function rowTitle(name: string, y: number, text: string, note: string?): TextLabel?
-		MenuKit.label(card, name, 16, y, 240, 14, text, MenuKit.SMALL, Colors.Text)
+	local cardPanel = MenuKit.panel(root, "ContentCard", 186, 48, 438, 264, "COMBAT & QTE  +  QUICK AUDIO")
+	local card = cardPanel.frame
+	local cardHeading = card:FindFirstChild("Title") :: TextLabel?
+
+	local tabPages: { [TabId]: Frame } = {}
+	for _, tab in tabDefs do
+		local pageFrame = PixelUi.frame(card, `Page_{tab.id}`, 0, 24, 438, 240)
+		pageFrame.Visible = tab.id == activeTab
+		tabPages[tab.id] = pageFrame
+	end
+
+	local function rowTitle(parent: Frame, name: string, y: number, text: string, note: string?): TextLabel?
+		MenuKit.label(parent, name, 16, y, 240, 14, text, MenuKit.SMALL, Colors.Text)
 		if note then
-			return MenuKit.label(card, `{name}Note`, 16, y + 13, 250, 10, note, MenuKit.TINY, Colors.Muted)
+			return MenuKit.label(parent, `{name}Note`, 16, y + 13, 250, 10, note, MenuKit.TINY, Colors.Muted)
 		end
 		return nil
 	end
 
-	-- Row 1: QTE mode.
-	local qteNote = rowTitle("Qte", 32, "TIMED RING QTE MODE", "") :: TextLabel
-	local modeButtons = {
-		{ mode = "Manual", button = MenuKit.button(card, "Manual", 240, 30, 64, 22, "MANUAL") },
-		{ mode = "AutoGood", button = MenuKit.button(card, "Auto", 308, 30, 60, 22, "AUTO") },
-		{ mode = "UntimedCue", button = MenuKit.button(card, "Cue", 372, 30, 52, 22, "CUE") },
-	}
+	local function previewAudio()
+		Audio.setVolumes(draft.masterVolume, draft.musicVolume, draft.sfxVolume)
+	end
 
-	-- On / off pairs.
+	-- Shared control collections so all tabs stay in sync with `draft`.
 	type Toggle = { on: MenuKit.Button, off: MenuKit.Button, key: string }
 	local toggles: { Toggle } = {}
-	local function toggle(name: string, y: number, key: string)
-		local on = MenuKit.button(card, `{name}On`, 332, y, 44, 21, "ON")
-		local off = MenuKit.button(card, `{name}Off`, 380, y, 44, 21, "OFF")
+	local sliders: { { key: string, slider: MenuKit.Slider } } = {}
+
+	local function addToggle(parent: Frame, name: string, y: number, key: string)
+		local on = MenuKit.button(parent, `{name}On`, 332, y, 44, 21, "ON")
+		local off = MenuKit.button(parent, `{name}Off`, 380, y, 44, 21, "OFF")
 		table.insert(toggles, { on = on, off = off, key = key })
 		table.insert(connections, on.button.Activated:Connect(function()
 			(draft :: any)[key] = true
@@ -94,30 +104,92 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 			refresh()
 		end))
 	end
-	rowTitle("Colorblind", 68, "COLORBLIND DASHED QTE RING", "High-contrast white dashed overlap ring on gold window")
-	toggle("Colorblind", 67, "colorblindRing")
-	rowTitle("Menacing", 104, "MENACING FX & HIT SHAKE", "Menacing glyphs on Bizarre names and big hits")
-	toggle("Menacing", 103, "menacingFx")
 
-	-- Title layers.
-	rowTitle("Title", 140, "TITLE BG SCROLL & STAR SPIN", "Off: the logo star rocks gently")
-	local scroll = MenuKit.button(card, "Scroll", 280, 137, 70, 21, "", nil, MenuKit.TINY)
-	local spin = MenuKit.button(card, "Spin", 354, 137, 70, 21, "", nil, MenuKit.TINY)
-	MenuKit.divider(card, 14, 170, 410)
-
-	-- Volumes.
-	local sliders: { { key: string, slider: MenuKit.Slider } } = {}
-	local function volume(name: string, y: number, text: string, key: string, color: Color3)
-		rowTitle(name, y, text)
-		local slider = MenuKit.slider(card, `{name}Slider`, 240, y + 1, 146, color, function(percent)
+	local function addVolume(parent: Frame, name: string, y: number, text: string, key: string, color: Color3, note: string?)
+		rowTitle(parent, name, y, text, note)
+		local slider = MenuKit.slider(parent, `{name}Slider`, 240, y + 1, 146, color, function(percent)
 			(draft :: any)[key] = percent
+			previewAudio()
 			refresh()
 		end)
 		table.insert(sliders, { key = key, slider = slider })
 	end
-	volume("Master", 180, "MASTER VOLUME", "masterVolume", Colors.Gold)
-	volume("Music", 208, "BGM (JOJO OST)", "musicVolume", Colors.Lavender)
-	volume("Sfx", 236, "SFX & STAND CRIES", "sfxVolume", Colors.Pink)
+
+	-- TAB 1: COMBAT & QTE ----------------------------------------------------
+	local combatPage = tabPages.Combat
+	local qteNote = rowTitle(combatPage, "Qte", 8, "TIMED RING QTE MODE", "") :: TextLabel
+	local modeButtons = {
+		{ mode = "Manual", button = MenuKit.button(combatPage, "Manual", 240, 6, 64, 22, "MANUAL") },
+		{ mode = "AutoGood", button = MenuKit.button(combatPage, "Auto", 308, 6, 60, 22, "AUTO") },
+		{ mode = "UntimedCue", button = MenuKit.button(combatPage, "Cue", 372, 6, 52, 22, "CUE") },
+	}
+	rowTitle(combatPage, "Colorblind", 44, "COLORBLIND DASHED QTE RING", "High-contrast white dashed overlap ring on gold window")
+	addToggle(combatPage, "Colorblind", 43, "colorblindRing")
+	rowTitle(combatPage, "Menacing", 80, "MENACING FX & HIT SHAKE", "Menacing glyphs on Bizarre names and heavy strikes")
+	addToggle(combatPage, "Menacing", 79, "menacingFx")
+	MenuKit.divider(combatPage, 14, 114, 410)
+	addVolume(combatPage, "QuickMaster", 124, "MASTER VOLUME", "masterVolume", Colors.Gold)
+	addVolume(combatPage, "QuickMusic", 156, "BGM (JOJO OST)", "musicVolume", Colors.Lavender)
+	addVolume(combatPage, "QuickSfx", 188, "SFX & STAND CRIES", "sfxVolume", Colors.Pink)
+
+	-- TAB 2: AUDIO & OST -----------------------------------------------------
+	local audioPage = tabPages.Audio
+	addVolume(audioPage, "Master", 12, "MASTER VOLUME", "masterVolume", Colors.Gold, "Scales Title OST, Morioh Hub radio, Battle OST & SFX (default 50%)")
+	addVolume(audioPage, "Music", 56, "BGM (JOJO OST)", "musicVolume", Colors.Lavender, "Opening villain theme, Morioh Day/Night OST, and Battle tracks")
+	addVolume(audioPage, "Sfx", 100, "SFX & STAND CRIES", "sfxVolume", Colors.Pink, "Hits, QTE chimes, rain/thunder, train horn & car explosions")
+	MenuKit.divider(audioPage, 14, 146, 410)
+	rowTitle(audioPage, "MuteRow", 158, "QUICK AUDIO PRESETS", "Instant live preview — press APPLY & SAVE to keep")
+	local muteBtn = MenuKit.button(audioPage, "Mute", 240, 158, 58, 22, "MUTE", "Danger", MenuKit.TINY)
+	local softBtn = MenuKit.button(audioPage, "Soft", 302, 158, 58, 22, "50% BASE", "Gold", MenuKit.TINY)
+	local fullBtn = MenuKit.button(audioPage, "Full", 364, 158, 58, 22, "100%", nil, MenuKit.TINY)
+	table.insert(connections, muteBtn.button.Activated:Connect(function()
+		draft.masterVolume = 0
+		previewAudio()
+		refresh()
+	end))
+	table.insert(connections, softBtn.button.Activated:Connect(function()
+		draft.masterVolume = 50
+		draft.musicVolume = 70
+		draft.sfxVolume = 90
+		previewAudio()
+		refresh()
+	end))
+	table.insert(connections, fullBtn.button.Activated:Connect(function()
+		draft.masterVolume = 100
+		previewAudio()
+		refresh()
+	end))
+
+	-- TAB 3: VIDEO & PIXEL ---------------------------------------------------
+	local videoPage = tabPages.Video
+	rowTitle(videoPage, "TitleScroll", 12, "TITLE BACKGROUND SCROLL", "Drifting pixel star backdrop behind the Title Screen")
+	addToggle(videoPage, "TitleScroll", 11, "titleScroll")
+	rowTitle(videoPage, "TitleSpin", 52, "TITLE LOGO STAR SPIN", "Off: logo star rocks gently; On: continuous full spin")
+	addToggle(videoPage, "TitleSpin", 51, "titleSpin")
+	rowTitle(videoPage, "VideoMenacing", 92, "MENACING GLYPHS & HIT SHAKE", "Floating menacing katakana and camera impact shake")
+	addToggle(videoPage, "VideoMenacing", 91, "menacingFx")
+	rowTitle(videoPage, "VideoColorblind", 132, "HIGH-CONTRAST QTE RING", "Dashed white ring over gold timing target")
+	addToggle(videoPage, "VideoColorblind", 131, "colorblindRing")
+	MenuKit.divider(videoPage, 14, 174, 410)
+	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "PIXEL SCALING: CRISP NEAREST-NEIGHBOR ENABLED.\nFULL-VIEWPORT SCALING ACTIVE FOR HUB, EXPEDITIONS & BATTLE.", MenuKit.TINY, Colors.Muted)
+
+	-- TAB 4: CONTROLS --------------------------------------------------------
+	local controlsPage = tabPages.Controls
+	local bindings = {
+		{ key = "CLICK / SPACE", action = "Trigger Timing Ring QTE, Defend QTE & Advance Dialogue" },
+		{ key = "W A S D / ARROWS", action = "Walk around Morioh Hub & navigate menus" },
+		{ key = "CLICK BUILDING", action = "Open Station (Bazaar, Blacksmith, Clinic, Parlor, Hall)" },
+		{ key = "CLICK FIGHTER", action = "Inspect Fighter stats, skills & status durations" },
+		{ key = "1X / 2X / 4X", action = "Cycle battle animation & turn speed" },
+		{ key = "F4 (DEV)", action = "Toggle Developer Admin Panel (Level, Unlock, Yen, Bloodlines)" },
+		{ key = "ESC", action = "Close active popup / return to Hub" },
+	}
+	for i, b in bindings do
+		local yy = 10 + (i - 1) * 30
+		local keyPill = MenuKit.panel(controlsPage, `Key{i}`, 14, yy, 118, 22, nil, Colors.Gold, Colors.Header).frame
+		MenuKit.label(keyPill, "KeyTxt", 4, 0, 110, 22, b.key, MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
+		MenuKit.label(controlsPage, `Act{i}`, 142, yy + 3, 282, 18, b.action, MenuKit.TINY, Colors.Text)
+	end
 
 	local back = MenuKit.button(root, "Back", 16, 322, 96, 26, "< BACK", nil, MenuKit.TEXT)
 	local status = MenuKit.label(root, "Status", 120, 322, 250, 26, "", MenuKit.TINY, Colors.Muted, Enum.TextXAlignment.Center)
@@ -125,7 +197,6 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	local apply = MenuKit.button(root, "Apply", 506, 322, 118, 26, "APPLY & SAVE", "Primary", MenuKit.TEXT)
 	local stopBackHover = MenuMotion.hover(back.frame, { trigger = back.button :: GuiObject })
 
-	-- Opening: both panels rise from the bottom; BACK, RESET and APPLY fade in.
 	MenuMotion.slideIn({ categories, card }, MenuMotion.CONFIG.slideDistance, 0.05, 0.1)
 	for _, item in { back.frame, reset.frame, apply.frame, status } :: { GuiObject } do
 		MenuMotion.fadeIn(item, nil, 0.15)
@@ -144,6 +215,13 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		if closed then
 			return
 		end
+		for _, tab in tabDefs do
+			tabButtons[tab.id].setStyle(if activeTab == tab.id then "Gold" else "Normal")
+			tabPages[tab.id].Visible = activeTab == tab.id
+			if activeTab == tab.id and cardHeading then
+				cardHeading.Text = tab.heading
+			end
+		end
 		for _, entry in modeButtons do
 			entry.button.setStyle(if draft.qteMode == entry.mode then "Gold" else "Normal")
 		end
@@ -153,10 +231,6 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 			t.on.setStyle(if value then "Gold" else "Normal")
 			t.off.setStyle(if value then "Normal" else "Gold")
 		end
-		scroll.setText(if draft.titleScroll then "SCROLL: ON" else "SCROLL: OFF")
-		scroll.setStyle(if draft.titleScroll then "Gold" else "Normal")
-		spin.setText(if draft.titleSpin then "SPIN: ON" else "SPIN: OFF")
-		spin.setStyle(if draft.titleSpin then "Gold" else "Normal")
 		for _, entry in sliders do
 			entry.slider.set((draft :: any)[entry.key])
 		end
@@ -173,18 +247,11 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 			refresh()
 		end))
 	end
-	table.insert(connections, scroll.button.Activated:Connect(function()
-		draft.titleScroll = not draft.titleScroll
-		refresh()
-	end))
-	table.insert(connections, spin.button.Activated:Connect(function()
-		draft.titleSpin = not draft.titleSpin
-		refresh()
-	end))
 	table.insert(connections, reset.button.Activated:Connect(function()
 		draft = table.clone(ClientSettings.DEFAULTS)
+		previewAudio()
 		refresh()
-		callbacks.toast("Defaults filled in. Apply & Save to keep them.")
+		callbacks.toast("Defaults filled in (Master 50%). Apply & Save to keep them.")
 	end))
 	table.insert(connections, apply.button.Activated:Connect(function()
 		if saving then
@@ -204,6 +271,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		if ok then
 			saved = ClientSettings.get()
 			draft = table.clone(saved)
+			previewAudio()
 			warnedUnsaved = false
 			callbacks.toast("Settings saved.")
 		else
@@ -217,9 +285,11 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		end
 		if differs() and not warnedUnsaved then
 			warnedUnsaved = true
-			callbacks.toast("Unsaved changes. Press BACK again to leave without saving.")
+			callbacks.toast("Unsaved changes. Press BACK again to discard.")
 			return
 		end
+		-- Revert audio preview if discarded.
+		Audio.setVolumes(saved.masterVolume, saved.musicVolume, saved.sfxVolume)
 		callbacks.back()
 	end))
 

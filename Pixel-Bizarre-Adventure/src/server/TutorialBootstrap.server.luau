@@ -13,9 +13,9 @@ local Activity = require("@game/ReplicatedStorage/Shared/Core/ActivitySession")
 local Bridge = require("@game/ReplicatedStorage/Shared/Core/CampaignProgressionBridge")
 local HeirReset = require("@game/ReplicatedStorage/Shared/Core/CampaignHeirReset")
 
--- Studio defaults to a server-local test profile. The published game uses DataStore.
--- Existing Studio API-enabled test places can enable the isolated Studio store.
-local useStudioDataStore = game:GetService("ServerScriptService"):GetAttribute("UseTutorialDataStore") == true
+-- Persist saves to DataStore by default (in live servers AND Studio when API Services is enabled;
+-- SaveService automatically falls back to session memory on unpublished local files).
+local useStudioDataStore = game:GetService("ServerScriptService"):GetAttribute("UseTutorialDataStore") ~= false
 local saves = SaveService.new(useStudioDataStore)
 local checkHub: ((number) -> boolean)? = nil
 local options: Succession.Options = {
