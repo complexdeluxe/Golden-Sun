@@ -8,6 +8,9 @@ export type MoveId = "QuickStrike" | "HeavyStrike" | "Defend"
 
 export type EnemyTier = "Normal" | "Miniboss" | "Boss"
 
+-- A randomized R6 look for generated fighters (same ids as the creator).
+export type FighterLook = { skinToneId: string, hairStyleId: string, hairColorHex: string? }
+
 export type ActorState = {
 	id: ActorId,
 	displayName: string,
@@ -27,6 +30,12 @@ export type ActorState = {
 	enemyTier: EnemyTier?,
 	-- When true, the client renders the fighter as a hidden dark silhouette.
 	silhouette: boolean?,
+	-- Generated grunts and rare Stand users: draw an R6 with this look.
+	appearance: FighterLook?,
+	-- BuildCatalogData Stand id the fighter's Stand comes from.
+	standId: string?,
+	-- A Rare Stand User encounter.
+	rare: boolean?,
 }
 
 export type EnemyIntent = {

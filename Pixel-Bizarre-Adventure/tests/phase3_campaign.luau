@@ -257,11 +257,12 @@ end
 
 local function finishWithBasics(controller: typeof(first), userId: number, current: Map.ActBattleSnapshot)
 	local result: Hub.CampaignSnapshot? = nil
-	for _ = 1, 12 do
+	-- Up to 40 presses: a Rare Stand User wave can follow the Flag's first wave.
+	for _ = 1, 40 do
 		current, result = attack(controller, userId, current, "BasicStrike")
 		if current.outcome ~= "InProgress" then break end
 	end
-	assert(current.outcome == "Victory")
+	assert(current.outcome == "Victory", `finished {current.outcome}, wave {current.waveIndex}/{current.waveCount}`)
 	return current, result
 end
 
@@ -389,7 +390,8 @@ local function advanceToDungeon(controller: typeof(first), userId: number, f1Rec
 	assert(afterFlag.scene.map.nodes[1].state == "Cleared" and afterFlag.scene.map.nodes[2].state == "Available")
 	assert(afterFlag.scene.map.nodes[3].state == "Locked")
 	local f2 = advertisedBattle(controller, userId, afterFlag, 2)
-	assert(f2.actors[2].displayName == opponent and f2.waveCount == 1)
+	-- Part 3's first two Flags always end with a Rare Stand User wave; Part 1 has none.
+	assert(f2.actors[2].displayName == opponent and f2.waveCount == (if opponent == "Kakyoin" then 2 else 1))
 	for _ = 1, 3 do f2 = attack(controller, userId, f2, "BasicStrike") end
 	if opponent == "Kakyoin" then
 		assert(f2.endTurnLegality.canUse and not f2.actors[1].primaryAvailable)

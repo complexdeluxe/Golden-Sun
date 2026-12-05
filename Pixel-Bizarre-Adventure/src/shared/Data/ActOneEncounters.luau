@@ -53,6 +53,41 @@ local routes: { [Save.Origin]: Route } = {
 	},
 }
 
+-- Rare Enemy Stand Users. They show up as a bonus wave on Flag fights: always on
+-- an origin's first two Act 1 Flags, then rarely (CampaignActBattle rolls it).
+-- Keyed by story part; parts without Stand users have none.
+export type RareStandUser = Battle.ActOpponent & { intro: string }
+
+local function rare(id: string, label: string, standName: string, jab: string, heavy: string, intro: string,
+	standId: string?, heavyStatus: ("Bleed" | "Stun")?, heavyBlockOnly: boolean?): RareStandUser
+	local entry: RareStandUser = {
+		id = "rare_" .. id, label = label .. " (" .. standName .. ")", jabLabel = jab, heavyLabel = heavy, intro = intro,
+		standId = standId, heavyStatus = heavyStatus, heavyBlockOnly = heavyBlockOnly, enemyTier = "Miniboss", rare = true,
+	}
+	return entry
+end
+
+local rareStandUsers: { [number]: { RareStandUser } } = {
+	[3] = {
+		rare("ndoul", "N'Doul", "Geb", "Water Lash", "Geb: Sand Strike",
+			"The sand ripples. A blind man listens for your footsteps.", nil, "Bleed", true),
+		rare("hol_horse", "Hol Horse", "Emperor", "Quick Draw", "Emperor: Homing Bullet",
+			"A cowboy tips his hat. The bullet he fires can turn corners.", "emperor", nil, true),
+		rare("mariah", "Mariah", "Bastet", "Heel Kick", "Bastet: Magnet Pull",
+			"An outlet in the wall hums. Touch it and metal won't let go.", nil, "Stun"),
+	},
+	[4] = {
+		rare("akira", "Akira Otoishi", "Red Hot Chili Pepper", "Static Jab", "Chili Pepper: Overload",
+			"The streetlights flicker. Someone is riding the power lines.", "red_hot_chili_pepper", "Stun"),
+		rare("tamami", "Tamami Kobayashi", "The Lock", "Cheap Shot", "The Lock: Guilt Weight",
+			"A smiling hustler blocks the alley. Guilt starts to feel heavy.", nil, "Stun"),
+	},
+	[5] = {
+		rare("ghiaccio", "Ghiaccio", "White Album", "Ice Skate Slash", "White Album: Gently Weeps",
+			"The road freezes over. A man in a suit of ice skates in.", "white_album", "Bleed", true),
+	},
+}
+
 local firstClearYen: { [Map.ActOneNodeId]: number } = { F1 = 12, F2 = 18, D1 = 30 }
 
-return table.freeze({ Routes = routes, FirstClearYen = firstClearYen })
+return table.freeze({ Routes = routes, FirstClearYen = firstClearYen, RareStandUsers = rareStandUsers })

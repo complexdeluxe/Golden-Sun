@@ -40,6 +40,12 @@ export type ActOpponent = {
 	spriteKey: Assets.AssetKey?,
 	enemyTier: Combat.EnemyTier?,
 	silhouette: boolean?,
+	appearance: Combat.FighterLook?,
+	standId: string?,
+	standSpriteKey: Assets.AssetKey?,
+	-- The heavy can only be blocked (ranged or unseen attacks).
+	heavyBlockOnly: boolean?,
+	rare: boolean?,
 }
 
 -- A companion's Stand skill. Power is a multiple of the companion's basic hit.
@@ -558,6 +564,7 @@ local function startRound(state: State)
 					estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
 					targeting = "Single", stage = if windup then "Windup" else "Scheduled",
 					offensiveInterruptible = windup, uvCancelable = false,
+					blockOnly = if windup and flag.heavyBlockOnly then true else nil,
 				}
 			end
 		end
@@ -1175,6 +1182,10 @@ local function actEnemy(opponent: ActOpponent, level: number, act: number): Acto
 	enemy.view.spriteKey = opponent.spriteKey
 	enemy.view.enemyTier = opponent.enemyTier
 	enemy.view.silhouette = opponent.silhouette
+	enemy.view.appearance = opponent.appearance
+	enemy.view.standId = opponent.standId
+	enemy.view.standSpriteKey = opponent.standSpriteKey
+	enemy.view.rare = opponent.rare
 	enemy.defense = 14
 	return enemy
 end
@@ -1263,7 +1274,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 	return state
 end
 
-function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, waveIndex: number)
+function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, waveIndex: number, intro: string?)
 	assert(state.outcome == "Victory" and state.actOpponent ~= nil and not qteOpen(state) and #opponents > 0)
 	for _, previousEnemy in state.enemyIds do
 		state.actors[previousEnemy] = nil
@@ -1296,6 +1307,7 @@ function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, wav
 	state.outcome = "InProgress"
 	state.exposed = false
 	note(state, "Action", string.format("Wave %d: %s enters.", waveIndex, table.concat(names, " & ")), opponents[1].id)
+	if intro then note(state, "Status", (if opponents[1].rare then "RARE STAND USER! " else "") .. intro, opponents[1].id) end
 	startRound(state)
 	nextTurn(state)
 end
