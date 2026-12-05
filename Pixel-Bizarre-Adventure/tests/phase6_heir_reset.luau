@@ -98,7 +98,10 @@ end
 local function finish(user: number, battleId: string, lose: boolean): Hub.CampaignSnapshot
 	local reply = campaign.battle(user, { kind = "Get", request = { battleId = battleId } })
 	assert(reply.ok)
-	local battle = reply.snapshot
+	-- AutoGood keeps the defence rings out of this headless run.
+	local auto = campaign.battle(user, { kind = "Mode", request = { battleId = battleId, expectedRevision = reply.snapshot.revision, qteMode = "AutoGood" } })
+	assert(auto.ok)
+	local battle = auto.snapshot
 	for _ = 1, 240 do
 		if battle.outcome ~= "InProgress" then break end
 		local actor = assert(battle.activeActorId)

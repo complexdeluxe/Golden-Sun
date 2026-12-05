@@ -73,7 +73,10 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 	local initial = session.battle(userId, { kind = "Get", request = { battleId = battleId } })
 	assert(initial.ok)
 	local first = initial.snapshot
-	local battle = first
+	-- AutoGood keeps the defence rings out of this headless run.
+	local auto = session.battle(userId, { kind = "Mode", request = { battleId = battleId, expectedRevision = first.revision, qteMode = "AutoGood" } })
+	assert(auto.ok)
+	local battle = auto.snapshot
 	for _ = 1, 240 do
 		if battle.outcome ~= "InProgress" then break end
 		local actorId = assert(battle.activeActorId)

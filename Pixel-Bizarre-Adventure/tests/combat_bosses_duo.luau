@@ -58,8 +58,10 @@ local d3 = ActBattle.new(
 	{ battleId = "p1-d3", nodeId = "D3", mode = "FirstClear", act = 1 },
 	"Part1_Hamon", 25, STOCK, 10, 0, nil, rng(), clock(), nil, Loadout.battleMoves({ slotMoveIds = { "BasicStrike" } })
 )
--- Clear wave 1 (approach enemy).
-local snap = ActBattle.snapshot(d3)
+-- Clear wave 1 (approach enemy). AutoGood keeps the defence rings out of this headless run.
+local snap = assert(ActBattle.apply(d3, { kind = "Mode", request = {
+	battleId = "p1-d3", expectedRevision = ActBattle.snapshot(d3).revision, qteMode = "AutoGood",
+} }).snapshot)
 assert(snap.waveIndex == 1 and snap.waveCount == 2)
 for _ = 1, 60 do
 	if snap.waveIndex == 2 then break end
@@ -128,7 +130,9 @@ local function checkEmeraldSplash(randomValue: number, expectedKind: "Damage" | 
 		{ battleId = "schoolyard", nodeId = "F2", mode = "FirstClear", act = 1 },
 		"Part3_Stand", 2, { SmokePellet = 1 }, 0, 0, nil, function() return randomValue end, clock()
 	)
-	local current = ActBattle.snapshot(fight)
+	local current = assert(ActBattle.apply(fight, { kind = "Mode", request = {
+		battleId = "schoolyard", expectedRevision = ActBattle.snapshot(fight).revision, qteMode = "AutoGood",
+	} }).snapshot)
 	if expectedKind == "Dodged" then
 		local useSmoke: Remote.SandboxSecondaryRequest = {
 			kind = "UseBeltItem", battleId = current.battleId, expectedRevision = current.revision,
