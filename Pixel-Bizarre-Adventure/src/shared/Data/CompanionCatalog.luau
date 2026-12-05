@@ -29,6 +29,7 @@ export type Companion = {
 	read storyPart: number,
 	read description: string,
 	read spriteKey: Assets.AssetKey?,
+	read standSpriteKey: Assets.AssetKey?,
 	read source: Source,
 	-- Multipliers on the companion's base fight stats.
 	read hpScale: number,
@@ -43,32 +44,42 @@ end
 
 local function companion(
 	id: string, label: string, rarity: Rarity, storyPart: number, description: string, spriteKey: Assets.AssetKey?,
-	source: Source, hpScale: number, powerScale: number, speed: number, abilities: { Ability }
+	standSpriteKey: Assets.AssetKey?, source: Source, hpScale: number, powerScale: number, speed: number, abilities: { Ability }
 ): Companion
 	return table.freeze({
 		id = id, label = label, rarity = rarity, storyPart = storyPart, description = description, spriteKey = spriteKey,
-		source = source, hpScale = hpScale, powerScale = powerScale, speed = speed, abilities = table.freeze(abilities),
+		standSpriteKey = standSpriteKey, source = source, hpScale = hpScale, powerScale = powerScale, speed = speed, abilities = table.freeze(abilities),
 	})
 end
 
 local list: { Companion } = {
 	companion("dio_brando", "Dio Brando", "Epic", 1, "The vampire of the Joestar estate. His blood freezes whatever it touches.",
-		nil, "Test", 1.25, 0.85, 12, {
+		nil, nil, "Test", 1.25, 0.85, 12, {
 			ability("Flash Freeze", "Freezes one foe for 1 turn and deals 1.2x Power damage.", "Single", 1.2, nil, 1),
 			ability("Space Ripper Stingy Eyes", "Pressurised eye beams hit every foe for 0.9x Power damage.", "AllFoes", 0.9),
 		}),
 	companion("okuyasu", "Okuyasu Nijimura", "Rare", 4, "Not half bad. The Hand scrapes away whatever is in front of it.",
-		nil, "Test", 1.1, 0.7, 10, {
+		nil, nil, "Test", 1.1, 0.7, 10, {
 			ability("Erasure", "True damage: 1.1x Power that goes straight through Guard, block and damage reduction.", "Single", 1.1, true),
 		}),
 	companion("hired_assassin", "Hired Assassin", "Uncommon", 5, "A Passione gun for hire. No tricks, just steady hits.",
-		nil, "Test", 1, 0.6, 11, {}),
+		nil, nil, "Test", 1, 0.6, 11, {
+			ability("Concealed Shot", "Fires a pinpoint shot at one foe for 1.05x Power damage.", "Single", 1.05),
+		}),
 	companion("danny", "Danny", "Common", 1, "Jonathan's loyal dog. Just a good boy.",
-		nil, "Tutorial", 0.8, 0.45, 13, {}),
+		"DannyIdle", nil, "Tutorial", 0.8, 0.45, 13, {
+			ability("Fierce Bite", "Lunges to bite one foe for 1.0x Power damage.", "Single", 1.0),
+		}),
 	companion("speedwagon", "Speedwagon", "Uncommon", 1, "A streetwise ally from Ogre Street.",
-		"CompanionIdle", "Story", 1, 0.55, 10, {}),
-	companion("avdol", "Avdol", "Rare", 3, "A Stand user who guided you through the Tiger Balm Garden spar.",
-		"AvdolIdle", "Story", 1, 0.55, 10, {}),
+		"CompanionIdle", nil, "Story", 1, 0.55, 10, {
+			ability("Sledgehammer Swing", "Swings a heavy hammer into one foe for 1.05x Power damage.", "Single", 1.05),
+			ability("Ogre Street Rally", "Calls out weak spots, sharpening ally strikes next turn.", "Self", 0),
+		}),
+	companion("avdol", "Avdol", "Rare", 3, "A Stand user whose Magician's Red commands scorching flames.",
+		"AvdolIdle", "MagiciansRedSheet", "Story", 1, 0.55, 10, {
+			ability("Crossfire Hurricane", "Magician's Red hurls twin ankh flames at one foe for 1.2x Power damage.", "Single", 1.2),
+			ability("Red Bind", "Magician's Red snares all foes in flame ropes for 0.85x Power damage.", "AllFoes", 0.85),
+		}),
 }
 
 local byId: { [string]: Companion } = {}

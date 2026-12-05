@@ -7,6 +7,7 @@ local Save = require("../Contracts/SaveTypes")
 local Progress = require("./TutorialProgress")
 local Profile = require("./CampaignProfile")
 local ActBattle = require("./CampaignActBattle")
+local Drops = require("./CampaignDrops")
 local Starter = require("../Data/CampaignStarter")
 local Map = require("../Contracts/MapTypes")
 local Progression = require("./CampaignProgression")
@@ -229,8 +230,18 @@ local function partner(record: Record): Battle.ActCompanion?
 	if not entry then return nil end
 	return {
 		label = entry.label, spriteKey = entry.spriteKey or "CompanionIdle",
+		standSpriteKey = entry.standSpriteKey,
+		abilities = entry.abilities,
 		hpScale = entry.hpScale, powerScale = entry.powerScale, speed = entry.speed,
 	}
+end
+
+local function maxTormentFor(profile: Profile.Profile): number
+	local castles = if profile.actOne.clears.Castle then 1 else 0
+	for _, bucket in profile.progression.clears do
+		if bucket.Castle then castles += 1 end
+	end
+	return math.min(10, castles * 2)
 end
 
 local function scene(state: State): Hub.Scene
@@ -256,6 +267,8 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 			tutorialCompleted = record.tutorial.tutorialCompleted,
 			origin = record.tutorial.origin,
 			level = Profile.level(record.profile), yen = record.profile.yen,
+			tormentLevel = record.profile.tormentLevel or 0,
+			maxTormentLevel = maxTormentFor(record.profile),
 		},
 		scene = scene(state),
 		companion = ActBattle.companion(record.tutorial.origin, record.profile.actOne),
@@ -277,6 +290,7 @@ local function new(
 	bridge: Progression.Bridge?
 )
 	local sessions: { [number]: State } = {}
+	local vehicleClaims: { [number]: { goldAt: number, diamondAt: number, tokens: { [string]: boolean } } } = {}
 	local battleNow = battleClock or clock
 	local roll = random or function() return math.random() end
 
@@ -330,6 +344,7 @@ local function new(
 				campaign.stats = profile.stats
 				campaign.equippedLoadout = profile.equippedLoadout
 				campaign.starterStand = profile.starterStand
+				campaign.tormentLevel = profile.tormentLevel
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
 				raw.campaign = record.profile
@@ -411,7 +426,7 @@ local function new(
 			progress.result = result
 			local attempt = result.attempt
 			local act, id = attempt.act or 1, attempt.nodeId
-			local first = attempt.mode == "FirstClear"
+			local first = attempt.mode == "FirstClear" and attempt.stepKind == nil
 			profile.progression = table.clone(profile.progression)
 			if result.outcome == "Clear" and first then
 				local clears = table.clone(clearsFor(profile, act))
@@ -431,8 +446,6 @@ local function new(
 					kitId = if fight.contributed then attempt.kitId else nil, years = Progression.years(id),
 				}
 			end
-			profile.actOne = progress
-			profile.yen += result.yen
 			profile.stock = table.clone(profile.stock)
 			for _, entryId in profile.belt do
 				local itemId = Starter.Items[entryId].beltItemId
@@ -441,6 +454,22 @@ local function new(
 					profile.stock[entryId] = math.max(0, (profile.stock[entryId] or 0) - spent)
 				end
 			end
+			if result.outcome == "Clear" then
+				local rolled = Drops.rollRewards(act, id, attempt.tormentLevel, roll)
+				local rewardItems: { Map.ItemReward } = {}
+				for _, drop in rolled do
+					local def = Starter.Items[drop.entryId]
+					local cap = if def and def.offer then def.offer.cap elseif def and def.gearSlot then 1 else 99
+					local prevQty = profile.stock[drop.entryId] or 0
+					if prevQty < cap then
+						profile.stock[drop.entryId] = math.min(cap, prevQty + drop.reward.quantity)
+						table.insert(rewardItems, drop.reward)
+					end
+				end
+				result.items = rewardItems
+			end
+			profile.actOne = progress
+			profile.yen += result.yen
 			local record, _, newerRecord = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
 			if not record then
 				if newerRecord then replaceRecord(state, newerRecord) end
@@ -595,15 +624,19 @@ local function new(
 					if itemId then stock[itemId] = profile.stock[entryId] or 0 end
 				end
 				local origin = assert(state.record.tutorial.origin)
+				local reqTorment = math.clamp(if type(request.tormentLevel) == "number" then request.tormentLevel else (profile.tormentLevel or 0), 0, maxTormentFor(profile))
 				local attempt: ActBattle.Attempt = {
 					battleId = makeId(), nodeId = request.nodeId, mode = option.mode,
 					act = if bridge then currentScene.map.act else nil, lifeId = if life then life.id else nil,
 					kitId = if bridge then (if origin == "Part1_Hamon" then "hamon" else "stand_origin") else nil,
+					stepKind = request.stepKind,
+					tormentLevel = reqTorment,
 				}
 				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin), profile.starterStand)
 				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
 					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
-					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil)
+					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil,
+					request.carryHpRatio, request.carryResolve)
 				state.fight = fight
 			end
 			updated = table.clone(profile)
@@ -615,6 +648,17 @@ local function new(
 				updated.progression.starterPurseRank = nil
 				if bridge then updated.progression.lastAct = playedAct end
 			end
+		elseif request.kind == "SetTormentLevel" then
+			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" and currentScene.kind ~= "ActResults" then
+				return reject("IllegalAction", "Set Torment from the Hub or Act Map.", state)
+			end
+			local maxT = maxTormentFor(state.record.profile)
+			local targetT = math.floor(request.level)
+			if targetT < 0 or targetT > maxT then
+				return reject("IllegalAction", if maxT == 0 then "Clear a Part Castle to unlock Torment Levels." else `Torment {targetT} is locked (max {maxT}).`, state)
+			end
+			updated = table.clone(state.record.profile)
+			updated.tormentLevel = targetT
 		elseif request.kind == "AwakenStarterStand" then
 			if currentScene.kind ~= "Hub" or state.record.tutorial.origin ~= "Part3_Stand" then
 				return reject("IllegalAction", "The Stand origin awakens its starter at the Hub.", state)
@@ -653,6 +697,43 @@ local function new(
 				local grown = table.clone(party)
 				table.insert(grown, offer.companionId)
 				updated.party = grown
+			end
+		elseif request.kind == "ClaimVehicleBonus" then
+			if currentScene.kind ~= "Hub" then
+				return reject("IllegalAction", "Claim vehicle bonuses from Morioh Hub.", state)
+			end
+			local bucket = vehicleClaims[userId]
+			if not bucket then
+				bucket = { goldAt = -1000, diamondAt = -1000, tokens = {} }
+				vehicleClaims[userId] = bucket
+			end
+			if bucket.tokens[request.claimToken] then
+				return reject("IllegalAction", "Already claimed that vehicle!", state)
+			end
+			local nowTs = clock()
+			local minWait = if request.tier == "Diamond" then 20 else 10
+			local prevTs = if request.tier == "Diamond" then bucket.diamondAt else bucket.goldAt
+			if nowTs - prevTs < minWait then
+				return reject("IllegalAction", "Vehicle bonus cooling down.", state)
+			end
+			bucket.tokens[request.claimToken] = true
+			if request.tier == "Diamond" then
+				bucket.diamondAt = nowTs
+			else
+				bucket.goldAt = nowTs
+			end
+			local yenAward = if request.tier == "Diamond"
+				then (if request.vehicleKind == "Train" then 350 else 175)
+				else (if request.vehicleKind == "Train" then 85 else 35)
+			updated = table.clone(state.record.profile)
+			updated.yen += yenAward
+			if request.tier == "Diamond" then
+				local bonusId = if request.vehicleKind == "Train" then "med-kit" else "tonio-water"
+				local itemDef = Starter.Items[bonusId]
+				local cap = if itemDef and itemDef.offer then itemDef.offer.cap else 10
+				local nextStock = table.clone(updated.stock)
+				nextStock[bonusId] = math.min(cap, (nextStock[bonusId] or 0) + 1)
+				updated.stock = nextStock
 			end
 		else
 			local menuAction = request.kind == "SetParty" or request.kind == "SpendStatPoints" or request.kind == "ResetStatPoints"

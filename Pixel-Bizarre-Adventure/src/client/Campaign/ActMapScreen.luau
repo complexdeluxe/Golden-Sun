@@ -25,8 +25,11 @@ local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
 local WindowKit = require(script.Parent.Windows.WindowKit)
+local CampaignDrops = require(ReplicatedStorage.Shared.Core.CampaignDrops)
 local PartArt = require(script.Parent.Windows.PartArt)
 local PartSelect = require(script.Parent.Windows.PartSelect)
+local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
+local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
@@ -112,13 +115,14 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	finalBanner.ZIndex = 8
 	finalBanner.Visible = false
 
-	-- Info panel under the map.
+	-- Info panel under the map (shows Possible Drops + Shared Torment Selector, NO Easy/Normal/Extreme).
 	local info = WindowKit.inset(win, "Info", 6, 226, WindowKit.WINDOW_W - 12, 74, Colors.Row, Colors.RowEdge)
-	local stopTitle = WindowKit.label(info, "Title", 8, 4, 380, 16, "", MenuKit.TEXT, Colors.GoldHi)
-	local stopPlace = WindowKit.label(info, "Place", 8, 22, 380, 12, "", MenuKit.TINY, Colors.Muted)
-	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 380, 12, "", MenuKit.TINY, Colors.Text)
-	local stopReward = WindowKit.label(info, "Reward", 8, 52, 380, 12, "", MenuKit.TINY, Colors.Emerald)
-	local reasonLabel = WindowKit.label(info, "Reason", 200, 36, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
+	local stopTitle = WindowKit.label(info, "Title", 8, 4, 280, 16, "", MenuKit.TEXT, Colors.GoldHi)
+	local stopPlace = WindowKit.label(info, "Place", 8, 22, 360, 12, "", MenuKit.TINY, Colors.Muted)
+	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 360, 12, "", MenuKit.TINY, Colors.Text)
+	local stopReward = WindowKit.label(info, "Reward", 8, 52, 386, 12, "", MenuKit.TINY, Colors.Emerald)
+	local tormentBtn = WindowKit.button(info, "Torment", 286, 4, 108, 16, "STANDARD", "Normal", MenuKit.TINY)
+	local reasonLabel = WindowKit.label(info, "Reason", 210, 22, 184, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
 	local startButton = WindowKit.button(info, "Start", WindowKit.WINDOW_W - 12 - 132, 10, 124, 52, "START", "Primary", MenuKit.TITLE)
 
 	-- Final-attempt confirmation, over the window.
@@ -165,6 +169,8 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local finalAttempt: { generation: number }? = nil
 	local pendingCastle: { nodeId: string, optionId: string }? = nil
 	local picker: PartSelect.Picker? = nil
+	local expedition: { destroy: () -> () }? = nil
+	local midCharPopup: { render: (Snapshot) -> (), setBusy: (boolean) -> (), destroy: () -> () }? = nil
 	local alive = true
 
 	local revealPart = PartSelect.takeReveal()
@@ -396,6 +402,49 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		return if first then first.id else nil
 	end
 
+	local function openExpedition(view: MapTypes.ActMapView, node: NodeView, option: PlayOption)
+		if expedition or not snapshot then return end
+		local cur = assert(snapshot)
+		local torment = cur.character.tormentLevel or 0
+		expedition = PathChoiceOverlay.open(layer, {
+			snapshot = cur,
+			act = view.act,
+			part = view.part,
+			nodeId = node.id,
+			nodeLabel = node.label,
+			playOptionId = option.id,
+			tormentLevel = torment,
+			onInspectBuild = function()
+				if midCharPopup or not snapshot then return end
+				midCharPopup = CharacterWindow.open(layer, snapshot, {
+					initialTab = "Gear",
+					submit = actions.submit,
+					toast = actions.toast,
+					onClose = function()
+						if midCharPopup then midCharPopup.destroy(); midCharPopup = nil end
+					end,
+				})
+			end,
+			onCancel = function()
+				if expedition then expedition.destroy(); expedition = nil end
+			end,
+			onLaunch = function(req)
+				if expedition then expedition.destroy(); expedition = nil end
+				if req.stepKind == nil then PathChoiceOverlay.clearRun() end
+				actions.submit({
+					kind = "StartNode",
+					nodeId = node.id,
+					playOptionId = option.id,
+					stepKind = req.stepKind,
+					carryHpRatio = req.carryHpRatio,
+					carryResolve = req.carryResolve,
+					tormentLevel = torment,
+				})
+			end,
+			toast = actions.toast,
+		})
+	end
+
 	local function renderInfo(view: MapTypes.ActMapView)
 		local node = nodeById(view, selectedNode)
 		for id, widget in widgets do
@@ -430,9 +479,16 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		stopPlace.TextColor3 = if node.state == "Cleared" then Colors.Emerald elseif node.state == "Locked" then Colors.Disabled else Colors.GoldHi
 		stopFoe.Text = if foe and node.state ~= "Locked" then `FOE: {string.upper(foe)}` else "FOE: ???"
 		local option = optionById(node, selectedOption)
-		local lootTag = if node.id == "Castle" then "LOOT: YEN · ACT MATS · BOSS SET / DISC CHANCE"
-			elseif string.sub(node.id, 1, 1) == "D" then "LOOT: YEN · GEAR DROP · COMPANION CHANCE"
-			else "LOOT: YEN · COMMON / UNCOMMON GEAR"
+		local torment = if snapshot then (snapshot.character.tormentLevel or 0) else 0
+		local maxT = if snapshot then (snapshot.character.maxTormentLevel or 0) else 0
+		tormentBtn.setText(if torment > 0 then `TORMENT {torment}` else "STANDARD")
+		tormentBtn.setStyle(if torment > 0 then "Danger" elseif maxT > 0 then "Gold" else "Normal")
+		local drops = CampaignDrops.possibleFor(view.act, node.id, torment)
+		local dropParts = {}
+		for i = 1, math.min(3, #drops) do
+			table.insert(dropParts, `{string.upper(drops[i].label)} ({drops[i].chancePct}%)`)
+		end
+		local lootTag = if #dropParts > 0 then "DROPS: " .. table.concat(dropParts, " · ") else "LOOT: YEN · DROPS"
 		if option then
 			stopReward.Text = if option.levelsOnClear > 0
 				then `+{option.levelsOnClear} LV FIRST CLEAR  ·  {lootTag}`
@@ -486,7 +542,20 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 	end
 
-	startButton.button.Activated:Connect(function()
+		tormentBtn.button.Activated:Connect(function()
+			local cur = snapshot
+			if busy or not cur then return end
+			local maxT = cur.character.maxTormentLevel or 0
+			if maxT <= 0 then
+				actions.toast("Clear any Part Castle to unlock shared Torment Levels!")
+				return
+			end
+			local curT = cur.character.tormentLevel or 0
+			local nextT = (curT + 1) % (maxT + 1)
+			actions.submit({ kind = "SetTormentLevel", level = nextT })
+		end)
+
+		startButton.button.Activated:Connect(function()
 		local view = mapPayload()
 		local node = if view then nodeById(view, selectedNode) else nil
 		local option = if node then optionById(node, selectedOption) else nil
@@ -498,8 +567,6 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			return
 		end
 		if node.id == "Castle" and node.state ~= "Cleared" then
-			-- Check the ledger now: a wipe since the map opened may have used the
-			-- last recovery.
 			busy = true
 			local final = readFinalAttempt()
 			busy = false
@@ -516,7 +583,13 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				return
 			end
 		end
-		actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id })
+		if node.id == "Castle" then
+			PathChoiceOverlay.clearRun()
+			local torment = if snapshot then (snapshot.character.tormentLevel or 0) else 0
+			actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id, tormentLevel = torment })
+			return
+		end
+		openExpedition(view, node, option)
 	end)
 
 	enterButton.button.Activated:Connect(function()
@@ -590,12 +663,22 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		snapshot = current
 		render(current)
+		if midCharPopup then midCharPopup.render(current) end
+		local view = mapPayload()
+		if view and not expedition and PathChoiceOverlay.hasActiveRun(view.act) then
+			local n = nodeById(view, selectedNode)
+			local o = if n then optionById(n, selectedOption) else nil
+			if n and o and o.legality.canUse then
+				openExpedition(view, n, o)
+			end
+		end
 		local open = picker
 		if open and current.parts then open.setParts(current.parts) end
 	end
 
 	function self.setBusy(_self: Screen.Screen, value: boolean)
 		busy = value
+		if midCharPopup then midCharPopup.setBusy(value) end
 		local current = snapshot
 		if current then
 			render(current)
@@ -606,6 +689,8 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		alive = false
 		clearTweens()
 		closePicker()
+		if expedition then expedition.destroy(); expedition = nil end
+		if midCharPopup then midCharPopup.destroy(); midCharPopup = nil end
 		frame:Destroy()
 	end
 

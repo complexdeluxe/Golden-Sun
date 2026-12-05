@@ -40,15 +40,23 @@ local function snapshot(saved: Directory, row: Row): { Slot }
 	local slots: { Slot } = {}
 	for index = 1, MAX_SLOTS do
 		local id = saved.slots[tostring(index)]
-		local identity = if id then saved.drafts[id] else nil
-		if id and id == saved.legacyId and not identity then
+		local draft = if id then saved.drafts[id] else nil
+		local identity: Row? = if draft then table.clone(draft) else nil
+		if id and id == saved.legacyId then
 			local profile = Campaign.decode(row.campaign)
-			identity = {
-				firstName = "Adventurer", age = 18, gender = "Male", bloodlineId = "",
-				race = "Human", level = if profile then Campaign.level(profile) else 1,
-				appearance = if profile and profile.appearance then profile.appearance else { skinToneId = "Tan", hairStyleId = "bald" },
-				origin = row.origin,
-			}
+			if not identity then
+				identity = {
+					firstName = "Adventurer", age = 18, gender = "Male", bloodlineId = "",
+					race = "Human", level = if profile then Campaign.level(profile) else 1,
+					appearance = if profile and profile.appearance then profile.appearance else { skinToneId = "Tan", hairStyleId = "bald" },
+					origin = row.origin,
+				}
+			elseif profile then
+				-- Keep custom firstName & bloodlineId intact while reflecting live level/appearance/origin.
+				identity.level = Campaign.level(profile)
+				if profile.appearance then identity.appearance = profile.appearance end
+				if row.origin ~= nil then identity.origin = row.origin end
+			end
 		end
 		slots[index] = { index = index, locked = index > OPEN_SLOTS, characterId = id, identity = identity }
 	end
@@ -142,7 +150,28 @@ local function new(store: ProfileStore, makeId: () -> string)
 		return available and committed ~= nil
 	end
 
-	return table.freeze({ list = list, create = create, profileKey = profileKey, wipe = wipe })
+	local function syncDraft(userId: number, characterId: string, level: number, appearance: Row?): boolean
+		local updated, available = store.update(userId, function(value)
+			if type(value) ~= "table" then return nil end
+			local raw = value :: Row
+			local saved = directory(raw)
+			if not saved then return nil end
+			local draft = saved.drafts[characterId]
+			if not draft then return nil end
+			local changed = draft.level ~= level or (appearance ~= nil and draft.appearance ~= appearance)
+			if not changed then return nil end
+			local nextDraft = table.clone(draft)
+			nextDraft.level = level
+			if appearance then nextDraft.appearance = appearance end
+			saved.drafts[characterId] = nextDraft
+			local nextRow = table.clone(raw)
+			nextRow.characterDirectory = saved
+			return nextRow
+		end)
+		return available and updated ~= nil
+	end
+
+	return table.freeze({ list = list, create = create, profileKey = profileKey, wipe = wipe, syncDraft = syncDraft })
 end
 
 return table.freeze({ new = new })

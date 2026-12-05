@@ -6,6 +6,7 @@ export type DamageInput = {
 	raw: number,
 	sourceBonus: number?,
 	timing: number?,
+	variance: number?,
 	onFire: boolean?,
 	stageMatch: boolean?,
 	critical: boolean?,
@@ -81,7 +82,7 @@ function Math.turnComesFirst(
 end
 
 function Math.damage(hit: DamageInput): number
-	local raw = hit.raw * (1 + math.min(0.35, hit.sourceBonus or 0)) * (hit.timing or 1)
+	local raw = hit.raw * (1 + math.min(0.35, hit.sourceBonus or 0)) * (hit.timing or 1) * (hit.variance or 1)
 	if hit.onFire then raw *= 1.15 end
 	if hit.stageMatch then raw *= 1.15 end
 	if hit.critical then raw *= 1.50 end

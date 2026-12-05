@@ -10,15 +10,23 @@ local Starter = require("../Data/CampaignStarter")
 local Encounters = require("../Data/ActOneEncounters")
 local Progression = require("./CampaignProgression")
 local Economy = require("./Phase4Economy")
+local Drops = require("./CampaignDrops")
 local Assets = require("../Contracts/AssetManifest")
 
-export type Attempt = { battleId: string, nodeId: Map.NodeId, mode: Map.RunMode, act: number?, lifeId: string?, kitId: string? }
+export type StepKind = "Grunt" | "HardFight" | "RareStand"
+export type Attempt = {
+	battleId: string, nodeId: Map.NodeId, mode: Map.RunMode, act: number?, lifeId: string?, kitId: string?,
+	stepKind: StepKind?, tormentLevel: number?,
+}
 type ResultOutcome = "Clear" | "Defeat" | "Retreat"
 export type SavedResult = {
 	attempt: Attempt,
 	outcome: ResultOutcome,
 	yen: number,
 	levels: number,
+	items: { Map.ItemReward }?,
+	remainingHpRatio: number?,
+	remainingResolve: number?,
 }
 export type Progress = { clears: { [Map.NodeId]: boolean }, recruited: boolean, pending: Attempt?, result: SavedResult? }
 export type Fight = {
@@ -52,8 +60,13 @@ local function decodeAttempt(value: unknown, legacy: boolean): Attempt?
 	local act = raw.act
 	if not Progression.nodeId(nodeId) or (act ~= nil and (type(act) ~= "number" or act % 1 ~= 0 or act < 1 or act > 5))
 		or (raw.lifeId ~= nil and type(raw.lifeId) ~= "string") or (raw.kitId ~= nil and type(raw.kitId) ~= "string") then return nil end
+	local stepKind = raw.stepKind
+	local tormentLevel = raw.tormentLevel
 	return { battleId = id, nodeId = nodeId :: Map.NodeId, mode = mode, act = act :: number?,
-		lifeId = raw.lifeId :: string?, kitId = raw.kitId :: string? }
+		lifeId = raw.lifeId :: string?, kitId = raw.kitId :: string?,
+		stepKind = if stepKind == "Grunt" or stepKind == "HardFight" or stepKind == "RareStand" then stepKind else nil,
+		tormentLevel = if type(tormentLevel) == "number" and tormentLevel >= 0 and tormentLevel <= 10 and tormentLevel % 1 == 0 then tormentLevel else nil,
+	}
 end
 
 function ActBattle.decode(value: unknown, legacyF1: unknown): Progress?
@@ -87,7 +100,12 @@ function ActBattle.decode(value: unknown, legacyF1: unknown): Progress?
 		if not attempt or (outcome ~= "Clear" and outcome ~= "Defeat" and outcome ~= "Retreat")
 			or type(yen) ~= "number" or not (yen >= 0 and yen < 2 ^ 53 and yen % 1 == 0)
 			or type(levels) ~= "number" or (levels ~= 0 and levels ~= 1) then return nil end
-		result = { attempt = attempt, outcome = outcome, yen = yen, levels = levels }
+		result = {
+			attempt = attempt, outcome = outcome, yen = yen, levels = levels,
+			items = if type(row.items) == "table" then row.items :: any else nil,
+			remainingHpRatio = if type(row.remainingHpRatio) == "number" then row.remainingHpRatio else nil,
+			remainingResolve = if type(row.remainingResolve) == "number" then row.remainingResolve else nil,
+		}
 	end
 	return { clears = clears, recruited = recruited, pending = pending, result = result }
 end
@@ -133,8 +151,11 @@ end
 function ActBattle.resultView(result: SavedResult): Map.EncounterResult
 	return {
 		encounterId = encounterId(result.attempt), nodeId = result.attempt.nodeId, mode = result.attempt.mode, outcome = result.outcome,
-				act = result.attempt.act or 1,
-		rewards = { yen = result.yen, levels = result.levels, items = {} },
+		act = result.attempt.act or 1,
+		rewards = { yen = result.yen, levels = result.levels, items = result.items or {} },
+		stepKind = result.attempt.stepKind,
+		remainingHpRatio = result.remainingHpRatio,
+		remainingResolve = result.remainingResolve,
 	}
 end
 
@@ -142,20 +163,61 @@ function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
-	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?,
+	carryHpRatio: number?, carryResolve: number?
 ): Fight
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
+	local torment = math.clamp(attempt.tormentLevel or 0, 0, 10)
+	local tormentMult = 1 + torment * 0.22
 	local node = Progression.node(origin, act, id)
 	local storyPart = Progression.part(origin, act).storyPart
-	local legacy = act == 1 and (id == "F1" or id == "F2" or id == "D1")
+	local legacy = act == 1 and (id == "F1" or id == "F2" or id == "D1") and attempt.stepKind == nil
 	local waves: { { Battle.ActOpponent } } = {}
 	local stageTag: Map.StageTag = node.stageTag or "Neutral"
 	local stageAssetKey = node.stageAssetKey
-	if legacy then
+
+	local function makeStepOpponent(
+		key: string, name: string, hp: number, heavy: string, mult: number, tier: Combat.EnemyTier?, spriteKey: Assets.AssetKey?, jab: string?
+	): Battle.ActOpponent
+		return {
+			id = key, label = name, hp = math.max(12, math.round(hp * tormentMult)),
+			jabLabel = jab or "Quick Strike", heavyLabel = heavy,
+			jabPower = math.round((8 + 2 * act) * tormentMult),
+			heavyPower = math.floor((14 + 3 * act) * mult * tormentMult),
+			enemyTier = tier, spriteKey = spriteKey,
+		}
+	end
+
+	if attempt.stepKind == "Grunt" then
+		local baseHp = math.round((22 + 6 * act) * tormentMult)
+		local names = { "Street Punk", "Stand-Awakened Thug", "Enforcer Recruit", "Alley Bruiser" }
+		local pick = names[(math.floor(random() * #names) % #names) + 1]
+		local spr: Assets.AssetKey? = if origin == "Part3_Stand" then "JailThugIdle" else nil
+		table.insert(waves, { makeStepOpponent("grunt_1", pick, baseHp, "Wild Haymaker", 0.95, "Normal", spr, "Jab") })
+		stageTag = if act == 1 then Starter.ActOneRoutes[origin].stages[id :: Map.ActOneNodeId].tag else stageTag
+		stageAssetKey = if act == 1 then Starter.ActOneRoutes[origin].stages[id :: Map.ActOneNodeId].assetKey else stageAssetKey
+	elseif attempt.stepKind == "HardFight" then
+		local baseHp = math.round((26 + 8 * act) * tormentMult)
+		table.insert(waves, {
+			makeStepOpponent("elite_1", "Stand Enforcer", baseHp, "Stand Rush", 1.08, "Miniboss", "JailThugIdle", "Rapid Strike"),
+			makeStepOpponent("elite_2", "Harbor Ambush", math.round(baseHp * 0.78), "Razor Lunge", 0.95, "Normal", "HarborDuelistIdle", "Slash"),
+		})
+	elseif attempt.stepKind == "RareStand" then
+		local baseHp = math.round((34 + 10 * act) * tormentMult)
+		table.insert(waves, {
+			makeStepOpponent("ndoul_geb", "N'Doul & Geb", baseHp, "Geb Water Spear", 1.22, "Miniboss", nil, "Blind Slash"),
+		})
+	elseif legacy then
 		local firstId = id :: Map.ActOneNodeId
 		for _, opp in route.waves[firstId] do
-			table.insert(waves, { opp })
+			if torment > 0 then
+				local scaled = table.clone(opp)
+				scaled.hp = math.round((opp.hp or 40) * tormentMult)
+				table.insert(waves, { scaled })
+			else
+				table.insert(waves, { opp })
+			end
 		end
 		local stage = Starter.ActOneRoutes[origin].stages[firstId]
 		stageTag, stageAssetKey = stage.tag, stage.assetKey
@@ -165,8 +227,8 @@ function ActBattle.new(
 			tier: Combat.EnemyTier?, silhouette: boolean?, jab: string?
 		): Battle.ActOpponent
 			return {
-				id = key, label = name, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
-				jabPower = 8 + 2 * act, heavyPower = math.floor((14 + 3 * act) * multiplier),
+				id = key, label = name, hp = math.round(hp * tormentMult), jabLabel = jab or "Quick Strike", heavyLabel = heavy,
+				jabPower = math.round((8 + 2 * act) * tormentMult), heavyPower = math.floor((14 + 3 * act) * multiplier * tormentMult),
 				enemyTier = tier, silhouette = silhouette,
 			}
 		end
@@ -206,13 +268,14 @@ function ActBattle.new(
 	local companion = if partner and not (legacy and id == "D1" and partner.label == route.recruit.label) then partner else nil
 	return {
 		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false,
-		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle",
+		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle" and attempt.stepKind == nil,
 		stageTag = stageTag, stageAssetKey = stageAssetKey,
 		battle = Battle.newActEncounter(attempt.battleId, {
 			level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
 			physicalBonus = physicalBonus, focus = focus, companion = companion,
 			act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
 			playerMoves = playerMoves, standSpriteKey = standSpriteKey,
+			carryHpRatio = carryHpRatio, carryResolve = carryResolve, tormentLevel = torment,
 		}, random, clock),
 	}
 end
@@ -237,10 +300,14 @@ function ActBattle.result(fight: Fight): SavedResult?
 	local outcome = fight.battle.outcome
 	if not fight.retreated and outcome == "InProgress" then return nil end
 	local first = fight.attempt.mode == "FirstClear"
+	local isStep = fight.attempt.stepKind ~= nil
 	local act, id = fight.attempt.act or 1, fight.attempt.nodeId
 	local yen, levels = 0, 0
 	if outcome == "Victory" then
-		if act == 1 and (id == "F1" or id == "F2" or id == "D1") then
+		if isStep then
+			local stepBase = if fight.attempt.stepKind == "RareStand" then 24 elseif fight.attempt.stepKind == "HardFight" then 18 else 10
+			yen, levels = math.round(stepBase * (1 + (fight.attempt.tormentLevel or 0) * 0.2)), 0
+		elseif act == 1 and (id == "F1" or id == "F2" or id == "D1") then
 			local firstYen = Encounters.FirstClearYen[id :: Map.ActOneNodeId]
 			yen, levels = if first then firstYen else math.floor(firstYen / 2), if first then 1 else 0
 		else
@@ -248,11 +315,19 @@ function ActBattle.result(fight: Fight): SavedResult?
 			local rewards = Economy.computeNodeRewards(act, node.kind, id, fight.attempt.mode)
 			yen, levels = rewards.yen, rewards.xpLevels
 		end
+		if not isStep and (fight.attempt.tormentLevel or 0) > 0 then
+			yen = math.round(yen * (1 + (fight.attempt.tormentLevel :: number) * 0.2))
+		end
 	end
+	local playerView = fight.battle.actors.player and fight.battle.actors.player.view
+	local hpRatio = if playerView and playerView.maxHp > 0 then math.clamp(playerView.hp / playerView.maxHp, 0.05, 1) else 1
+	local remResolve = if playerView then playerView.resolve else 0
 	return {
 		attempt = fight.attempt,
 		outcome = if fight.retreated then "Retreat" elseif outcome == "Victory" then "Clear" else "Defeat",
 		yen = yen, levels = levels,
+		remainingHpRatio = hpRatio,
+		remainingResolve = remResolve,
 	}
 end
 

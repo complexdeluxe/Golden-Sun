@@ -29,11 +29,9 @@ local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 -- One full day takes CYCLE seconds; each change of light fades over FADE.
 local CYCLE = 600
 local FADE = 45
--- The train crosses every TRAIN_EVERY seconds and takes TRAIN_TIME to cross.
-local TRAIN_EVERY = 120
--- About 200 map pixels a second, well ahead of the cars.
-local TRAIN_TIME = 4
-local CAR_SPEED = 110 -- map pixels per second
+local SFX_TRAIN_PASS = "rbxassetid://9114221580"
+local SFX_BOOM = "rbxassetid://9114221735"
+local TRAIN_TIME = 3.2
 -- Players are drawn at this size on the FighterSprite 96 x 96 canvas.
 local PLAYER_SCALE = 0.5
 local STEP_LIFT = table.freeze({ 0, 1, 2, 1, 0, 1, 2, 1 })
@@ -45,13 +43,26 @@ local HOVER_TWEEN = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirect
 local SOON_HOLD = 0.8
 local SOON_FADE = 0.7
 local SOON_COOLDOWN = 4
-local NAME_HEIGHT = 16
+local NAME_HEIGHT = 18
 local MUSIC_VOLUME = 0.5
 local MUSIC_FADE = 2.5
-local NAME_TEXT = 12
+local NAME_TEXT = 11
 local NAME_Z = 2000
 local NAME_FILL = Color3.fromRGB(28, 20, 44)
 local NAME_EDGE = Color3.fromRGB(140, 96, 210)
+local SIGN_STYLES: { [string]: { fill: Color3, edge: Color3, accent: Color3, text: Color3 } } = {
+	hall = { fill = Color3.fromHex("#251b38"), edge = Color3.fromHex("#c99d44"), accent = Color3.fromHex("#7050a8"), text = Color3.fromHex("#ffe6a3") },
+	darby = { fill = Color3.fromHex("#361522"), edge = Color3.fromHex("#e0b248"), accent = Color3.fromHex("#e84b68"), text = Color3.fromHex("#ffd666") },
+	station = { fill = Color3.fromHex("#182538"), edge = Color3.fromHex("#72b7ff"), accent = Color3.fromHex("#3d7ec2"), text = Color3.fromHex("#e6f4ff") },
+	clinic = { fill = Color3.fromHex("#122b33"), edge = Color3.fromHex("#46e0e0"), accent = Color3.fromHex("#288a99"), text = Color3.fromHex("#b8ffff") },
+	blacksmith = { fill = Color3.fromHex("#331d14"), edge = Color3.fromHex("#e87b35"), accent = Color3.fromHex("#8f3f1d"), text = Color3.fromHex("#ffd4a3") },
+	bazaar = { fill = Color3.fromHex("#291a3d"), edge = Color3.fromHex("#b77dff"), accent = Color3.fromHex("#6434a6"), text = Color3.fromHex("#f2dcff") },
+	expeditions = { fill = Color3.fromHex("#3b2816"), edge = Color3.fromHex("#d4a45a"), accent = Color3.fromHex("#8c5e32"), text = Color3.fromHex("#ffeec2") },
+}
+local GOLD_DARK = Color3.fromRGB(198, 132, 14)
+local DIAMOND_ICE = Color3.fromRGB(122, 244, 255)
+
+export type VehicleBonusFn = (tier: "Gold" | "Diamond", vehicleKind: "Car" | "Train", claimToken: string) -> ()
 
 type Sprite = Art.Sprite
 export type Scene = {
@@ -84,7 +95,8 @@ end
 local function new(
 	parent: GuiObject,
 	onStation: (HubTypes.PublicHubStation, string) -> (),
-	claimFirstDay: (() -> boolean)?
+	claimFirstDay: (() -> boolean)?,
+	onVehicleBonus: VehicleBonusFn?
 ): Scene
 	local root = PixelUi.frame(parent, "MoriohHub", 0, 0, Art.Width, Art.Height)
 	root.ClipsDescendants = true
@@ -92,6 +104,113 @@ local function new(
 	local scale = Instance.new("UIScale")
 	scale.Scale = 0.5
 	scale.Parent = root
+	local uid = if Players.LocalPlayer then Players.LocalPlayer.UserId else 1
+	local rng = Random.new(math.floor((os.clock() * 1000 + uid * 37) % 2147483647))
+	local vfxLayer = PixelUi.frame(root, "VehicleVfx", 0, 0, Art.Width, Art.Height)
+	vfxLayer.ZIndex = 12
+	vfxLayer.Active = false
+
+	local function playHubSfx(assetId: string, volume: number)
+		local sound = Instance.new("Sound")
+		sound.SoundId = assetId
+		sound.Volume = volume
+		sound.SoundGroup = Audio.groupFor("Sfx")
+		sound.Parent = SoundService
+		sound.Ended:Once(function() sound:Destroy() end)
+		sound:Play()
+	end
+
+	local function popFloatingText(x: number, y: number, text: string, color: Color3)
+		local msg = PixelUi.label(vfxLayer, "PopMsg", x - 48, y - 10, 96, 12, text, color, Enum.TextXAlignment.Center)
+		msg.TextSize = 11
+		msg.ZIndex = 16
+		msg.TextStrokeColor3 = Color3.new(0, 0, 0)
+		msg.TextStrokeTransparency = 0
+		TweenService:Create(msg, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(x - 48, y - 32),
+			TextTransparency = 1,
+			TextStrokeTransparency = 1,
+		}):Play()
+		task.delay(0.88, function() msg:Destroy() end)
+	end
+
+	local function spawnSparkle(x: number, y: number, tier: "Gold" | "Diamond" | "Exhaust")
+		local dot = Instance.new("Frame")
+		dot.BorderSizePixel = 0
+		dot.ZIndex = 11
+		if tier == "Exhaust" then
+			dot.Size = UDim2.fromOffset(rng:NextInteger(3, 5), rng:NextInteger(3, 5))
+			dot.BackgroundColor3 = Color3.fromRGB(205, 200, 220)
+			dot.BackgroundTransparency = 0.25
+		elseif tier == "Diamond" then
+			local sz = rng:NextInteger(3, 6)
+			dot.Size = UDim2.fromOffset(sz, sz)
+			dot.BackgroundColor3 = if rng:NextNumber() < 0.45 then Color3.new(1, 1, 1) else DIAMOND_ICE
+			dot.BackgroundTransparency = 0
+		else
+			dot.Size = UDim2.fromOffset(rng:NextInteger(2, 4), rng:NextInteger(2, 4))
+			dot.BackgroundColor3 = Color3.fromHex("#FFE87A")
+			dot.BackgroundTransparency = 0.05
+		end
+		dot.Position = UDim2.fromOffset(x + rng:NextInteger(-6, 6), y + rng:NextInteger(-4, 4))
+		dot.Parent = vfxLayer
+		local lift = if tier == "Diamond" then rng:NextInteger(12, 22) else rng:NextInteger(6, 14)
+		TweenService:Create(dot, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(dot.Position.X.Offset + rng:NextInteger(-8, 8), dot.Position.Y.Offset - lift),
+			BackgroundTransparency = 1,
+		}):Play()
+		task.delay(0.47, function() dot:Destroy() end)
+	end
+
+	local function spawnExplosion(cx: number, cy: number, color: Color3, diamond: boolean?)
+		playHubSfx(SFX_BOOM, if diamond then 0.8 else 0.55)
+		local count = if diamond then 22 else 14
+		for i = 1, count do
+			local p = Instance.new("Frame")
+			p.BorderSizePixel = 0
+			local s = rng:NextInteger(if diamond then 4 else 3, if diamond then 8 else 6)
+			p.Size = UDim2.fromOffset(s, s)
+			p.Position = UDim2.fromOffset(cx - s // 2, cy - s // 2)
+			p.BackgroundColor3 = if diamond
+				then (if i % 3 == 0 then Color3.new(1, 1, 1) elseif i % 2 == 0 then DIAMOND_ICE else Color3.fromHex("#70D8FF"))
+				elseif i % 3 == 0 then Color3.fromHex("#FFF1A8")
+				elseif i % 2 == 0 then Color3.fromHex("#FF8A2B")
+				else color
+			p.ZIndex = 14
+			p.Parent = vfxLayer
+			local ang = rng:NextNumber(0, math.pi * 2)
+			local dist = rng:NextInteger(16, if diamond then 46 else 32)
+			TweenService:Create(p, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.fromOffset(math.round(cx + math.cos(ang) * dist), math.round(cy + math.sin(ang) * dist)),
+				BackgroundTransparency = 1,
+			}):Play()
+			task.delay(0.5, function() p:Destroy() end)
+		end
+	end
+
+	local function drawCrackLayer(target: GuiObject, w: number, h: number, clicksDone: number)
+		local existing = target:FindFirstChild("CrackOverlay")
+		if existing then existing:Destroy() end
+		local layer = Instance.new("Frame")
+		layer.Name = "CrackOverlay"
+		layer.BackgroundTransparency = 1
+		layer.Size = UDim2.fromScale(1, 1)
+		layer.ZIndex = target.ZIndex + 2
+		layer.Parent = target
+		local segs = if clicksDone >= 2
+			then { { 0.2, 0.25, 0.55, 0.72, 26 }, { 0.45, 0.18, 0.45, 0.8, -32 }, { 0.72, 0.2, 0.55, 0.75, 42 }, { 0.35, 0.45, 0.65, 0.14, 5 } }
+			else { { 0.32, 0.3, 0.45, 0.65, 28 }, { 0.62, 0.22, 0.45, 0.58, -28 } }
+		for _, seg in segs do
+			local f = Instance.new("Frame")
+			f.BorderSizePixel = 0
+			f.BackgroundColor3 = Color3.fromHex("#092438")
+			f.Position = UDim2.fromScale(seg[1], seg[2])
+			f.Size = UDim2.fromOffset(math.max(4, math.round(w * seg[3])), 2)
+			f.Rotation = seg[5]
+			f.ZIndex = layer.ZIndex + 1
+			f.Parent = layer
+		end
+	end
 
 	local nightImages: { ImageLabel } = {}
 	local function image(name: string, x: number, y: number, w: number, h: number, z: number, day: string, night: string, sheet: Sprite?): ImageLabel
@@ -204,26 +323,49 @@ local function new(
 		local stroke: UIStroke? = nil
 		local spot = Art.NameBoxes[key]
 		if spot then
-			local tag = PixelUi.label(root, key .. "Name", spot.x, spot.y, 0, NAME_HEIGHT, string.upper(name), Color3.new(1, 1, 1),
-				Enum.TextXAlignment.Center)
+			local style = SIGN_STYLES[key]
+			local tag = PixelUi.label(root, key .. "Name", spot.x, spot.y, 0, NAME_HEIGHT, string.upper(name),
+				if style then style.text else Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
 			tag.AnchorPoint = Vector2.new(0.5, 0.5)
 			tag.AutomaticSize = Enum.AutomaticSize.X
-			tag.BackgroundColor3 = NAME_FILL
-			tag.BackgroundTransparency = 0.1
+			tag.BackgroundColor3 = if style then style.fill else NAME_FILL
+			tag.BackgroundTransparency = 0.08
 			tag.BorderSizePixel = 0
 			tag.TextSize = NAME_TEXT
 			tag.ZIndex = NAME_Z
 			tag.Active = false
+			-- Generous horizontal padding so outer rivets NEVER touch 'D' or 'R' on D'ARBY'S PARLOR!
 			local padding = Instance.new("UIPadding")
-			padding.PaddingLeft = UDim.new(0, 5)
-			padding.PaddingRight = UDim.new(0, 5)
+			padding.PaddingLeft = UDim.new(0, 9)
+			padding.PaddingRight = UDim.new(0, 9)
+			padding.PaddingTop = UDim.new(0, 2)
 			padding.Parent = tag
 			local edge = Instance.new("UIStroke")
 			edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 			edge.LineJoinMode = Enum.LineJoinMode.Miter
-			edge.Color = NAME_EDGE
+			edge.Color = if style then style.edge else NAME_EDGE
 			edge.Thickness = 1
 			edge.Parent = tag
+			if style then
+				-- Full-width top accent strip (no overlap, spans end to end) + outer corner rivets clear of text
+				local bar = Instance.new("Frame")
+				bar.BorderSizePixel = 0
+				bar.Position = UDim2.new(0, -8, 0, -2)
+				bar.Size = UDim2.new(1, 16, 0, 2)
+				bar.BackgroundColor3 = style.accent
+				bar.ZIndex = NAME_Z + 1
+				bar.Parent = tag
+				for _, rx in { -7, 1 } do
+					local dot = Instance.new("Frame")
+					dot.BorderSizePixel = 0
+					dot.Size = UDim2.fromOffset(2, 2)
+					dot.AnchorPoint = if rx == 1 then Vector2.new(1, 0) else Vector2.new(0, 0)
+					dot.Position = if rx == 1 then UDim2.new(1, 7, 0, 7) else UDim2.new(0, rx, 0, 7)
+					dot.BackgroundColor3 = style.accent
+					dot.ZIndex = NAME_Z + 1
+					dot.Parent = tag
+				end
+			end
 			box, stroke = tag, edge
 		end
 
@@ -280,18 +422,114 @@ local function new(
 	local aura = piece("statue_aura", 2 * (10 + statue.y + statue.h) - 1)
 	aura.Visible = false
 
-	-- Cars ------------------------------------------------------------------
-	local cars: { { label: ImageLabel, x: number, step: number } } = {}
-	local nextCar = os.clock() + math.random(4, 12)
+	-- Cars & Interactive Vehicles (Randomized timers + Gold & 3-Click Diamond tiers)
+	type CarEntry = {
+		label: ImageLabel, x: number, step: number, tier: "Normal" | "Gold" | "Diamond",
+		clicksLeft: number, exhaustTimer: number, token: string, dead: boolean,
+	}
+	local cars: { CarEntry } = {}
+	local nextCar = os.clock() + rng:NextNumber(2.5, 9)
+	local vehicleSeq = 0
 	local function spawnCar()
-		local color = Art.CarColors[math.random(1, #Art.CarColors)]
-		local leftward = math.random() < 0.5
+		if #cars >= 4 then return end
+		vehicleSeq += 1
+		local token = `car_{math.floor(os.clock() * 10)}_{vehicleSeq}_{rng:NextInteger(100, 999)}`
+		local roll = rng:NextNumber()
+		local tier: "Normal" | "Gold" | "Diamond" = if roll < 0.025 then "Diamond" elseif roll < 0.09 then "Gold" else "Normal"
+		local color = if tier == "Normal" then Art.CarColors[rng:NextInteger(1, #Art.CarColors)] else "blue"
+		local leftward = rng:NextNumber() < 0.5
 		local key = if leftward then `car_{color}_left` else `car_{color}`
 		local sprite = Art.Sprites[key]
 		local x = if leftward then Art.Width else -sprite.w
 		local label = piece(key, 8, x, sprite.y + (if leftward then -4 else 0))
-		table.insert(cars, { label = label, x = x, step = if leftward then -CAR_SPEED else CAR_SPEED })
+		if tier == "Gold" then
+			label.ImageColor3 = GOLD_DARK
+		elseif tier == "Diamond" then
+			label.ImageColor3 = DIAMOND_ICE
+		end
+		local speedMult = if tier == "Gold" then 1.45 elseif tier == "Diamond" then 1.25 else rng:NextNumber(0.78, 1.42)
+		local entry: CarEntry = {
+			label = label, x = x,
+			step = (if leftward then -1 else 1) * math.round(110 * speedMult),
+			tier = tier, clicksLeft = if tier == "Diamond" then 3 else 1,
+			exhaustTimer = 0, token = token, dead = false,
+		}
+		local btn = hitArea(label, 12)
+		btn.Activated:Connect(function()
+			if entry.dead then return end
+			local cx = math.round(entry.x + sprite.w / 2)
+			local cy = label.Position.Y.Offset + math.round(sprite.h / 2)
+			if entry.tier == "Diamond" then
+				entry.clicksLeft -= 1
+				if entry.clicksLeft > 0 then
+					playHubSfx(SFX_BOOM, 0.3)
+					local hitNum = 3 - entry.clicksLeft
+					drawCrackLayer(label, sprite.w, sprite.h, hitNum)
+					popFloatingText(cx, cy, `CRACK! ({hitNum}/3)`, DIAMOND_ICE)
+					for _ = 1, 5 do spawnSparkle(cx, cy, "Diamond") end
+					return
+				end
+				entry.dead = true
+				spawnExplosion(cx, cy, DIAMOND_ICE, true)
+				popFloatingText(cx, cy, "DIAMOND SHATTER!", DIAMOND_ICE)
+				if onVehicleBonus then onVehicleBonus("Diamond", "Car", entry.token) end
+			elseif entry.tier == "Gold" then
+				entry.dead = true
+				spawnExplosion(cx, cy, GOLD_DARK, false)
+				popFloatingText(cx, cy, "GOLD CAR! +35Y", Color3.fromHex("#FFE87A"))
+				if onVehicleBonus then onVehicleBonus("Gold", "Car", entry.token) end
+			else
+				entry.dead = true
+				spawnExplosion(cx, cy, Color3.fromHex("#FF8A2B"), false)
+				popFloatingText(cx, cy, "BOOM!", Color3.fromHex("#FF9840"))
+			end
+		end)
+		table.insert(cars, entry)
 	end
+
+	-- Interactive Randomized Train (Normal / Faster Gold / 3-Click Diamond — ZERO screen shake!)
+	local trainState = {
+		active = false,
+		nextAt = os.clock() + rng:NextNumber(18, 42),
+		startAt = 0,
+		duration = TRAIN_TIME,
+		tier = "Normal" :: "Normal" | "Gold" | "Diamond",
+		clicksLeft = 1,
+		token = "",
+		shattered = false,
+	}
+	local trainBtn = hitArea(train, 12)
+	trainBtn.Activated:Connect(function()
+		if not trainState.active or trainState.shattered then return end
+		local spr = Art.Sprites.train
+		local cx = train.Position.X.Offset + spr.w // 2
+		local cy = train.Position.Y.Offset + spr.h // 2
+		if trainState.tier == "Diamond" then
+			trainState.clicksLeft -= 1
+			if trainState.clicksLeft > 0 then
+				playHubSfx(SFX_BOOM, 0.35)
+				local hitNum = 3 - trainState.clicksLeft
+				drawCrackLayer(train, spr.w, spr.h, hitNum)
+				popFloatingText(cx, cy, `CRACK! ({hitNum}/3)`, DIAMOND_ICE)
+				for _ = 1, 8 do spawnSparkle(cx, cy, "Diamond") end
+				return
+			end
+			trainState.shattered = true
+			train.Visible = false
+			spawnExplosion(cx, cy, DIAMOND_ICE, true)
+			popFloatingText(cx, cy, "DIAMOND TRAIN SHATTER!", DIAMOND_ICE)
+			if onVehicleBonus then onVehicleBonus("Diamond", "Train", trainState.token) end
+		elseif trainState.tier == "Gold" then
+			trainState.shattered = true
+			train.Visible = false
+			spawnExplosion(cx, cy, GOLD_DARK, false)
+			popFloatingText(cx, cy, "GOLD TRAIN! +85Y", Color3.fromHex("#FFE87A"))
+			if onVehicleBonus then onVehicleBonus("Gold", "Train", trainState.token) end
+		else
+			popFloatingText(cx, cy, "CHOO CHOO!", Color3.new(1, 1, 1))
+			playHubSfx(SFX_TRAIN_PASS, 0.4)
+		end
+	end)
 
 	-- Players ---------------------------------------------------------------
 	type Walker = {
@@ -306,6 +544,13 @@ local function new(
 		local size = Instance.new("UIScale")
 		size.Scale = PLAYER_SCALE
 		size.Parent = holder
+		-- Soft pixel contact shadow under feet so Hub characters never look like floating PNGs.
+		local gShadow = PixelUi.frame(holder, "GroundShadow", 26, FighterSprite.FEET_ROW - 6, 44, 12, Color3.fromRGB(10, 6, 20))
+		gShadow.BackgroundTransparency = 0.42
+		gShadow.ZIndex = 0
+		local gc = Instance.new("UICorner")
+		gc.CornerRadius = UDim.new(0.5, 0)
+		gc.Parent = gShadow
 		local walker: Walker = { holder = holder, facingLeft = false, stepDistance = 0, avatarReady = false }
 		walkers[player] = walker
 		return walker
@@ -447,15 +692,15 @@ local function new(
 		local which: Phase = if night >= 0.5 then "Night" else "Day"
 		if which == phase then return end
 		phase = which
-		if openOnDayTrack then
-			-- Straight from the tutorial: Morioh Cho Radio, then the rotation
-			-- for the real time of day.
+		if openOnDayTrack and which == "Day" then
+			-- Straight from the tutorial during daytime: Morioh Cho Radio first.
 			openOnDayTrack = false
 			askedFirstDay = true
 			turn.Day = 1
-			playNext(which, Art.Music.Day[1])
+			playNext("Day", Art.Music.Day[1])
 			return
 		end
+		openOnDayTrack = false
 		if which == "Day" and not askedFirstDay and claimFirstDay then
 			askedFirstDay = true
 			local claim = claimFirstDay
@@ -488,25 +733,66 @@ local function new(
 				table.remove(nightImages, index)
 			end
 		end
-		-- The train: one pass every TRAIN_EVERY seconds, the same for everyone.
-		local into = now % TRAIN_EVERY
+		-- Randomized train schedule + Gold (faster, darker gold) / 3-click Diamond train (ZERO screen shake!)
 		local trainSprite = Art.Sprites.train
-		train.Visible = into < TRAIN_TIME
-		if train.Visible then
-			local x = -trainSprite.w + (Art.Width + trainSprite.w) * (into / TRAIN_TIME)
-			train.Position = UDim2.fromOffset(math.round(x), trainSprite.y)
+		local clockNow = os.clock()
+		if not trainState.active and clockNow >= trainState.nextAt then
+			vehicleSeq += 1
+			local r = rng:NextNumber()
+			local tier: "Normal" | "Gold" | "Diamond" = if r < 0.035 then "Diamond" elseif r < 0.14 then "Gold" else "Normal"
+			trainState.active = true
+			trainState.startAt = clockNow
+			trainState.duration = if tier == "Gold" then 2.3 elseif tier == "Diamond" then 2.5 else rng:NextNumber(2.9, 3.6)
+			trainState.tier = tier
+			trainState.clicksLeft = if tier == "Diamond" then 3 else 1
+			trainState.token = `train_{math.floor(clockNow * 10)}_{vehicleSeq}_{rng:NextInteger(100, 999)}`
+			trainState.shattered = false
+			local oldCrack = train:FindFirstChild("CrackOverlay")
+			if oldCrack then oldCrack:Destroy() end
+			train.ImageColor3 = if tier == "Gold" then GOLD_DARK elseif tier == "Diamond" then DIAMOND_ICE else Color3.new(1, 1, 1)
+			train.Visible = true
+			playHubSfx(SFX_TRAIN_PASS, 0.32)
 		end
-		if os.clock() >= nextCar then
-			nextCar = os.clock() + math.random(14, 32)
+		if trainState.active then
+			local progress = (clockNow - trainState.startAt) / trainState.duration
+			if progress >= 1 or trainState.shattered then
+				trainState.active = false
+				trainState.nextAt = clockNow + rng:NextNumber(35, 78)
+				train.Visible = false
+			else
+				local x = -trainSprite.w + (Art.Width + trainSprite.w) * progress
+				train.Position = UDim2.fromOffset(math.round(x), trainSprite.y)
+				if trainState.tier ~= "Normal" and rng:NextNumber() < 0.35 then
+					spawnSparkle(math.round(x + trainSprite.w * 0.5), trainSprite.y + trainSprite.h // 2, trainState.tier)
+				end
+			end
+		else
+			train.Visible = false
+		end
+
+		if clockNow >= nextCar then
+			nextCar = clockNow + rng:NextNumber(4.5, 14.5)
 			spawnCar()
 		end
 		for index = #cars, 1, -1 do
 			local car = cars[index]
-			car.x += car.step * dt
-			car.label.Position = UDim2.fromOffset(math.round(car.x), car.label.Position.Y.Offset)
-			if car.x < -80 or car.x > Art.Width + 80 then
+			if car.dead or car.x < -80 or car.x > Art.Width + 80 then
 				car.label:Destroy()
 				table.remove(cars, index)
+				continue
+			end
+			car.x += car.step * dt
+			car.label.Position = UDim2.fromOffset(math.round(car.x), car.label.Position.Y.Offset)
+			car.exhaustTimer += dt
+			if car.exhaustTimer >= 0.22 then
+				car.exhaustTimer = 0
+				if car.tier == "Gold" or car.tier == "Diamond" then
+					spawnSparkle(math.round(car.x + 24), car.label.Position.Y.Offset + 12, car.tier)
+				elseif car.step > 0 then
+					spawnSparkle(math.round(car.x + 2), car.label.Position.Y.Offset + 18, "Exhaust")
+				else
+					spawnSparkle(math.round(car.x + 44), car.label.Position.Y.Offset + 18, "Exhaust")
+				end
 			end
 		end
 		placePlayers(dt)

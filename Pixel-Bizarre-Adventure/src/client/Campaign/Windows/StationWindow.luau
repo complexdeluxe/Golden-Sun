@@ -105,9 +105,12 @@ export type Host = {
 local StationWindow = {}
 
 local STATION_BACKDROPS: { [string]: string } = {
+	["BAZAAR"] = "StationBazaarLuxury",
+	["SHOP"] = "StationBazaarLuxury",
 	["THE BLACKSMITH"] = "StationBlacksmith",
 	["BLACKSMITH"] = "StationBlacksmith",
 	["EXPEDITION BOARD"] = "StationExpeditionBoard",
+	["CYBERWARE CLINIC"] = "StationCatacombs",
 }
 
 function StationWindow.open(layer: Frame, name: string, title: string, onClose: () -> ()): Host

@@ -70,13 +70,14 @@ end
 
 local function drawLock(parent: Frame)
 	local white = Color3.new(1, 1, 1)
-	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 50) // 2, (PORTRAIT_H - 60) // 2, 50, 60)
+	local w, h = 42, 50
+	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - w) // 2, (PORTRAIT_H - h) // 2, w, h)
 	lock.ZIndex = 3
-	for _, part in { { "ShackleLeft", 8, 0, 8, 28 }, { "ShackleRight", 34, 0, 8, 28 }, { "ShackleTop", 8, 0, 34, 8 }, { "Body", 0, 26, 50, 34 } } do
+	for _, part in { { "ShackleLeft", 7, 0, 6, 22 }, { "ShackleRight", 29, 0, 6, 22 }, { "ShackleTop", 7, 0, 28, 6 }, { "Body", 0, 21, w, 29 } } do
 		local piece = PixelUi.frame(lock, part[1] :: string, part[2] :: number, part[3] :: number, part[4] :: number, part[5] :: number, white)
 		piece.ZIndex = 3
 	end
-	local keyhole = PixelUi.frame(lock, "Keyhole", 22, 36, 6, 14, Colors.Input)
+	local keyhole = PixelUi.frame(lock, "Keyhole", 18, 29, 6, 12, Colors.Input)
 	keyhole.ZIndex = 4
 	return lock
 end

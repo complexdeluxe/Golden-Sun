@@ -108,11 +108,21 @@ export type CampaignActionRequest = {
 	| { read kind: "SetBeltSlot", read index: number, read entryId: Inventory.EntryId? }
 	| { read kind: "SaveLoadout", read loadout: unknown }
 	| { read kind: "AwakenStarterStand" }
-	| { read kind: "StartNode", read nodeId: Map.NodeId, read playOptionId: Map.PlayOptionId }
+	| {
+		read kind: "StartNode",
+		read nodeId: Map.NodeId,
+		read playOptionId: Map.PlayOptionId,
+		read stepKind: ("Grunt" | "HardFight" | "RareStand")?,
+		read carryHpRatio: number?,
+		read carryResolve: number?,
+		read tormentLevel: number?,
+	}
+	| { read kind: "SetTormentLevel", read level: number }
 	| { read kind: "RecruitCompanion", read offerId: string }
 	| { read kind: "SetParty", read companionIds: { string } }
 	| { read kind: "SpendStatPoints", read stat: Hub.StatId, read amount: number }
 	| { read kind: "ResetStatPoints" }
+	| { read kind: "ClaimVehicleBonus", read tier: "Gold" | "Diamond", read vehicleKind: "Car" | "Train", read claimToken: string }
 )
 
 export type CampaignErrorCode = "InvalidRequest" | "NotReady" | "SaveUnavailable" | "ProfileLocked"

@@ -65,15 +65,15 @@ function Stats.bonus(spent: Spent): Bonus
 	}
 end
 
--- The player's fight numbers, matching BlackSabbathBattle.newActEncounter.
+-- Smooth campaign combat stat curve (removes the abrupt Act 2 filler defense cliff).
 function Stats.fight(level: number, act: number, physicalBonus: number, focus: number, bonus: Bonus)
 	local power = 2 * level + 4 * act + bonus.power
 	return {
 		maxHp = Math.playerHp(level, level) + bonus.maxHp,
 		power = power + physicalBonus,
-		defense = (if act == 1 then 14 else 50) + bonus.defense,
-		speed = 12 + bonus.speed,
-		stamina = 5 + math.floor(40 / 20),
+		defense = 10 + 4 * act + math.floor(level * 0.6) + bonus.defense,
+		speed = 12 + math.floor(level / 5) + bonus.speed,
+		stamina = 5 + math.min(5, math.floor((focus + level + 30) / 15)),
 		precision = Math.focusPrecision(focus),
 	}
 end

@@ -9,6 +9,7 @@ export type AssetKey =
 	| "PlayerIdle"
 	| "DarioIdle"
 	| "DarioWifeIdle"
+	| "DannyIdle"
 	| "PocketWatchIcon"
 	| "BlackSabbathStage"
 	| "BlackSabbathIdle"
@@ -251,6 +252,7 @@ local assets: { [AssetKey]: AssetId } = {
 	HarborDuelistIdle = "rbxassetid://96338018277308", -- [CHARACTER 96x96] Part 3 D1 Wave 1 Harbor Sword Duelist battle idle (Row 88)
 	KakyoinIdle = "rbxassetid://111276683171946", -- [CHARACTER 96x96] Part 3 F2 Kakyoin battle idle (MUGEN v7 Row 88)
 	AvdolIdle = "rbxassetid://118601613443071", -- [CHARACTER 96x96] Part 3 D1 Wave 2 & Companion: Avdol battle idle (MUGEN v7 Row 88)
+	DannyIdle = "rbxassetid://0", -- [CHARACTER 96x96] Rendered by FighterSprite pixel dog silhouette until dedicated sheet lands
 	HierophantGreenSheet = "rbxassetid://95098649469348", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmeraldSplashEffect = "rbxassetid://0", -- [VFX 32x32] Standalone projectile cell, centered on a transparent canvas.
 	MagiciansRedSheet = "rbxassetid://106283174462346", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
@@ -259,10 +261,10 @@ local assets: { [AssetKey]: AssetId } = {
 	TheWorldSheet = "rbxassetid://73191403027477", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmperorSheet = "rbxassetid://104152246077452", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	AnubisSheet = "rbxassetid://138418549971432", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
-	StationBazaarLuxury = "rbxthumb://type=Asset&id=103538250244974&w=768&h=432", -- [STATION] Bazaar Luxury Boutique backdrop (decal 103538250244974)
-	StationExpeditionBoard = "rbxthumb://type=Asset&id=78525820061978&w=768&h=432", -- [STATION] Expedition Board backdrop (decal 78525820061978)
-	StationBlacksmith = "rbxthumb://type=Asset&id=102985889516505&w=768&h=432", -- [STATION] Blacksmith Forge backdrop (decal 102985889516505)
-	StationCatacombs = "rbxthumb://type=Asset&id=137124691594120&w=768&h=432", -- [STATION] Catacombs Subway backdrop (decal 137124691594120)
+	StationBazaarLuxury = "rbxthumb://type=Asset&id=103538250244974&w=420&h=420", -- [STATION] Bazaar Luxury Boutique backdrop (decal 103538250244974)
+	StationExpeditionBoard = "rbxthumb://type=Asset&id=78525820061978&w=420&h=420", -- [STATION] Expedition Board backdrop (decal 78525820061978)
+	StationBlacksmith = "rbxthumb://type=Asset&id=102985889516505&w=420&h=420", -- [STATION] Blacksmith Forge backdrop (decal 102985889516505)
+	StationCatacombs = "rbxthumb://type=Asset&id=137124691594120&w=420&h=420", -- [STATION] Catacombs Subway backdrop (decal 137124691594120)
 }
 
 return table.freeze(assets)

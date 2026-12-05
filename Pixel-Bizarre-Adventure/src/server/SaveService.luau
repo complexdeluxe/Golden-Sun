@@ -15,17 +15,27 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	local memory: { [string]: { [string]: unknown } } = {}
 	local selected: { [number]: { player: Player, key: string, characterId: string, index: number } } = {}
 	local dataStore: GlobalDataStore? = nil
+	local studioFallback = false
 	if not RunService:IsStudio() then
 		dataStore = DataStoreService:GetDataStore("PBA_TutorialProfiles_v1")
-	elseif useStudioDataStore then
-		dataStore = DataStoreService:GetDataStore("PBA_TutorialProfiles_Studio_v1")
+	elseif useStudioDataStore and game.PlaceId ~= 0 then
+		local ok, store = pcall(function()
+			return DataStoreService:GetDataStore("PBA_TutorialProfiles_Studio_v1")
+		end)
+		if ok then
+			dataStore = store
+		end
 	end
 
 	local function loadKey(key: string): (unknown, boolean)
 		local db = dataStore
-		if not db then return memory[key], true end
+		if not db or studioFallback then return memory[key], true end
 		local ok, raw = pcall(function() return db:GetAsync(key) end)
 		if not ok then
+			if RunService:IsStudio() then
+				studioFallback = true
+				return memory[key], true
+			end
 			warn("Profile load failed")
 			return nil, false
 		end
@@ -34,13 +44,19 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 
 	local function updateKey(key: string, transform: (unknown) -> { [string]: unknown }?): (unknown, boolean)
 		local db = dataStore
-		if not db then
+		if not db or studioFallback then
 			local value = transform(memory[key])
 			if value then memory[key] = value end
 			return value, true
 		end
 		local ok, raw = pcall(function() return db:UpdateAsync(key, transform) end)
 		if not ok then
+			if RunService:IsStudio() then
+				studioFallback = true
+				local value = transform(memory[key])
+				if value then memory[key] = value end
+				return value, true
+			end
 			warn("Profile update failed")
 			return nil, false
 		end
@@ -87,7 +103,22 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	local function update(userId: number, transform: (unknown) -> { [string]: unknown }?): (unknown, boolean)
 		local key = activeKey(userId)
 		if not key then return nil, false end
-		return updateKey(key, transform)
+		local committed, available = updateKey(key, transform)
+		if available and type(committed) == "table" and useSlots then
+			local entry = selected[userId]
+			local row = committed :: { [string]: unknown }
+			local camp = row.campaign
+			if entry and type(camp) == "table" then
+				local decoded = require("@game/ReplicatedStorage/Shared/Core/CampaignProfile").decode(camp)
+				if decoded then
+					local lv = require("@game/ReplicatedStorage/Shared/Core/CampaignProfile").level(decoded)
+					pcall(function()
+						slots.syncDraft(userId, entry.characterId, lv, decoded.appearance :: any)
+					end)
+				end
+			end
+		end
+		return committed, available
 	end
 
 	local campaign: CampaignSession.Store = { load = load, update = update }

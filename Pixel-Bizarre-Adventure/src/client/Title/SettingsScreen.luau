@@ -134,14 +134,16 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 
 	-- TAB 2: AUDIO & OST -----------------------------------------------------
 	local audioPage = tabPages.Audio
-	addVolume(audioPage, "Master", 12, "MASTER VOLUME", "masterVolume", Colors.Gold, "Scales Title OST, Morioh Hub radio, Battle OST & SFX (default 50%)")
-	addVolume(audioPage, "Music", 56, "BGM (JOJO OST)", "musicVolume", Colors.Lavender, "Opening villain theme, Morioh Day/Night OST, and Battle tracks")
-	addVolume(audioPage, "Sfx", 100, "SFX & STAND CRIES", "sfxVolume", Colors.Pink, "Hits, QTE chimes, rain/thunder, train horn & car explosions")
-	MenuKit.divider(audioPage, 14, 146, 410)
-	rowTitle(audioPage, "MuteRow", 158, "QUICK AUDIO PRESETS", "Instant live preview — press APPLY & SAVE to keep")
-	local muteBtn = MenuKit.button(audioPage, "Mute", 240, 158, 58, 22, "MUTE", "Danger", MenuKit.TINY)
-	local softBtn = MenuKit.button(audioPage, "Soft", 302, 158, 58, 22, "50% BASE", "Gold", MenuKit.TINY)
-	local fullBtn = MenuKit.button(audioPage, "Full", 364, 158, 58, 22, "100%", nil, MenuKit.TINY)
+	addVolume(audioPage, "Master", 8, "MASTER VOLUME", "masterVolume", Colors.Gold, "Scales Title OST, Morioh Hub radio, Battle OST & SFX (default 50%)")
+	addVolume(audioPage, "Music", 48, "BGM (JOJO OST)", "musicVolume", Colors.Lavender, "Opening villain theme, Morioh Day/Night OST, and Battle tracks")
+	addVolume(audioPage, "Sfx", 88, "SFX & STAND CRIES", "sfxVolume", Colors.Pink, "Hits, QTE chimes, car booms, train pass & Diamond shatter")
+	rowTitle(audioPage, "MuteFocus", 128, "MUTE WHEN WINDOW UNFOCUSED", "Automatically mute audio when tabbed away from Roblox")
+	addToggle(audioPage, "MuteFocus", 127, "muteUnfocused")
+	MenuKit.divider(audioPage, 14, 162, 410)
+	rowTitle(audioPage, "MuteRow", 172, "QUICK AUDIO PRESETS", "Instant live preview — press APPLY & SAVE to keep")
+	local muteBtn = MenuKit.button(audioPage, "Mute", 240, 172, 58, 22, "MUTE", "Danger", MenuKit.TINY)
+	local softBtn = MenuKit.button(audioPage, "Soft", 302, 172, 58, 22, "50% BASE", "Gold", MenuKit.TINY)
+	local fullBtn = MenuKit.button(audioPage, "Full", 364, 172, 58, 22, "100%", nil, MenuKit.TINY)
 	table.insert(connections, muteBtn.button.Activated:Connect(function()
 		draft.masterVolume = 0
 		previewAudio()
@@ -162,16 +164,18 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 
 	-- TAB 3: VIDEO & PIXEL ---------------------------------------------------
 	local videoPage = tabPages.Video
-	rowTitle(videoPage, "TitleScroll", 12, "TITLE BACKGROUND SCROLL", "Drifting pixel star backdrop behind the Title Screen")
-	addToggle(videoPage, "TitleScroll", 11, "titleScroll")
-	rowTitle(videoPage, "TitleSpin", 52, "TITLE LOGO STAR SPIN", "Off: logo star rocks gently; On: continuous full spin")
-	addToggle(videoPage, "TitleSpin", 51, "titleSpin")
-	rowTitle(videoPage, "VideoMenacing", 92, "MENACING GLYPHS & HIT SHAKE", "Floating menacing katakana and camera impact shake")
-	addToggle(videoPage, "VideoMenacing", 91, "menacingFx")
-	rowTitle(videoPage, "VideoColorblind", 132, "HIGH-CONTRAST QTE RING", "Dashed white ring over gold timing target")
-	addToggle(videoPage, "VideoColorblind", 131, "colorblindRing")
-	MenuKit.divider(videoPage, 14, 174, 410)
-	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "BATTLE PIXEL ART SCALES IN WHOLE STEPS WHEN THE WINDOW HAS ROOM.", MenuKit.TINY, Colors.Muted)
+	rowTitle(videoPage, "TitleScroll", 10, "TITLE BACKGROUND SCROLL", "Drifting pixel star backdrop behind the Title Screen")
+	addToggle(videoPage, "TitleScroll", 9, "titleScroll")
+	rowTitle(videoPage, "TitleSpin", 46, "TITLE LOGO STAR SPIN", "Off: logo star rocks gently; On: continuous full spin")
+	addToggle(videoPage, "TitleSpin", 45, "titleSpin")
+	rowTitle(videoPage, "VideoMenacing", 82, "MENACING GLYPHS & HIT SHAKE", "Floating menacing katakana and camera impact shake")
+	addToggle(videoPage, "VideoMenacing", 81, "menacingFx")
+	rowTitle(videoPage, "VideoColorblind", 118, "HIGH-CONTRAST QTE RING", "Dashed white ring over gold timing target")
+	addToggle(videoPage, "VideoColorblind", 117, "colorblindRing")
+	rowTitle(videoPage, "ViewportFill", 154, "RESPONSIVE VIEWPORT FILL", "On: fill full window cleanly; Off: strict integer scaling")
+	addToggle(videoPage, "ViewportFill", 153, "viewportFill")
+	MenuKit.divider(videoPage, 14, 188, 410)
+	MenuKit.label(videoPage, "PixelNote", 16, 196, 406, 26, "RESPONSIVE FILL KEEPS FULL HEIGHT ACROSS STUDIO, DESKTOP & MOBILE.", MenuKit.TINY, Colors.Muted)
 
 	-- TAB 4: CONTROLS --------------------------------------------------------
 	local controlsPage = tabPages.Controls
@@ -179,8 +183,8 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		{ key = "CLICK / SPACE", action = "Trigger Timing Ring QTE, Defend QTE & Advance Dialogue" },
 		{ key = "W A S D / ARROWS", action = "Walk around Morioh Hub & navigate menus" },
 		{ key = "CLICK BUILDING", action = "Open Station (Bazaar, Blacksmith, Clinic, Parlor, Hall)" },
-		{ key = "CLICK FIGHTER", action = "Inspect Fighter stats, skills & status durations" },
-		{ key = "ESC", action = "Close active popup / return to Hub" },
+		{ key = "CLICK FIGHTER", action = "Inspect Fighter HP, stats & skills in battle" },
+		{ key = "F4 / SETTINGS", action = "Open In-Game Settings from Morioh Hub (QA tools for devs)" },
 	}
 	for i, b in bindings do
 		local yy = 10 + (i - 1) * 30
@@ -232,6 +236,8 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		for _, entry in sliders do
 			entry.slider.set((draft :: any)[entry.key])
 		end
+		PixelUi.setIntegerLock(not draft.viewportFill)
+		Audio.setMuteWhenUnfocused(draft.muteUnfocused)
 		local dirty = differs()
 		apply.setStyle(if saving then "Muted" elseif dirty then "Primary" else "Normal")
 		apply.setText(if saving then "SAVING..." else "APPLY & SAVE")

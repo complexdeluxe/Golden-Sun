@@ -40,14 +40,19 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 	folder.Name = routes.FolderName
 
 	local isStudio = RunService:IsStudio()
-	local useDataStore = not isStudio or useStudioDataStore
+	local useDataStore = not isStudio or (useStudioDataStore and game.PlaceId ~= 0)
 	local isPrivate = game.PrivateServerId ~= ""
 	local startedAt = os.time()
 
 	-- Settings ------------------------------------------------------------------
 	local settingsStore: GlobalDataStore? = nil
 	if useDataStore then
-		settingsStore = DataStoreService:GetDataStore(if isStudio then "PBA_PlayerSettings_Studio_v1" else "PBA_PlayerSettings_v1")
+		local ok, store = pcall(function()
+			return DataStoreService:GetDataStore(if isStudio then "PBA_PlayerSettings_Studio_v1" else "PBA_PlayerSettings_v1")
+		end)
+		if ok then
+			settingsStore = store
+		end
 	end
 	local settingsMemory: { [number]: Title.Settings } = {}
 
@@ -64,6 +69,9 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			end)
 			if ok then
 				settings = Title.sanitizeSettings(raw)
+				settingsMemory[userId] = settings
+			elseif isStudio then
+				settingsStore = nil
 				settingsMemory[userId] = settings
 			else
 				warn("Settings load failed for user", userId)
@@ -82,7 +90,11 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 				store:SetAsync("player:" .. userId, settings, { userId })
 			end)
 			if not ok then
-				return { ok = false, message = "Couldn't save settings. Try again.", settings = loadSettings(userId) }
+				if isStudio then
+					settingsStore = nil
+				else
+					return { ok = false, message = "Couldn't save settings. Try again.", settings = loadSettings(userId) }
+				end
 			end
 		end
 		settingsMemory[userId] = settings
@@ -103,6 +115,9 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			return result:GetNonChatStringForBroadcastAsync()
 		end)
 		if not ok then
+			if isStudio then
+				return { ok = true, name = name }
+			end
 			return { ok = false, message = "Couldn't check that name. Try again." }
 		end
 		if filtered ~= name then
@@ -410,7 +425,7 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			local id, reason = slots.create(userId, index, {
 				firstName = name.name, appearance = appearance, age = age, gender = gender,
 				origin = origin, bloodlineId = bloodline, race = "Human", level = 1,
-				model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "Custom2D",
+				model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6",
 			})
 			if not id then return { ok = false, message = if reason == "OccupiedSlot" then "Slot already filled. Reopen Character Select." else "Character save unavailable. Try again." } end
 			return { ok = true, characterId = id }

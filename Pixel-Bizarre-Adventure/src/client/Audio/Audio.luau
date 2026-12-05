@@ -14,6 +14,7 @@
 -- audio handoff for the missing clip list.
 
 local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
 
 export type MusicCue = "Hub" | "Battle" | "Boss"
 export type SfxCue = "Hit" | "HeavyHit" | "Guard" | "Dodge" | "QteMiss" | "Victory" | "Defeat"
@@ -64,6 +65,20 @@ end
 -- (master x music, master x effects) apply to every Sound, current and new.
 local groups: { [string]: SoundGroup } = {}
 local volumes = { master = 0.5, music = 0.7, sfx = 0.9 }
+local muteWhenUnfocused = true
+local windowFocused = true
+
+local function effectiveMaster(): number
+	return if (muteWhenUnfocused and not windowFocused) then 0 else volumes.master
+end
+
+local function applyGroupVolumes()
+	local m = effectiveMaster()
+	local musicGrp = groups.Music
+	if musicGrp and musicGrp.Parent then musicGrp.Volume = m * volumes.music end
+	local sfxGrp = groups.Sfx
+	if sfxGrp and sfxGrp.Parent then sfxGrp.Volume = m * volumes.sfx end
+end
 
 local function group(name: "Music" | "Sfx"): SoundGroup
 	local existing = groups[name]
@@ -73,16 +88,30 @@ local function group(name: "Music" | "Sfx"): SoundGroup
 	local groupName = `PBA_{name}`
 	local shared = SoundService:FindFirstChild(groupName)
 	if shared and shared:IsA("SoundGroup") then
-		shared.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+		shared.Volume = effectiveMaster() * (if name == "Music" then volumes.music else volumes.sfx)
 		groups[name] = shared
 		return shared
 	end
 	local made = Instance.new("SoundGroup")
 	made.Name = groupName
-	made.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+	made.Volume = effectiveMaster() * (if name == "Music" then volumes.music else volumes.sfx)
 	made.Parent = SoundService
 	groups[name] = made
 	return made
+end
+
+UserInputService.WindowFocusReleased:Connect(function()
+	windowFocused = false
+	applyGroupVolumes()
+end)
+UserInputService.WindowFocused:Connect(function()
+	windowFocused = true
+	applyGroupVolumes()
+end)
+
+function Audio.setMuteWhenUnfocused(enabled: boolean)
+	muteWhenUnfocused = enabled
+	applyGroupVolumes()
 end
 
 -- Settings volumes, each 0 to 100.
@@ -90,8 +119,9 @@ function Audio.setVolumes(master: number, music: number, sfx: number)
 	volumes.master = math.clamp(master, 0, 100) / 100
 	volumes.music = math.clamp(music, 0, 100) / 100
 	volumes.sfx = math.clamp(sfx, 0, 100) / 100
-	group("Music").Volume = volumes.master * volumes.music
-	group("Sfx").Volume = volumes.master * volumes.sfx
+	group("Music")
+	group("Sfx")
+	applyGroupVolumes()
 end
 
 -- The group a Sound outside this module (for example the title's music)

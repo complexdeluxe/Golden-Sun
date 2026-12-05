@@ -100,6 +100,8 @@ export type CampaignSnapshot = {
 		origin: Save.Origin?,
 		level: number,
 		yen: number,
+		tormentLevel: number?,
+		maxTormentLevel: number?,
 	},
 	scene: Scene,
 	companion: Map.CompanionView,

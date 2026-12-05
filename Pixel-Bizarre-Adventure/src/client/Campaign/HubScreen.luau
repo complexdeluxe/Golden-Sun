@@ -37,6 +37,8 @@ local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
 local PartyWindow = require(script.Parent.Windows.PartyWindow)
 local PartSelect = require(script.Parent.Windows.PartSelect)
 local StationWindow = require(script.Parent.Windows.StationWindow)
+local HolyWarPlayerList = require(script.Parent.Windows.HolyWarPlayerList)
+local SettingsScreen = require(script.Parent.Parent.Title.SettingsScreen)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type ShopOffer = HubTypes.ShopOffer
@@ -111,12 +113,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
 	-- Top right: this server's name and clock, then MAIN MENU.
-	local serverBox = WindowKit.inset(townButtons, "ServerInfo", 300, 10, 206, 44, MenuKit.Colors.PanelDark, MenuKit.Colors.Border)
+	local serverBox = WindowKit.inset(townButtons, "ServerInfo", 290, 10, 168, 38, MenuKit.Colors.PanelDark, MenuKit.Colors.Border)
 	local serverStroke = serverBox:FindFirstChildOfClass("UIStroke")
 	if serverStroke then serverStroke.Thickness = 2 end
 	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "STUDIO"
-	WindowKit.label(serverBox, "Name", 0, 4, 206, 18, string.upper(serverName), MenuKit.TEXT, MenuKit.Colors.Gold, Enum.TextXAlignment.Center)
-	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 22, 206, 18, "", MenuKit.SMALL, MenuKit.Colors.Muted, Enum.TextXAlignment.Center)
+	WindowKit.label(serverBox, "Name", 0, 3, 168, 16, string.upper(serverName), MenuKit.SMALL, MenuKit.Colors.Gold, Enum.TextXAlignment.Center)
+	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 19, 168, 16, "", MenuKit.TINY, MenuKit.Colors.Muted, Enum.TextXAlignment.Center)
 	local function tickClock()
 		clockLabel.Text = "SERVER TIME " .. os.date("!%H:%M", math.floor(workspace:GetServerTimeNow())) .. " UTC"
 	end
@@ -128,9 +130,9 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			if clockAlive then tickClock() end
 		end
 	end)
-	-- Leaving for the main menu rejoins the game, which opens on the title.
-	-- The first press asks; a second within a few seconds confirms.
-	local townMenu = WindowKit.button(townButtons, "MainMenu", 514, 10, 116, 44, "MAIN MENU", "Normal", MenuKit.TEXT)
+	-- In-game Settings button + Main Menu button.
+	local townSettings = WindowKit.button(townButtons, "Settings", 464, 10, 76, 38, "SETTINGS", "Normal", MenuKit.TINY)
+	local townMenu = WindowKit.button(townButtons, "MainMenu", 544, 10, 88, 38, "MAIN MENU", "Normal", MenuKit.TINY)
 	local menuArmedAt = -math.huge
 	townMenu.button.Activated:Connect(function()
 		local now = os.clock()
@@ -158,6 +160,32 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 	end)
 	local windowLayer = WindowKit.layer(root)
+	local settingsOverlay: SettingsScreen.Page? = nil
+	townSettings.button.Activated:Connect(function()
+		if settingsOverlay then
+			settingsOverlay.destroy()
+			settingsOverlay = nil
+			return
+		end
+		settingsOverlay = SettingsScreen.new(windowLayer, {
+			back = function()
+				if settingsOverlay then
+					settingsOverlay.destroy()
+					settingsOverlay = nil
+				end
+			end,
+			toast = actions.toast,
+		})
+	end)
+	local playerListHandle = HolyWarPlayerList.mount(townButtons, function()
+		return if snapshot then snapshot.character.level else 1
+	end, function()
+		return if actions.identity and actions.identity.name then actions.identity.name else Players.LocalPlayer.DisplayName
+	end, function(targetPlr)
+		local display = targetPlr.DisplayName
+		local guild = targetPlr:GetAttribute("PbaGuild")
+		actions.toast(if type(guild) == "string" and guild ~= "" then `{display} [{guild}]` else `{display} · In Morioh`)
+	end)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
 	-- The Bazaar is the Hub's own Shop page, shown in an 85% window over the town.
@@ -1035,7 +1063,9 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local claimFirstDay = if firstDay and firstDay:IsA("RemoteFunction")
 			then function(): boolean return firstDay:InvokeServer() == true end
 			else nil
-		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay)
+		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay, function(tier, vehicleKind, claimToken)
+			actions.submit({ kind = "ClaimVehicleBonus", tier = tier, vehicleKind = vehicleKind, claimToken = claimToken })
+		end)
 	end
 
 	function self.render(_self: Screen.Screen, current: Snapshot)
@@ -1086,6 +1116,8 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		closePicker()
 		closeShop()
 		clockAlive = false
+		if settingsOverlay then settingsOverlay.destroy(); settingsOverlay = nil end
+		playerListHandle.destroy()
 		if townScene then townScene.destroy() end
 		if town then town.close() end
 		local open = overlay

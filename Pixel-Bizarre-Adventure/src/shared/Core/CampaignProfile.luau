@@ -32,6 +32,7 @@ export type Profile = {
 	stats: Stats.Spent,
 	equippedLoadout: Loadout.Saved?,
 	starterStand: "silver_chariot"?,
+	tormentLevel: number?,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -94,7 +95,7 @@ function Profile.decode(value: unknown): Profile?
 		return {
 			version = 1, yen = Starter.StartingYen, stock = { ["training-wraps"] = 1, ["tonio-water"] = 2, ["med-kit"] = 1 },
 			gear = {}, belt = {}, actOne = { clears = {}, recruited = false }, progression = { clears = {} },
-			party = nil, stats = Stats.empty(),
+			party = nil, stats = Stats.empty(), tormentLevel = 0,
 		}
 	end
 	if type(value) ~= "table" then return nil end
@@ -153,6 +154,8 @@ function Profile.decode(value: unknown): Profile?
 		progression = progression, party = party, stats = stats,
 		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
 		starterStand = if raw.starterStand == "silver_chariot" then "silver_chariot" else nil,
+		tormentLevel = if type(raw.tormentLevel) == "number" and raw.tormentLevel >= 0 and raw.tormentLevel <= 10 and raw.tormentLevel % 1 == 0
+			then raw.tormentLevel else 0,
 	}
 end
 

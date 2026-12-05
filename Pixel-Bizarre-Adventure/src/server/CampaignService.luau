@@ -52,9 +52,19 @@ local function validAction(payload: Payload): boolean
 		return type(payload.stat) == "string" and type(amount) == "number" and amount >= 1 and amount <= 50 and amount % 1 == 0
 	end
 	if kind == "ResetStatPoints" then return true end
+	if kind == "ClaimVehicleBonus" then
+		return (payload.tier == "Gold" or payload.tier == "Diamond")
+			and (payload.vehicleKind == "Car" or payload.vehicleKind == "Train")
+			and type(payload.claimToken) == "string" and #payload.claimToken >= 4 and #payload.claimToken <= 64
+	end
 	if kind == "StartNode" then
 		local nodeId = payload.nodeId
-		return Progression.nodeId(nodeId) and type(payload.playOptionId) == "string"
+		local sk = payload.stepKind
+		local skOk = sk == nil or sk == "Grunt" or sk == "HardFight" or sk == "RareStand"
+		return Progression.nodeId(nodeId) and type(payload.playOptionId) == "string" and skOk
+	end
+	if kind == "SetTormentLevel" then
+		return type(payload.level) == "number" and payload.level >= 0 and payload.level <= 10 and payload.level % 1 == 0
 	end
 	if kind == "PurchaseOffer" then return type(payload.offerId) == "string" and type(payload.quantity) == "number" end
 	if kind == "RecruitCompanion" then return type(payload.offerId) == "string" end

@@ -36,6 +36,8 @@ export type ActOpponent = {
 export type ActCompanion = {
 	label: string,
 	spriteKey: Assets.AssetKey?,
+	standSpriteKey: Assets.AssetKey?,
+	abilities: { { name: string, power: number } }?,
 	-- Party companions scale the base companion. Nil keeps the base numbers.
 	hpScale: number?,
 	powerScale: number?,
@@ -77,6 +79,7 @@ export type State = {
 	id: string,
 	level: number,
 	act: number,
+	tormentLevel: number?,
 	stage: "Night" | "Neutral",
 	enemyId: string,
 	enemyIds: { string },
@@ -320,9 +323,10 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 	if shatter then target.view.isDefending = false end
 
 	local raw = Math.basicRaw(state.level, Math.scalingStat(move.tag, actor.physical, actor.special)) * move.multiplier
+	local variance = if state.actOpponents ~= nil then (0.88 + state.random() * 0.24) else nil
 	local critical = chance(state, if onFire then 25 else 10)
 	local damage = Math.damage({
-		raw = raw, timing = timing, critical = critical, onFire = onFire, defense = target.defense, armor = target.view.armor,
+		raw = raw, timing = timing, variance = variance, critical = critical, onFire = onFire, defense = target.defense, armor = target.view.armor,
 		penetrationPp = if actor.whetstone then 15 else 0, exposurePp = exposurePp,
 		guarding = target.view.isDefending, act = state.act,
 	})
@@ -395,8 +399,9 @@ local function enemyTurn(state: State, enemyId: string)
 		})
 		return
 	end
+	local enemyVariance = if state.actOpponents ~= nil then (0.88 + state.random() * 0.24) else nil
 	applyDamage(state, enemy, target, Math.damage({
-		raw = intent.estimatedPower, defense = target.defense, armor = target.view.armor,
+		raw = intent.estimatedPower, variance = enemyVariance, defense = target.defense, armor = target.view.armor,
 		guarding = target.view.isDefending, act = state.act, stageMatch = state.stage == "Night",
 	}), intent.moveId, nil, vfxKey)
 	if status and target.view.hp > 0 and not target.view.isDefending and chance(state, Math.statusChance(100, Math.focusResist(target.focus))) then
@@ -431,10 +436,15 @@ local function startRound(state: State)
 			else
 				local windup = flagBeat == 1
 				local landing = state.round + (if windup then 1 else 0)
+				local torment = state.tormentLevel or 0
+				local baseLabel = if windup then flag.heavyLabel else flag.jabLabel
+				if windup and torment >= 2 then
+					baseLabel = baseLabel .. " [BLOCK ONLY]"
+				end
 				state.intents[id] = {
 					id = state.id .. ":" .. id .. ":" .. tostring(landing), actorId = flag.id,
 					moveId = if windup then "FlagHeavy" else "FlagJab",
-					label = if windup then flag.heavyLabel else flag.jabLabel, targetId = target, landingTurn = landing,
+					label = baseLabel, targetId = target, landingTurn = landing,
 					telegraphKind = if windup then "Heavy" else "Attack",
 					estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
 					targeting = "Single", stage = if windup then "Windup" else "Scheduled",
@@ -882,6 +892,9 @@ export type ActSetup = {
 	playerMoves: { Encounter.Move }?,
 	standSpriteKey: Assets.AssetKey?,
 	act: number?,
+	tormentLevel: number?,
+	carryHpRatio: number?,
+	carryResolve: number?,
 	stageTag: ("Night" | "Neutral")?,
 	level: number,
 	opponent: ActOpponent,
@@ -919,6 +932,12 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		player.defense += bonus.defense
 		player.view.speed += bonus.speed
 	end
+	if setup.carryHpRatio and setup.carryHpRatio > 0 and setup.carryHpRatio < 1 then
+		player.view.hp = math.max(1, math.floor(player.view.maxHp * setup.carryHpRatio + 0.5))
+	end
+	if setup.carryResolve and setup.carryResolve > 0 then
+		player.view.resolve = math.min(Combat.Phase2Limits.MaxResolve, math.floor(setup.carryResolve))
+	end
 	player.physical += setup.physicalBonus
 	player.view.power = math.max(player.physical, player.special)
 	player.focus = setup.focus
@@ -939,7 +958,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		tieOrder[opponent.id] = 1 + index
 	end
 	local state: State = {
-		id = id, level = setup.level, act = act, stage = setup.stageTag or "Neutral", mode = "Manual", revision = 1, round = 1,
+		id = id, level = setup.level, act = act, tormentLevel = setup.tormentLevel, stage = setup.stageTag or "Neutral", mode = "Manual", revision = 1, round = 1,
 		enemyId = primary.id, enemyIds = enemyIds, actOpponent = primary, actOpponents = actOpponents,
 		actors = actors, roster = roster, tieOrder = tieOrder,
 		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, intents = {}, exposed = false,
@@ -950,6 +969,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 	if setup.companion then
 		local companion = newActor(COMPANION, setup.companion.label, setup.level, act)
 		companion.view.spriteKey = setup.companion.spriteKey
+		companion.view.standSpriteKey = setup.companion.standSpriteKey
 		local hpScale, powerScale = setup.companion.hpScale, setup.companion.powerScale
 		if hpScale then
 			companion.view.maxHp = math.max(1, math.floor(companion.view.maxHp * hpScale))
@@ -1035,10 +1055,15 @@ local function beginChallenge(state: State, mode: "Manual" | "UntimedCue", move:
 	local results = table.create(count, "Pending" :: Combat.QteCheckResult)
 	if mode == "Manual" then
 		local rings: { Combat.ManualQteCheck } = {}
-		local halfWindow = (RING_HIT_WINDOW_SECONDS + math.clamp(actor.focus, 0, 150) / 500) / 2
+		local isActBattle = state.actOpponents ~= nil
+		local torment = state.tormentLevel or 0
+		local approachSeconds = if isActBattle then 0.65 else RING_APPROACH_SECONDS
+		local baseHitWindow = if isActBattle then math.max(0.24, 0.45 - torment * 0.025) else RING_HIT_WINDOW_SECONDS
+		local resetSeconds = if isActBattle then 0.22 else RING_RESET_SECONDS
+		local halfWindow = (baseHitWindow + math.clamp(actor.focus, 0, 150) / 500) / 2
 		local startsAt = state.clock() + RING_LEAD_SECONDS
 		for index = 1, count do
-			local overlapAt = startsAt + RING_APPROACH_SECONDS
+			local overlapAt = startsAt + approachSeconds
 			local closesAt = overlapAt + halfWindow
 			rings[index] = {
 				index = index,
@@ -1047,7 +1072,7 @@ local function beginChallenge(state: State, mode: "Manual" | "UntimedCue", move:
 				opensAtServerTime = overlapAt - halfWindow,
 				closesAtServerTime = closesAt,
 			}
-			startsAt = closesAt + RING_RESET_SECONDS
+			startsAt = closesAt + resetSeconds
 		end
 		state.qte = {
 			id = id, mode = "Manual" :: "Manual", kind = kind, move = move, actorId = actor.view.id, targetId = target.view.id,

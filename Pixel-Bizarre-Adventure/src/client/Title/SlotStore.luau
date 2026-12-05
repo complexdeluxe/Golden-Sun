@@ -17,7 +17,7 @@ export type Gender = "Male" | "Female"
 export type Origin = "Part1_Hamon" | "Part3_Stand"
 -- How the character is drawn: the custom 2D sprite, or (later) the
 -- player's own Roblox avatar captured in 8 frames.
-export type Model = "Custom2D" | "RobloxAvatar"
+export type Model = "CustomR6" | "Custom2D" | "RobloxAvatar"
 
 export type Character = {
 	firstName: string,

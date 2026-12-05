@@ -8,6 +8,8 @@
 -- the window's size and calls onPick; the campaign map then opens with that
 -- picture over it, fading away (see ActMapScreen and takeReveal).
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
@@ -131,9 +133,58 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	local prev = arrow("Prev", centerX - CENTER_W // 2 - 40, "◀")
 	local nextButton = arrow("Next", centerX + CENTER_W // 2 + 10, "▶")
 
-	local heading = WindowKit.label(body, "Heading", 0, 200, WindowKit.WINDOW_W, 18, "", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center)
-	local status = WindowKit.label(body, "Status", 0, 220, WindowKit.WINDOW_W, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+	local heading = WindowKit.label(body, "Heading", 0, 198, WindowKit.WINDOW_W, 18, "", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local status = WindowKit.label(body, "Status", 0, 217, WindowKit.WINDOW_W, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+	local soloBtn = WindowKit.button(body, "SoloMode", 14, 6, 86, 20, "SOLO RUN", "Gold", MenuKit.TINY)
+	local multiBtn = WindowKit.button(body, "MultiMode", 104, 6, 98, 20, "MULTIPLAYER", "Normal", MenuKit.TINY)
+	local multiModal = WindowKit.inset(body, "MultiLobby", 120, 32, 304, 170, Colors.PanelDark, Colors.Gold)
+	multiModal.ZIndex = 12
+	multiModal.Visible = false
+	WindowKit.label(multiModal, "MT", 8, 6, 288, 16, "MORIOH PARTY LOBBY  (CO-OP)", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center).ZIndex = 13
+	local multiPlayers = WindowKit.paragraph(multiModal, "MP", 12, 28, 280, 94, "", MenuKit.TINY, Colors.Text)
+	multiPlayers.ZIndex = 13
+	local hostBtn = WindowKit.button(multiModal, "Host", 52, 130, 200, 26, "EMBARK WITH LOBBY", "Primary", MenuKit.SMALL)
+	hostBtn.frame.ZIndex = 14
+	local lobbyMode: "Solo" | "Multi" = "Solo"
+	local function setMode(m: "Solo" | "Multi")
+		lobbyMode = m
+		soloBtn.setStyle(if m == "Solo" then "Gold" else "Normal")
+		multiBtn.setStyle(if m == "Multi" then "Gold" else "Normal")
+		multiModal.Visible = m == "Multi"
+		if m == "Multi" then
+			local lines = { "ACTIVE MORIOH PLAYERS IN SERVER:" }
+			for _, p in Players:GetPlayers() do
+				table.insert(lines, `  * {string.upper(p.DisplayName)} (READY)`)
+			end
+			multiPlayers.Text = table.concat(lines, "\n")
+		end
+	end
+	soloBtn.button.Activated:Connect(function() setMode("Solo") end)
+	multiBtn.button.Activated:Connect(function() setMode("Multi") end)
 	local go = WindowKit.button(body, "Go", WindowKit.WINDOW_W // 2 - 80, 242, 160, 26, "SET OUT", "Primary", MenuKit.TEXT)
+
+	-- Pure Red/Orange/Yellow Organic Rising Pixel Fire Border for Castle-Cleared Parts (zero purple!)
+	local fireContainer = WindowKit.frame(center.frame, "PerfectFireBorder", -6, -6, CENTER_W + 12, CENTER_H + 12)
+	fireContainer.ZIndex = 2
+	fireContainer.Visible = false
+	type Tongue = { frame: Frame, baseY: number, baseH: number, phase: number, speed: number }
+	local tongues: { Tongue } = {}
+	local FIRE_PAL = { Color3.fromHex("#ff2a00"), Color3.fromHex("#ff6b00"), Color3.fromHex("#ffb800"), Color3.fromHex("#fff0a8") }
+	for fIdx = 1, 24 do
+		local fx = math.round((fIdx - 1) * ((CENTER_W + 12) / 24))
+		local f = PixelUi.frame(fireContainer, `T{fIdx}`, fx, -2, 8, 8, FIRE_PAL[(fIdx % #FIRE_PAL) + 1])
+		table.insert(tongues, { frame = f, baseY = -2, baseH = 8, phase = fIdx * 0.7, speed = 4 + (fIdx % 3) })
+	end
+	local fireTime = 0
+	local fireConn = RunService.RenderStepped:Connect(function(dt)
+		if not fireContainer.Visible then return end
+		fireTime += dt
+		for _, t in tongues do
+			local h = math.max(3, math.round(t.baseH + math.sin(fireTime * t.speed + t.phase) * 4))
+			t.frame.Size = UDim2.fromOffset(8, h)
+			t.frame.Position = UDim2.fromOffset(t.frame.Position.X.Offset, t.baseY - (h - t.baseH))
+		end
+	end)
 
 	local function byPart(part: number): PartView?
 		for _, view in parts do
@@ -170,6 +221,7 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		local style = PartArt.style(index)
 		local view = byPart(index)
 		backdrop.Image = PartArt.thumbnail(index) or ""
+		fireContainer.Visible = view ~= nil and view.castleCleared == true
 		heading.Text = `PART {index}  ·  {string.upper(style.title)}`
 		centerStroke.Color = if view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
 		if not view or view.state == "Locked" then
@@ -197,6 +249,8 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 			options.toast(if view and view.requirement then view.requirement .. " first." else "That Part isn't open yet.")
 			return
 		end
+		multiModal.Visible = false
+		fireContainer.Visible = false
 		leaving = true
 		local part = index
 		left.frame.Visible = false
@@ -224,6 +278,7 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	right.press.Activated:Connect(function() step(1) end)
 	center.press.Activated:Connect(pick)
 	go.button.Activated:Connect(pick)
+	hostBtn.button.Activated:Connect(pick)
 	render()
 
 	return {
@@ -232,7 +287,8 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 			if not leaving then render() end
 		end,
 		destroy = function()
-			window.destroy()
+			fireConn:Disconnect()
+			window.destroy(leaving)
 		end,
 	}
 end

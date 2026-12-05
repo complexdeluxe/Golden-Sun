@@ -189,7 +189,7 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 
 	-- Act 2 lock, covering the entire detail pane so zero buttons peek out below.
 	local lock = PixelUi.frame(detail, "Lock", 0, 0, DETAIL_W, 162, Palette.Backdrop)
-	lock.ZIndex = 4
+	lock.ZIndex = 8
 	PixelUi.label(lock, "Title", 0, 38, DETAIL_W, 10, "CLINIC LOCKED", Colors.Hp, Enum.TextXAlignment.Center)
 	local lockReason = PixelUi.label(lock, "Reason", 0, 52, DETAIL_W, 10, "", Colors.Text, Enum.TextXAlignment.Center)
 	PixelUi.label(lock, "Hint", 0, 66, DETAIL_W, 10, "IMPLANTS AND ROUTINES OPEN THEN.", Colors.TextDim, Enum.TextXAlignment.Center)
@@ -341,8 +341,8 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 		statusLine.TextColor3 = if shown then shown.color else Colors.TextDim
 
 		lock.Visible = not open
-		buyTabBtn.frame.Visible = open
-		implantTabBtn.frame.Visible = open
+		buyTabBtn.outline.Visible = open
+		implantTabBtn.outline.Visible = open
 		lockReason.Text = string.upper(CampaignUi.reason(clinic.legality))
 	end
 	shell.setRender(render)

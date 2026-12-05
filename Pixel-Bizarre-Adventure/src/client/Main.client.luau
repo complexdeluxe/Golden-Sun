@@ -19,14 +19,18 @@
 -- Phase 2 test hook: set the workspace attribute PBA_StartInSandbox = true to
 -- skip straight to the Black Sabbath Night sandbox (Combat HUD v2).
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Contracts")
 
+local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local SandboxController = require(script.Parent.Sandbox.SandboxController)
 local CampaignController = require(script.Parent.Campaign.CampaignController)
+local PixelUi = require(script.Parent.Battle.PixelUi)
 local TitleScreen = require(script.Parent.Title.TitleScreen)
 local SlotSelect = require(script.Parent.Title.SlotSelect)
 local Bloodlines = require(script.Parent.Title.Bloodlines)
@@ -47,8 +51,22 @@ end
 -- and the Creator read them as they open.
 ClientSettings.watch(function(settings)
 	Audio.setVolumes(settings.masterVolume, settings.musicVolume, settings.sfxVolume)
+	Audio.setMuteWhenUnfocused(settings.muteUnfocused ~= false)
+	PixelUi.setIntegerLock(settings.viewportFill == false)
 end)
 task.spawn(ClientSettings.load)
+-- Warm AssetManifest textures quietly in background so hub/station/combat sprites never blink.
+task.spawn(function()
+	local ids = {}
+	for _, value in AssetManifest :: { [string]: unknown } do
+		if type(value) == "string" and value ~= "rbxassetid://0" then
+			table.insert(ids, value)
+		end
+	end
+	if #ids > 0 then
+		pcall(function() ContentProvider:PreloadAsync(ids) end)
+	end
+end)
 
 if workspace:GetAttribute("PBA_StartInSandbox") == true then
 	local screenGui = Instance.new("ScreenGui")
@@ -59,11 +77,26 @@ if workspace:GetAttribute("PBA_StartInSandbox") == true then
 end
 
 local options: CampaignController.Options = {}
+local curtain: ScreenGui? = nil
 if not skipTitle then
 	-- The title art finishes loading under the sun, so the logo never shows
 	-- half-loaded when it slides in.
 	opening.preload(TitleScreen.assetIds())
 	local slot = TitleScreen.show(playerGui, nil, { held = opening.covering })
+	-- Hold a brief dark handoff curtain so Title -> Campaign switches with zero blink.
+	local cGui = Instance.new("ScreenGui")
+	cGui.Name = "PbaHandoffCurtain"
+	cGui.DisplayOrder = 100
+	cGui.IgnoreGuiInset = true
+	cGui.ScreenInsets = Enum.ScreenInsets.None
+	cGui.ResetOnSpawn = false
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BorderSizePixel = 0
+	fill.BackgroundColor3 = Color3.fromHex("#0c0717")
+	fill.Parent = cGui
+	cGui.Parent = playerGui
+	curtain = cGui
 	opening.stopTheme(1)
 	local character = slot.character
 	if character then
@@ -78,6 +111,20 @@ if not skipTitle then
 	end
 else
 	opening.stopTheme()
+end
+
+if curtain then
+	local c = curtain
+	task.delay(0.45, function()
+		local f = c:FindFirstChildOfClass("Frame")
+		if f then
+			local tw = TweenService:Create(f, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })
+			tw.Completed:Once(function() c:Destroy() end)
+			tw:Play()
+		else
+			c:Destroy()
+		end
+	end)
 end
 
 CampaignController.run(playerGui, options)

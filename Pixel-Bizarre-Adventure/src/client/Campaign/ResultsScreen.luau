@@ -13,6 +13,7 @@ local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local BattleStatsStore = require(script.Parent.Parent.Battle.BattleStatsStore)
 local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local WindowKit = require(script.Parent.Windows.WindowKit)
+local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
 local RecruitCard = require(script.Parent.RecruitCard)
 local CampaignUi = require(script.Parent.CampaignUi)
 local Screen = require(script.Parent.Screen)
@@ -157,9 +158,25 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		statsModal.Visible = true
 	end
 
-	local statsButton = CampaignUi.button(frame, "StatsButton", 48, 156, 62, 18, "STATS")
-	local mapButton = CampaignUi.button(frame, "MapButton", 128, 156, 64, 18, "MAP")
-	local hubButton = CampaignUi.button(frame, "HubButton", 208, 156, 64, 18, "HUB")
+	local statsButton = CampaignUi.button(frame, "StatsButton", 18, 156, 62, 18, "STATS")
+	local contButton = CampaignUi.button(frame, "ContinueButton", 84, 156, 78, 18, "CONTINUE >")
+	local mapButton = CampaignUi.button(frame, "MapButton", 166, 156, 64, 18, "MAP")
+	local hubButton = CampaignUi.button(frame, "HubButton", 234, 156, 68, 18, "HUB (20S)")
+
+	-- Mid-run compact centered VICTORY! card (Pixel Lineage style)
+	local midVictory = WindowKit.inset(hiRes, "MidVictory", 164, 92, 312, 176, MenuKit.Colors.PanelDark, MenuKit.Colors.Gold)
+	midVictory.ZIndex = 35
+	midVictory.Visible = false
+	WindowKit.label(midVictory, "Title", 0, 12, 312, 22, "VICTORY!", MenuKit.TITLE, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Center).ZIndex = 36
+	local midSub = WindowKit.label(midVictory, "Sub", 12, 42, 288, 18, "", MenuKit.SMALL, MenuKit.Colors.Cyan, Enum.TextXAlignment.Center)
+	midSub.ZIndex = 36
+	local midLoot = WindowKit.label(midVictory, "Loot", 12, 68, 288, 44, "", MenuKit.SMALL, MenuKit.Colors.Text, Enum.TextXAlignment.Center)
+	midLoot.TextWrapped = true
+	midLoot.ZIndex = 36
+	local midCont = WindowKit.button(midVictory, "Continue", 86, 126, 140, 32, "CONTINUE >", "Primary", MenuKit.TEXT)
+	midCont.frame.ZIndex = 37
+
+	local countdownToken = 0
 
 	local function render(current: Snapshot)
 		local scene = current.scene
@@ -236,8 +253,39 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 		end
 		statsButton.setState(if busy then "Disabled" else "Normal")
+		contButton.setState(if busy or result.outcome ~= "Clear" then "Disabled" else "Primary")
 		mapButton.setState(if busy then "Disabled" else "Normal")
 		hubButton.setState(if busy then "Disabled" else "Normal")
+
+		if result.stepKind ~= nil and result.outcome == "Clear" then
+			-- Mid-run compact VICTORY card -> advance expedition step & return straight to CHOOSE YOUR PATH!
+			chestLayer.Visible = false
+			midVictory.Visible = true
+			midSub.Text = `+{result.rewards.yen} YEN  ·  HP {math.round((result.remainingHpRatio or 1) * 100)}%`
+			local itemNames = {}
+			for _, it in items do table.insert(itemNames, `{it.item.label} x{it.quantity}`) end
+			midLoot.Text = if #itemNames > 0 then "LOOT: " .. table.concat(itemNames, ", ") else "PATH STEP CLEARED!"
+			return
+		end
+		midVictory.Visible = false
+
+		-- 20-second auto-return countdown ONLY after clears (cancels on click/destroy)
+		countdownToken += 1
+		local myToken = countdownToken
+		if result.outcome == "Clear" then
+			task.spawn(function()
+				for rem = 20, 1, -1 do
+					if countdownToken ~= myToken or not frame.Parent then return end
+					hubButton.setText(`HUB ({rem}S)`)
+					task.wait(1)
+				end
+				if countdownToken == myToken and frame.Parent and not busy then
+					actions.submit({ kind = "Navigate", destination = "Hub" })
+				end
+			end)
+		else
+			hubButton.setText("HUB")
+		end
 	end
 
 	function recruitPressed()
@@ -253,6 +301,23 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		recruitedHere = true
 		actions.submit({ kind = "RecruitCompanion", offerId = companion.offerId })
 	end
+	midCont.button.Activated:Connect(function()
+		local cur = snapshot
+		if busy or not cur or cur.scene.kind ~= "ActResults" then return end
+		local r = cur.scene.result
+		countdownToken += 1
+		PathChoiceOverlay.advanceFromResult(r.rewards.yen, #r.rewards.items, r.remainingHpRatio, r.remainingResolve)
+		actions.submit({ kind = "Navigate", destination = "ActMap" })
+	end)
+	contButton.button.Activated:Connect(function()
+		local cur = snapshot
+		if busy or not cur or cur.scene.kind ~= "ActResults" then return end
+		local r = cur.scene.result
+		countdownToken += 1
+		PathChoiceOverlay.clearRun()
+		if r.remainingResolve then PathChoiceOverlay.setCarryResolve(r.remainingResolve) end
+		actions.submit({ kind = "Navigate", destination = "ActMap" })
+	end)
 	statsButton.button.Activated:Connect(function()
 		if not busy then
 			openStatsModal()
@@ -260,11 +325,15 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end)
 	mapButton.button.Activated:Connect(function()
 		if not busy then
+			countdownToken += 1
+			PathChoiceOverlay.clearRun()
 			actions.submit({ kind = "Navigate", destination = "ActMap" })
 		end
 	end)
 	hubButton.button.Activated:Connect(function()
 		if not busy then
+			countdownToken += 1
+			PathChoiceOverlay.clearRun()
 			actions.submit({ kind = "Navigate", destination = "Hub" })
 		end
 	end)
@@ -288,6 +357,7 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 
 	function self.destroy(_self: Screen.Screen)
+		countdownToken += 1
 		frame:Destroy()
 	end
 

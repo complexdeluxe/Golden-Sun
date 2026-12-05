@@ -56,6 +56,12 @@ local PALETTES: { [string]: Palette } = {
 		legs = Color3.fromHex("#2d3b33"),
 		hair = Color3.fromHex("#d9c35a"),
 	},
+	DannyIdle = {
+		skin = Color3.fromHex("#d9a458"),
+		top = Color3.fromHex("#b87b35"),
+		legs = Color3.fromHex("#8f5c24"),
+		hair = Color3.fromHex("#c73848"),
+	},
 	BlackSabbathIdle = {
 		skin = Color3.fromHex("#2a2438"),
 		top = Color3.fromHex("#14111f"),
@@ -194,6 +200,42 @@ function FighterSprite.create(
 	elseif assetId then
 		local img = layer(canvas, "Image", assetId, facingLeft, 1)
 		if hidden then img.ImageColor3 = SILHOUETTE_COLOR end
+	elseif spriteKey == "DannyIdle" and not hidden then
+		-- Dedicated pixel dog renderer so Danny reads clearly as a Great Dane pup instead of a human silhouette.
+		local furMain = Color3.fromHex("#d9a458")
+		local furLight = Color3.fromHex("#ebd098")
+		local furShade = Color3.fromHex("#9c6728")
+		local collar = Color3.fromHex("#d93848")
+		local snoutDark = Color3.fromHex("#2b1e16")
+		local baseY = FEET_ROW - 30
+		local parts: { { any } } = {
+			-- Tail, hind & front legs
+			{ 22, baseY + 6, 8, 6, furShade },
+			{ 17, baseY + 2, 7, 6, furMain },
+			{ 28, baseY + 18, 6, 12, furShade },
+			{ 56, baseY + 18, 6, 12, furShade },
+			-- Torso & chest
+			{ 28, baseY + 8, 36, 14, furMain },
+			{ 56, baseY + 10, 10, 11, furLight },
+			-- Forelegs
+			{ 32, baseY + 19, 6, 11, furMain },
+			{ 52, baseY + 19, 6, 11, furMain },
+			-- Red collar + gold tag
+			{ 56, baseY + 6, 10, 4, collar },
+			{ 62, baseY + 9, 3, 3, Color3.fromHex("#f2cf66") },
+			-- Head, floppy ear & muzzle
+			{ 54, baseY - 6, 16, 14, furMain },
+			{ 52, baseY - 2, 5, 9, furShade },
+			{ 68, baseY + 1, 9, 7, furLight },
+			{ 74, baseY + 1, 4, 3, snoutDark },
+			{ 64, baseY - 2, 3, 3, snoutDark },
+		}
+		for i, part in parts do
+			local x, y, w, h, color = part[1], part[2], part[3], part[4], part[5]
+			local drawX = if facingLeft then CANVAS - x - w else x
+			local rect = PixelUi.rect(canvas, "Dog" .. tostring(i), drawX, y, w, h, color)
+			rect.ZIndex = i
+		end
 	else
 		local palette = if hidden then SILHOUETTE_PALETTE
 			elseif spriteKey then PALETTES[spriteKey] or FALLBACK

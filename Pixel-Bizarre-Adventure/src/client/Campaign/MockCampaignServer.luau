@@ -90,6 +90,7 @@ type State = {
 	result: MapTypes.EncounterResult?,
 	companion: "Locked" | "Offered" | "Recruited",
 	encounterCount: number,
+	tormentLevel: number,
 }
 
 local SESSION = "mock-session"
@@ -123,6 +124,7 @@ local function reset()
 		result = nil,
 		companion = "Locked",
 		encounterCount = 0,
+		tormentLevel = 0,
 	}
 end
 reset()
@@ -486,11 +488,25 @@ function MockCampaignServer.SubmitCampaignAction(request: RemoteContract.Campaig
 			end
 		end
 		return reject("InvalidRequest", "Unknown node or option.")
+	elseif action.kind == "SetTormentLevel" then
+		state.tormentLevel = math.clamp(math.floor(action.level), 0, 10)
+		return commit()
 	elseif action.kind == "RecruitCompanion" then
 		if state.companion ~= "Offered" or action.offerId ~= "story-recruit" then
 			return reject("IllegalAction", "No one is waiting to join.")
 		end
 		state.companion = "Recruited"
+		return commit()
+	elseif action.kind == "ClaimVehicleBonus" then
+		local yenAward = if action.tier == "Diamond"
+			then (if action.vehicleKind == "Train" then 350 else 175)
+			else (if action.vehicleKind == "Train" then 85 else 35)
+		state.yen += yenAward
+		if action.tier == "Diamond" then
+			local targetKey = if action.vehicleKind == "Train" then "medkit" else "water"
+			local st = findStack("stack-" .. targetKey)
+			if st then st.quantity += 1 end
+		end
 		return commit()
 	end
 	return reject("InvalidRequest", "Unknown action.")

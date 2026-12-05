@@ -71,6 +71,9 @@ export type EncounterResult = {
 	mode: RunMode,
 	outcome: "Clear" | "Defeat" | "Retreat",
 	rewards: { yen: number, levels: number, items: { ItemReward } },
+	stepKind: ("Grunt" | "HardFight" | "RareStand")?,
+	remainingHpRatio: number?,
+	remainingResolve: number?,
 }
 
 type CompanionDisplay = {

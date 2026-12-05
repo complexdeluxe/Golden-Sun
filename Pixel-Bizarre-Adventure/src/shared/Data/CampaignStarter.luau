@@ -93,6 +93,8 @@ return table.freeze({
 	ActOneRoutes = actOneRoutes,
 	Catalog = catalog,
 	DefaultHairColor = DEFAULT_HAIR_COLOR,
+	-- Release flag: flip true on launch so Part 3 players earn Stand Arrow organically.
+	RELEASE_REMOVE_FREEBIE_STAND = false,
 	HairColors = hairColors,
 	Items = items,
 	ItemOrder = table.freeze({ "training-wraps", "brimmed-cap", "tonio-water", "med-kit" }),
