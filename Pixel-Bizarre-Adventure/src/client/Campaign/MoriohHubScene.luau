@@ -447,7 +447,7 @@ local function new(
 		local which: Phase = if night >= 0.5 then "Night" else "Day"
 		if which == phase then return end
 		phase = which
-		if openOnDayTrack then
+		if openOnDayTrack and which == "Day" then
 			-- Straight from the tutorial: Morioh Cho Radio, then the rotation
 			-- for the real time of day.
 			openOnDayTrack = false
@@ -456,6 +456,7 @@ local function new(
 			playNext(which, Art.Music.Day[1])
 			return
 		end
+		openOnDayTrack = false
 		if which == "Day" and not askedFirstDay and claimFirstDay then
 			askedFirstDay = true
 			local claim = claimFirstDay

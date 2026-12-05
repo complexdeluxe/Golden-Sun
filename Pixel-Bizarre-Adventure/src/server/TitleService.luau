@@ -410,7 +410,7 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			local id, reason = slots.create(userId, index, {
 				firstName = name.name, appearance = appearance, age = age, gender = gender,
 				origin = origin, bloodlineId = bloodline, race = "Human", level = 1,
-				model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "Custom2D",
+				model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6",
 			})
 			if not id then return { ok = false, message = if reason == "OccupiedSlot" then "Slot already filled. Reopen Character Select." else "Character save unavailable. Try again." } end
 			return { ok = true, characterId = id }

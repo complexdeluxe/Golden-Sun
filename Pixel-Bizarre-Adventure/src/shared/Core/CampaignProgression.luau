@@ -74,9 +74,30 @@ function Progression.clears(progression: Saved, first: { [Map.NodeId]: boolean }
 	return if act == 1 then first else progression.clears[tostring(act)] or {}
 end
 
-function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): boolean
+local function partDone(progression: Saved, first: { [Map.NodeId]: boolean }, origin: Save.Origin, storyPart: number): boolean
+	local act = Progression.actForPart(origin, storyPart)
+	if not act then return false end
+	return Progression.clears(progression, first, act)[Progression.UnlockNode] == true
+end
+
+function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number, origin: Save.Origin?): boolean
 	if act <= 1 then return true end
 	if act > Progression.Acts then return false end
+	if origin then
+		local starterPart = Progression.part(origin, 1).storyPart
+		local targetPart = Progression.part(origin, act).storyPart
+		if targetPart == starterPart then return true end
+		if targetPart == 1 or targetPart == 3 then
+			return partDone(progression, first, origin, starterPart)
+		elseif targetPart == 2 then
+			return partDone(progression, first, origin, 1)
+		elseif targetPart == 4 then
+			return partDone(progression, first, origin, 3)
+		elseif targetPart == 5 then
+			return partDone(progression, first, origin, 2) and partDone(progression, first, origin, 4)
+		end
+		return false
+	end
 	for prior = 1, act - 1 do
 		if not Progression.clears(progression, first, prior)[Progression.UnlockNode] then return false end
 	end
@@ -84,7 +105,13 @@ function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean
 end
 
 -- The furthest Part opened on the route.
-function Progression.currentAct(progression: Saved, first: { [Map.NodeId]: boolean }): number
+function Progression.currentAct(progression: Saved, first: { [Map.NodeId]: boolean }, origin: Save.Origin?): number
+	if origin then
+		for act = Progression.Acts, 1, -1 do
+			if Progression.unlocked(progression, first, act, origin) then return act end
+		end
+		return 1
+	end
 	local act = 1
 	while act < Progression.Acts and Progression.unlocked(progression, first, act + 1) do act += 1 end
 	return act
@@ -100,6 +127,17 @@ end
 
 -- What a locked Act asks for, in player words.
 function Progression.requirement(origin: Save.Origin, act: number): string
+	local starterPart = Progression.part(origin, 1).storyPart
+	local targetPart = Progression.part(origin, act).storyPart
+	if targetPart == 1 or targetPart == 3 then
+		return `Complete Part {starterPart} {Progression.UnlockNode}`
+	elseif targetPart == 2 then
+		return `Complete Part 1 {Progression.UnlockNode}`
+	elseif targetPart == 4 then
+		return `Complete Part 3 {Progression.UnlockNode}`
+	elseif targetPart == 5 then
+		return `Complete Part 2 & Part 4 {Progression.UnlockNode}`
+	end
 	local previous = Progression.part(origin, act - 1)
 	return `Complete Part {previous.storyPart} {Progression.UnlockNode}`
 end

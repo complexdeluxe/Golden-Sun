@@ -15,9 +15,9 @@ local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 export type Gender = "Male" | "Female"
 -- The starting origin picked in the Creator (Part 1 Hamon or Part 3 Stand).
 export type Origin = "Part1_Hamon" | "Part3_Stand"
--- How the character is drawn: the custom 2D sprite, or (later) the
--- player's own Roblox avatar captured in 8 frames.
-export type Model = "Custom2D" | "RobloxAvatar"
+-- How the character is drawn: custom R6 rendered 2D, or the player's own
+-- Roblox avatar rendered in the stepped R6 pipeline.
+export type Model = "CustomR6" | "Custom2D" | "RobloxAvatar"
 
 export type Character = {
 	firstName: string,

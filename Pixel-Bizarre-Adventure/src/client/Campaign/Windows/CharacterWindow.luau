@@ -682,10 +682,10 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 				else table.find(Encounter.Moves, move) ~= nil
 			row.button.frame.Visible = show
 			if not show then continue end
-			row.button.frame.Position = UDim2.fromOffset(4, 4 + displayed * 26)
+			row.button.frame.Position = UDim2.fromOffset(4 + 77, 4 + 11 + displayed * 26)
 			displayed += 1
 			row.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
-			row.button.setText((if loadout and equipped(loadout, move.id) then "✓ " else "") .. string.upper(move.label))
+			row.button.setText((if loadout and equipped(loadout, move.id) then "[E] " else "") .. string.upper(move.label))
 		end
 		setMoveHeight(displayed * 26 + 4)
 		awaken.frame.Visible = loadout ~= nil and loadout.starterStandReady == true

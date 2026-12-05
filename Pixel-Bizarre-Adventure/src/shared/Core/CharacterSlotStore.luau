@@ -36,11 +36,12 @@ local function directory(row: Row): Directory?
 	return { version = 1, slots = slots, legacyId = if type(fields.legacyId) == "string" then fields.legacyId else nil, drafts = drafts }
 end
 
-local function snapshot(saved: Directory, row: Row): { Slot }
+local function snapshot(saved: Directory, row: Row, loadCharacter: ((string) -> unknown)?): { Slot }
 	local slots: { Slot } = {}
 	for index = 1, MAX_SLOTS do
 		local id = saved.slots[tostring(index)]
-		local identity = if id then saved.drafts[id] else nil
+		local draft = if id then saved.drafts[id] else nil
+		local identity = if draft then table.clone(draft) else nil
 		if id and id == saved.legacyId and not identity then
 			local profile = Campaign.decode(row.campaign)
 			identity = {
@@ -50,19 +51,35 @@ local function snapshot(saved: Directory, row: Row): { Slot }
 				origin = row.origin,
 			}
 		end
+		if id and identity then
+			local charRaw = if id == saved.legacyId then row else (if loadCharacter then loadCharacter("char:" .. id) else nil)
+			if type(charRaw) == "table" then
+				local charTable = charRaw :: Row
+				local profile = Campaign.decode(charTable.campaign)
+				if profile then
+					identity.level = Campaign.level(profile)
+					if profile.appearance then
+						identity.appearance = profile.appearance
+					end
+				end
+				if charTable.origin ~= nil then
+					identity.origin = charTable.origin
+				end
+			end
+		end
 		slots[index] = { index = index, locked = index > OPEN_SLOTS, characterId = id, identity = identity }
 	end
 	return slots
 end
 
-local function new(store: ProfileStore, makeId: () -> string)
+local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((string) -> unknown)?)
 	local function list(userId: number): ({ Slot }?, Failure?)
 		local raw, available = store.load(userId)
 		if not available then return nil, "SaveUnavailable" end
 		if type(raw) == "table" and (raw :: Row).characterDirectory ~= nil then
 			local saved = directory(raw :: Row)
 			if not saved then return nil, "InvalidProfile" end
-			return snapshot(saved, raw :: Row), nil
+			return snapshot(saved, raw :: Row, loadCharacter), nil
 		end
 
 		-- The legacy campaign remains at the root and slot 1 adopts it in place.

@@ -98,6 +98,8 @@ assert(#assert(view.parts) == 5)
 assert(partState(view, 3).state == "Available" and partState(view, 3).act == 1)
 assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Castle")
 assert(partState(view, 2).requirement == "Complete Part 1 Castle")
+assert(partState(view, 4).requirement == "Complete Part 3 Castle")
+assert(partState(view, 5).requirement == "Complete Part 2 & Part 4 Castle")
 assert(view.focusPart == 3)
 
 -- Old saves without party or stats decode, and the party starts empty.
@@ -157,19 +159,22 @@ for _, actor in second.actors do
 	if actor.id == "player" then assert(actor.maxHp == assert(view.stats).fight.maxHp, "Vitality raises Max HP in battle") end
 end
 
--- D3 exposes the Castle. Its clear opens the next Part, while Part 3 stays open.
+-- D3 exposes the Castle. Its clear opens the next Parts (Part 1 and Part 4), while Part 3 stays open.
 local profile = assert(Profile.decode(rows[STAND].campaign))
-assert(Progression.currentAct(profile.progression, profile.actOne.clears) == 1)
+assert(Progression.currentAct(profile.progression, profile.actOne.clears, "Part3_Stand") == 1)
 local actOne = (rows[STAND].campaign :: { [string]: any }).actOne
 for _, id in { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" } do actOne.clears[id] = true end
 now += 1
 view = campaign(STAND)
 assert(partState(view, 1).state == "Locked")
+assert(partState(view, 4).state == "Locked")
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 3 }))
 assert(view.scene.kind == "ActMap" and view.scene.map.nodes[11].state == "Available")
 view = win(STAND, view)
-assert(partState(view, 1).state == "Available" and partState(view, 3).state == "Cleared")
-assert(partState(view, 2).state == "Locked")
+assert(partState(view, 1).state == "Available" and partState(view, 4).state == "Available" and partState(view, 3).state == "Cleared")
+assert(partState(view, 2).state == "Locked" and partState(view, 5).state == "Locked")
+view = ok(submit(STAND, view, { kind = "OpenPart", part = 4 }))
+assert(view.scene.kind == "ActMap" and view.scene.map.act == 4 and view.scene.map.part == 4)
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 1 }))
 assert(view.scene.kind == "ActMap" and view.scene.map.act == 2 and view.scene.map.part == 1)
 -- The pick sticks across Hub trips while that Part is unfinished.
@@ -186,7 +191,10 @@ assert(view.focusPart == 1)
 local HAMON = 2
 seed(HAMON, "Part1_Hamon")
 local hamon = campaign(HAMON)
-assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 2 Castle")
+assert(partState(hamon, 1).state == "Available"
+	and partState(hamon, 3).requirement == "Complete Part 1 Castle"
+	and partState(hamon, 4).requirement == "Complete Part 3 Castle"
+	and partState(hamon, 5).requirement == "Complete Part 2 & Part 4 Castle")
 hamon = ok(submit(HAMON, hamon, { kind = "SetParty", companionIds = { "danny" } }))
 hamon = ok(submit(HAMON, hamon, { kind = "OpenPart", part = 1 }))
 for _ = 1, 3 do

@@ -136,7 +136,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 	-- Preload tutorial speaker sprites so Dario's Wife / Dario never pop in late.
 	task.spawn(function()
 		local warm: { string } = {}
-		for _, key in { "TutorialStage", "DarioIdle", "DarioWifeIdle", "GeorgeIdle", "PlayerIdle" } do
+		for _, key in { "TutorialStage", "DarioIdle", "DarioWifeIdle" } do
 			local id = (AssetManifest :: any)[key]
 			if type(id) == "string" and id ~= "" and id ~= PixelUi.UNSET_ASSET then
 				table.insert(warm, id)
@@ -546,7 +546,14 @@ function TutorialScene.new(displayOrder: number?): Scene
 			portraitClip.Visible = true
 			portraitClip.Position = UDim2.fromOffset(if isAlly then 8 else 608 - 248, -158)
 			portraitScaler.Position = UDim2.fromOffset(120, 146)
-			FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
+			if portrait.appearance then
+				local avatar: PresetAvatar.View
+				avatar = PresetAvatar.mount(portraitContent, portrait.appearance, function()
+					avatar.pose("Idle", 0, not isAlly)
+				end, PresetAvatar.BattleFraming)
+			else
+				FighterSprite.create(portraitContent, portrait.spriteKey :: any, not isAlly, portrait.appearance, portrait.sprites, portrait.hidden)
+			end
 			TweenService:Create(portraitScaler, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 				Position = UDim2.fromOffset(120, 134),
 			}):Play()

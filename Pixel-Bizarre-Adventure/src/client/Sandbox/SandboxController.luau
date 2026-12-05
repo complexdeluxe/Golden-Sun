@@ -139,6 +139,7 @@ function SandboxController.run(screenGui: ScreenGui)
 	end
 
 	view = CombatHudV2.new(screenGui, {
+		playerAppearance = { skinToneId = "Tan", hairStyleId = "buzz", hairColorHex = "#242633" },
 		onPrimary = function(option, targetId)
 			local before = snapshot
 			if before and not busy then

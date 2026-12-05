@@ -51,7 +51,10 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	local slots = Slots.new({
 		load = function(userId) return loadKey(playerKey(userId)) end,
 		update = function(userId, transform) return updateKey(playerKey(userId), transform) end,
-	}, function() return HttpService:GenerateGUID(false) end)
+	}, function() return HttpService:GenerateGUID(false) end, function(key: string): unknown
+		local raw, loaded = loadKey(key)
+		return if loaded then raw else nil
+	end)
 
 	local function activeKey(userId: number): string?
 		if not useSlots then return playerKey(userId) end

@@ -17,7 +17,7 @@ local HeirReset = require("@game/ReplicatedStorage/Shared/Core/CampaignHeirReset
 -- Existing Studio API-enabled test places can enable the isolated Studio store.
 local useStudioDataStore = game:GetService("ServerScriptService"):GetAttribute("UseTutorialDataStore") == true
 local useSlots = workspace:GetAttribute("PBA_SkipTitle") ~= true and
-	(game:GetService("RunService"):IsStudio() or game:GetService("ServerScriptService"):GetAttribute("EnableCharacterSlots") == true)
+	game:GetService("ServerScriptService"):GetAttribute("DisableCharacterSlots") ~= true
 local saves = SaveService.new(useStudioDataStore, useSlots)
 local checkHub: ((number) -> boolean)? = nil
 local options: Succession.Options = {

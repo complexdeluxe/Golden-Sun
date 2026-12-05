@@ -15,10 +15,10 @@
 -- filter) before saving the slot. There is no female sprite yet, so Female
 -- keeps the current body and says so.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
-local CampaignUi = require(script.Parent.Parent.Campaign.CampaignUi)
 local MenuKit = require(script.Parent.MenuKit)
 local Bloodlines = require(script.Parent.Bloodlines)
 local RarityFx = require(script.Parent.RarityFx)
@@ -27,6 +27,7 @@ local Looks = require(script.Parent.Looks)
 local TitleConnection = require(script.Parent.TitleConnection)
 local MenuMotion = require(script.Parent.MenuMotion)
 local PresetAvatar = require(script.Parent.PresetAvatar)
+local HubAvatar = require(script.Parent.Parent.Campaign.HubAvatar)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
 
 local Colors = MenuKit.Colors
@@ -36,6 +37,7 @@ local DEFAULT_AGE = 17
 local ROLLS = 3
 local ROW_H = 15
 local TIER_H = 18
+local slotRollsCache: { [number]: { rollsLeft: number, bloodlineId: string? } } = {}
 
 local ORIGIN_TEXT: { [SlotStore.Origin]: string } = { Part1_Hamon = "PART 1 HAMON", Part3_Stand = "PART 3 STAND" }
 
@@ -63,9 +65,10 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local gender: SlotStore.Gender = "Male"
 	local age = DEFAULT_AGE
 	local origin: SlotStore.Origin = "Part3_Stand"
-	local useRig = true
-	local bloodlineId: string? = nil
-	local rollsLeft = ROLLS
+	local modelMode: "CustomR6" | "RobloxAvatar" = "CustomR6"
+	local cachedRolls = slotRollsCache[slotIndex]
+	local bloodlineId: string? = if cachedRolls then cachedRolls.bloodlineId else nil
+	local rollsLeft = if cachedRolls then cachedRolls.rollsLeft else ROLLS
 	local typedName = ""
 	local hintText = ""
 	local pose: "Idle" | "Walk" | "Guard" = "Idle"
@@ -199,12 +202,6 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local figureScale = 1.7
 	local figureLeft = math.round(94 - 48 * figureScale)
 	local figureTop = 166 - math.round(88 * figureScale)
-	local figure = PixelUi.frame(pedestal, "Figure", figureLeft, figureTop, 96, 96)
-	figure.ZIndex = 2
-	local scale = Instance.new("UIScale")
-	scale.Scale = figureScale
-	scale.Parent = figure
-	local preview = CampaignUi.preview(figure, "Preview", 0, 0, true)
 	local rigLayer = PixelUi.frame(pedestal, "PresetR6Figure", figureLeft, figureTop, 96, 96)
 	rigLayer.ZIndex = 2
 	local rigScale = Instance.new("UIScale")
@@ -214,10 +211,21 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local rigReady = false
 	local preset = PresetAvatar.mount(rigLayer, look, function()
 		rigReady = true
-		rigLayer.Visible = useRig
-		figure.Visible = not useRig
-		if useRig then viewLabel.Text = "VIEW: R6 PRESET" end
+		rigLayer.Visible = modelMode == "CustomR6"
+		if modelMode == "CustomR6" then viewLabel.Text = "VIEW: CUSTOM R6" end
 	end)
+	local rbxLayer = PixelUi.frame(pedestal, "RobloxR6Figure", figureLeft, figureTop, 96, 96)
+	rbxLayer.ZIndex = 2
+	local rbxScale = Instance.new("UIScale")
+	rbxScale.Scale = figureScale
+	rbxScale.Parent = rbxLayer
+	rbxLayer.Visible = false
+	local rbxReady = false
+	local rbxAvatar: HubAvatar.Avatar? = if Players.LocalPlayer then HubAvatar.mount(rbxLayer, Players.LocalPlayer, function()
+		rbxReady = true
+		rbxLayer.Visible = modelMode == "RobloxAvatar"
+		if modelMode == "RobloxAvatar" then viewLabel.Text = "VIEW: ROBLOX AVATAR" end
+	end) else nil
 	local idle = MenuKit.button(pedestal, "Idle", 10, 176, 48, 17, "IDLE", "Gold", MenuKit.TINY)
 	local walk = MenuKit.button(pedestal, "Walk", 62, 176, 56, 17, "WALK 8F", nil, MenuKit.TINY)
 	local guard = MenuKit.button(pedestal, "Guard", 122, 176, 56, 17, "GUARD", nil, MenuKit.TINY)
@@ -235,9 +243,9 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local hamon = MenuKit.button(right, "Hamon", 10, 40, 88, 22, "P1: HAMON")
 	local stand = MenuKit.button(right, "Stand", 102, 40, 88, 22, "P3: STAND")
 	MenuKit.label(right, "ModelLabel", 10, 68, 180, 14, "CHARACTER MODEL", MenuKit.SMALL, Colors.Cyan)
-	local avatar = MenuKit.button(right, "Avatar", 10, 84, 100, 20, "R6 PRESET", "Gold", MenuKit.TINY)
-	local custom = MenuKit.button(right, "Custom", 114, 84, 76, 20, "SPRITE", nil, MenuKit.TINY)
-	MenuKit.label(right, "ModelNote", 10, 107, 180, 10, "Preview your selected skin and hair", MenuKit.TINY, Colors.Muted)
+	local avatar = MenuKit.button(right, "Avatar", 10, 84, 86, 20, "CUSTOM R6", "Gold", MenuKit.TINY)
+	local custom = MenuKit.button(right, "Custom", 100, 84, 90, 20, "ROBLOX R6", nil, MenuKit.TINY)
+	local modelNote = MenuKit.label(right, "ModelNote", 10, 107, 180, 10, "Preview your selected skin and hair", MenuKit.TINY, Colors.Muted)
 	MenuKit.divider(right, 8, 122, 184)
 
 	MenuKit.label(right, "AppearanceLabel", 10, 130, 100, 16, "APPEARANCE", MenuKit.SMALL, Colors.Text)
@@ -305,16 +313,19 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		roll.setText(`ROLL ({rollsLeft})`)
 		roll.setStyle(if rollsLeft > 0 then "Gold" else "Muted")
 
-		preview.set(look, Looks.swatchHex(look.skinToneId), Looks.spritesFor(look))
 		preset.set(look)
-		rigLayer.Visible = useRig and rigReady
-		figure.Visible = not rigLayer.Visible
-		viewLabel.Text = if useRig then (if rigReady then "VIEW: R6 PRESET" else "LOADING R6 PREVIEW") else "VIEW: 2D PIXEL SPRITE"
-		avatar.setStyle(if useRig then "Gold" else "Normal")
-		custom.setStyle(if useRig then "Normal" else "Gold")
+		local isCustom = modelMode == "CustomR6"
+		rigLayer.Visible = isCustom and rigReady
+		rbxLayer.Visible = (not isCustom) and rbxReady
+		viewLabel.Text = if isCustom
+			then (if rigReady then "VIEW: CUSTOM R6" else "LOADING CUSTOM R6")
+			else (if rbxReady then "VIEW: ROBLOX AVATAR" else "LOADING ROBLOX AVATAR")
+		modelNote.Text = if isCustom then "Preview your selected skin and hair" else "Robux unlock: uses your Roblox avatar"
+		avatar.setStyle(if isCustom then "Gold" else "Normal")
+		custom.setStyle(if isCustom then "Normal" else "Gold")
 		idle.setStyle(if pose == "Idle" then "Gold" else "Normal")
 		walk.setStyle(if pose == "Walk" then "Gold" else "Normal")
-		guard.setStyle(if not useRig then "Muted" elseif pose == "Guard" then "Gold" else "Normal")
+		guard.setStyle(if pose == "Guard" then "Gold" else "Normal")
 		summary.Text = `{string.upper(gender)}  ·  AGE {age}  ·  {ORIGIN_TEXT[origin]}`
 		local lineText = if line then `{Bloodlines.upper(line.name)} BLOODLINE` else "NO BLOODLINE YET"
 		summaryTwo.Text = lineText
@@ -340,8 +351,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		local ready = nameError == nil and line ~= nil and not checking
 		create.setStyle(if ready then "Primary" else "Muted")
 		create.setText(if checking then "CHECKING..." else "CREATE")
-		local genderNote = if gender == "Female" then "NO FEMALE SPRITE YET. THE CURRENT BODY IS SHOWN." else ""
-		hint.Text = string.upper(if hintText ~= "" then hintText elseif nameError and typedName ~= "" then nameError else genderNote)
+		hint.Text = string.upper(if hintText ~= "" then hintText elseif nameError and typedName ~= "" then nameError else "")
 		hint.TextColor3 = if hintText ~= "" or (nameError and typedName ~= "") then Colors.Crimson else Colors.Muted
 	end
 
@@ -382,6 +392,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		rollsLeft -= 1
 		local line = Bloodlines.roll()
 		bloodlineId = line.id
+		slotRollsCache[slotIndex] = { rollsLeft = rollsLeft, bloodlineId = bloodlineId }
 		hintText = ""
 		-- CanvasPosition is in screen pixels, so scale the row's canvas y.
 		local pixels = scroller.AbsoluteCanvasSize.Y / math.max(1, y)
@@ -406,12 +417,11 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(avatar.button.Activated, function()
-		useRig = true
+		modelMode = "CustomR6"
 		refresh()
 	end)
 	on(custom.button.Activated, function()
-		useRig = false
-		if pose == "Guard" then pose = "Idle" end
+		modelMode = "RobloxAvatar"
 		refresh()
 	end)
 	on(idle.button.Activated, function()
@@ -423,7 +433,8 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(guard.button.Activated, function()
-		if useRig then pose = "Guard"; refresh() end
+		pose = "Guard"
+		refresh()
 	end)
 	on(random.button.Activated, function()
 		look = Looks.random()
@@ -489,6 +500,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			refresh()
 			return
 		end
+		slotRollsCache[slotIndex] = nil
 		callbacks.create(slotIndex, {
 			firstName = response.name or name,
 			gender = gender,
@@ -499,24 +511,20 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			level = 1,
 			appearance = table.clone(look),
 			origin = origin,
-			model = "Custom2D",
+			model = modelMode,
 		})
 	end)
 
-	-- Pose preview: IDLE breathes, WALK steps. Pixel steps, no smoothing.
+	-- Pose preview: IDLE breathes, WALK steps, GUARD braces.
 	task.spawn(function()
-		local tick = 0
 		while not closed do
-			local delta = task.wait(if useRig then 0.05 elseif pose == "Walk" then 0.14 else 0.5)
+			local delta = task.wait(0.05)
 			if closed then break end
-			if useRig and rigReady then
+			if modelMode == "CustomR6" and rigReady then
 				preset.pose(pose, delta)
-				continue
+			elseif modelMode == "RobloxAvatar" and rbxAvatar and rbxReady then
+				rbxAvatar.pose(pose, delta)
 			end
-			tick += 1
-			local lift = if pose == "Walk" then (if tick % 2 == 0 then 0 else -2) else (if tick % 2 == 0 then 0 else -1)
-			local sway = if pose == "Walk" then (if tick % 4 < 2 then 1 else -1) else 0
-			figure.Position = UDim2.fromOffset(figureLeft + sway, figureTop + lift)
 		end
 	end)
 

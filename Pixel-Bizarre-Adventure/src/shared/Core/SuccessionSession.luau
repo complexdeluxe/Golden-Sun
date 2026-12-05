@@ -311,13 +311,25 @@ local function new(store: Store, options: Options)
 		}
 	end
 
+	local function canRecordAct(life: any, act: number): boolean
+		if act == 1 then return true end
+		if act >= 2 and act <= 4 then return life.awardedMilestones[Profile.actKey(1)] == true end
+		if act == 5 then
+			return life.awardedMilestones[Profile.actKey(1)] == true
+				and life.awardedMilestones[Profile.actKey(2)] == true
+				and life.awardedMilestones[Profile.actKey(3)] == true
+				and life.awardedMilestones[Profile.actKey(4)] == true
+		end
+		return false
+	end
+
 	local function recordActClear(userId: number, lifeId: string, act: number, mode: ("FirstClear" | "Replay")?): HookResponse
 		if not Profile.integer(act, 1, #Data.ActEchoes) then return invalidEvent() end
 		return event(userId, lifeId, function(state)
 			local life, key = state.life, Profile.actKey(act)
 			if mode == "Replay" or life.awardedMilestones[key] then return false, nil, nil end
 			if life.ledgerSettled then return false, "AlreadySettled", "This life already settled." end
-			if act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "Record Parts in clear order." end
+			if not canRecordAct(life, act) then return false, "IllegalAction", "Record Parts in clear order." end
 			life.awardedMilestones = table.clone(life.awardedMilestones)
 			life.awardedMilestones[key] = true
 			if act == #Data.ActEchoes then life.act5Vested = true end
@@ -346,7 +358,7 @@ local function new(store: Store, options: Options)
 			if not wipe.fullPartyWipe or wipe.encounterKind ~= "Castle" or wipe.mode ~= "FirstClear"
 				or life.awardedMilestones[Profile.actKey(wipe.act)] or life.castleWipes[wipe.eventId] then return false, nil, nil end
 			if life.ledgerSettled then return false, "AlreadySettled", "This life already settled." end
-			if wipe.act ~= Profile.latestAct(life) + 1 then return false, "IllegalAction", "This Castle is not the current Part." end
+			if not canRecordAct(life, wipe.act) then return false, "IllegalAction", "This Castle is not the current Part." end
 			life.castleWipes = table.clone(life.castleWipes)
 			life.castleWipes[wipe.eventId] = true
 			if life.recoveriesRemaining == 0 then

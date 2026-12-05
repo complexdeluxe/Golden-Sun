@@ -86,18 +86,18 @@ end
 
 -- The Act the map opens on: the Part picked this session while it is still
 -- open and unfinished, otherwise the earliest unfinished open Part.
-local function chooseAct(profile: Profile.Profile, selected: number?): number
+local function chooseAct(profile: Profile.Profile, selected: number?, origin: Save.Origin?): number
 	local first = profile.actOne.clears
 	-- A Part the player picked opens even when it is finished, so cleared
 	-- Parts can be replayed.
-	if selected and Progression.unlocked(profile.progression, first, selected) then
+	if selected and Progression.unlocked(profile.progression, first, selected, origin) then
 		return selected
 	end
-	local current = Progression.currentAct(profile.progression, first)
+	local current = Progression.currentAct(profile.progression, first, origin)
 	for act = 1, current do
-		if not partFinished(profile, act) then return act end
+		if Progression.unlocked(profile.progression, first, act, origin) and not partFinished(profile, act) then return act end
 	end
-	return if selected and Progression.unlocked(profile.progression, first, selected) then selected else current
+	return if selected and Progression.unlocked(profile.progression, first, selected, origin) then selected else current
 end
 
 local function routeMap(profile: Profile.Profile, origin: Save.Origin, act: number): Hub.Scene
@@ -128,7 +128,7 @@ local function partsView(profile: Profile.Profile, origin: Save.Origin?, fullRou
 	local views: { Hub.PartView } = {}
 	for _, part in Campaign.Parts do
 		local act = if origin then Progression.actForPart(origin, part.storyPart) else nil
-		local open = act ~= nil and Progression.unlocked(profile.progression, profile.actOne.clears, act)
+		local open = act ~= nil and Progression.unlocked(profile.progression, profile.actOne.clears, act, origin)
 			and (fullRoute or act == 1)
 		local clears = if act then clearsFor(profile, act) else {}
 		local cleared = 0
@@ -153,7 +153,7 @@ local function focusPart(profile: Profile.Profile, origin: Save.Origin?): number
 	local first = profile.actOne.clears
 	local best, bestCount = nil :: number?, -1
 	local last = profile.progression.lastAct
-	for act = 1, Progression.currentAct(profile.progression, first) do
+	for act = 1, Progression.currentAct(profile.progression, first, origin) do
 		if partFinished(profile, act) then continue end
 		local count = 0
 		for _ in clearsFor(profile, act) do count += 1 end
@@ -161,14 +161,14 @@ local function focusPart(profile: Profile.Profile, origin: Save.Origin?): number
 			best, bestCount = act, count
 		end
 	end
-	local act = best or Progression.currentAct(profile.progression, first)
+	local act = best or Progression.currentAct(profile.progression, first, origin)
 	return Progression.part(origin, act).storyPart
 end
 
 local function partyView(record: Record): Hub.PartyView
 	local profile, tutorial = record.profile, record.tutorial
 	local level = Profile.level(profile)
-	local act = Progression.currentAct(profile.progression, profile.actOne.clears)
+	local act = Progression.currentAct(profile.progression, profile.actOne.clears, tutorial.origin)
 	local roster: { Hub.CompanionCardView } = {}
 	for _, id in Profile.ownedCompanions(profile, tutorial) do
 		local entry = Companions.ById[id]
@@ -208,11 +208,11 @@ local function focusBonus(profile: Profile.Profile): number
 	return if profile.gear.Head == "brimmed-cap" then 2 else 0
 end
 
-local function statsView(profile: Profile.Profile): Hub.StatsView
+local function statsView(profile: Profile.Profile, origin: Save.Origin?): Hub.StatsView
 	local level = Profile.level(profile)
 	local unspent = Stats.unspent(level, profile.stats)
 	local bonus = Stats.bonus(profile.stats)
-	local act = Progression.currentAct(profile.progression, profile.actOne.clears)
+	local act = Progression.currentAct(profile.progression, profile.actOne.clears, origin)
 	return {
 		level = level, pointsPerLevel = Stats.PointsPerLevel, cap = Stats.Cap, unspent = unspent,
 		spent = table.clone(profile.stats), bonus = bonus,
@@ -240,7 +240,7 @@ local function scene(state: State): Hub.Scene
 	local base = Profile.scene(record.profile, record.tutorial, state.destination)
 	if state.fullRoute and base.kind == "ActMap" then
 		local origin = assert(record.tutorial.origin)
-		return routeMap(record.profile, origin, chooseAct(record.profile, state.selectedAct))
+		return routeMap(record.profile, origin, chooseAct(record.profile, state.selectedAct, origin))
 	end
 	return base
 end
@@ -262,7 +262,7 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		parts = partsView(record.profile, record.tutorial.origin, state.fullRoute),
 		focusPart = focusPart(record.profile, record.tutorial.origin),
 		party = partyView(record),
-		stats = statsView(record.profile),
+		stats = statsView(record.profile, origin),
 		loadout = if origin then LoadoutValidator.view(record.profile.equippedLoadout, origin, slotLimit(record, origin),
 			record.profile.starterStand) else nil,
 	}
@@ -366,7 +366,7 @@ local function new(
 		if not event then return true end
 		if not bridge then return false end
 		-- Avoid retrying legacy clears while their earlier Castles are still open.
-		if not pending and not Progression.unlocked(existing, state.record.profile.actOne.clears, event.act) then return true end
+		if not pending and not Progression.unlocked(existing, state.record.profile.actOne.clears, event.act, state.record.tutorial.origin) then return true end
 		local outcome = bridge.apply(userId, event)
 		if outcome ~= "Applied" and (outcome ~= "OutOfOrder" or not pending) then return false end
 
@@ -544,7 +544,7 @@ local function new(
 				local part = request.part
 				local act = if origin and type(part) == "number" then Progression.actForPart(origin, part) else nil
 				local profile = state.record.profile
-				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act)
+				if not act or not Progression.unlocked(profile.progression, profile.actOne.clears, act, origin)
 					or (not state.fullRoute and act ~= 1) then
 					return reject("NodeLocked", "That Part is still locked.", state)
 				end

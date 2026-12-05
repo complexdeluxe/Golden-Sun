@@ -341,8 +341,8 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 		statusLine.TextColor3 = if shown then shown.color else Colors.TextDim
 
 		lock.Visible = not open
-		buyTabBtn.frame.Visible = open
-		implantTabBtn.frame.Visible = open
+		buyTabBtn.outline.Visible = open
+		implantTabBtn.outline.Visible = open
 		lockReason.Text = string.upper(CampaignUi.reason(clinic.legality))
 	end
 	shell.setRender(render)

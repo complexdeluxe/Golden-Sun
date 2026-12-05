@@ -171,7 +171,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	rowTitle(videoPage, "VideoColorblind", 132, "HIGH-CONTRAST QTE RING", "Dashed white ring over gold timing target")
 	addToggle(videoPage, "VideoColorblind", 131, "colorblindRing")
 	MenuKit.divider(videoPage, 14, 174, 410)
-	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "BATTLE PIXEL ART SCALES IN WHOLE STEPS WHEN THE WINDOW HAS ROOM.", MenuKit.TINY, Colors.Muted)
+	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "PIXEL SCALING: CRISP NEAREST-NEIGHBOR ENABLED.\nFULL-VIEWPORT SCALING ACTIVE FOR HUB, MAP & BATTLE.", MenuKit.TINY, Colors.Muted)
 
 	-- TAB 4: CONTROLS --------------------------------------------------------
 	local controlsPage = tabPages.Controls

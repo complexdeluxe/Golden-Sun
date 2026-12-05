@@ -105,6 +105,7 @@ export type Host = {
 local StationWindow = {}
 
 local STATION_BACKDROPS: { [string]: string } = {
+	["BAZAAR"] = "StationBazaarLuxury",
 	["THE BLACKSMITH"] = "StationBlacksmith",
 	["BLACKSMITH"] = "StationBlacksmith",
 	["EXPEDITION BOARD"] = "StationExpeditionBoard",
