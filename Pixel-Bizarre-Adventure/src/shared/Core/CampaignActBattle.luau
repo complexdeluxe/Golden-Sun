@@ -1,6 +1,7 @@
 --!strict
 
 local Battle = require("./BlackSabbathBattle")
+local MoveData = require("../Data/BlackSabbathEncounter")
 local Combat = require("../Contracts/CombatTypes")
 local Map = require("../Contracts/MapTypes")
 local Remote = require("../Contracts/RemoteContract")
@@ -140,7 +141,8 @@ end
 function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
-	bonus: { power: number, maxHp: number, defense: number, speed: number }?
+	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?
 ): Fight
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
@@ -171,6 +173,12 @@ function ActBattle.new(
 		local key = node.opponentId or ("enemy_" .. id)
 		if node.kind == "Dungeon" then
 			local approach = node.approaches[1]
+			for _, candidate in node.approaches do
+				if candidate.id == node.defaultApproachId then
+					approach = candidate
+					break
+				end
+			end
 			table.insert(waves, { opponent(approach.id, approach.opponent, 28 + 9 * act, "Heavy Strike", 1, "Normal") })
 		end
 		if node.kind == "Castle" then
@@ -204,6 +212,7 @@ function ActBattle.new(
 			level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
 			physicalBonus = physicalBonus, focus = focus, companion = companion,
 			act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
+			playerMoves = playerMoves, standSpriteKey = standSpriteKey,
 		}, random, clock),
 	}
 end

@@ -13,7 +13,8 @@ export type Sprite = {
 }
 
 local function sprite(x: number, y: number, w: number, h: number, sheetX: number, sheetY: number): Sprite
-	return table.freeze({ x = x, y = y, w = w, h = h, sheetX = sheetX, sheetY = sheetY })
+	local entry: Sprite = { x = x, y = y, w = w, h = h, sheetX = sheetX, sheetY = sheetY }
+	return table.freeze(entry)
 end
 
 local function station(x: number, y: number, w: number, h: number, sheetX: number, sheetY: number, action: Hub.PublicHubStation, label: string): Sprite

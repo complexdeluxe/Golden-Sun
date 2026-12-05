@@ -220,10 +220,12 @@ function FighterSprite.create(
 end
 
 -- Plays a one-shot (or idle) on a fighter drawn from a sheet.
-function FighterSprite.play(canvas: Frame, clip: SpriteSheet.Clip)
+function FighterSprite.play(canvas: Frame, clip: SpriteSheet.Clip, finished: (() -> ())?)
 	local player = players[canvas]
 	if player then
-		player:play(clip)
+		player:play(clip, finished)
+	elseif finished then
+		task.delay(0.3, finished)
 	end
 end
 

@@ -3,6 +3,9 @@
 -- silhouette, Dungeon Miniboss tags, and the simultaneous Bruford + Tarkus fight.
 
 local ActBattle = require("../src/shared/Core/CampaignActBattle")
+local Combat = require("../src/shared/Contracts/CombatTypes")
+local Remote = require("../src/shared/Contracts/RemoteContract")
+local Loadout = require("../src/shared/Core/LoadoutValidator")
 local Parts = require("../src/shared/Data/CampaignPartsData")
 
 local function rng(): () -> number
@@ -53,7 +56,7 @@ end
 -- 2. Verify Part 1 D3 spawns Bruford AND Tarkus together as twin Minibosses.
 local d3 = ActBattle.new(
 	{ battleId = "p1-d3", nodeId = "D3", mode = "FirstClear", act = 1 },
-	"Part1_Hamon", 25, STOCK, 10, 0, nil, rng(), clock()
+	"Part1_Hamon", 25, STOCK, 10, 0, nil, rng(), clock(), nil, Loadout.battleMoves({ slotMoveIds = { "BasicStrike" } })
 )
 -- Clear wave 1 (approach enemy).
 local snap = ActBattle.snapshot(d3)
@@ -70,14 +73,18 @@ for _ = 1, 60 do
 end
 
 assert(snap.waveIndex == 2 and snap.outcome == "InProgress", "Expected D3 wave 2 to start")
-local enemies = {}
+local enemies: { Combat.SandboxActorState } = {}
 for _, actor in snap.actors do
-	if actor.team == "Enemy" then table.insert(enemies, actor) end
+	if actor.team == "Enemy" then enemies[#enemies + 1] = actor end
 end
 assert(#enemies == 2, `Expected 2 simultaneous enemies in Part 1 D3, got {#enemies}`)
 assert(enemies[1].displayName == "Bruford" and enemies[1].enemyTier == "Miniboss", "Expected Bruford Miniboss")
 assert(enemies[2].displayName == "Tarkus" and enemies[2].enemyTier == "Miniboss", "Expected Tarkus Miniboss")
 assert(#snap.enemyIntents == 2, "Expected intents for both Bruford and Tarkus")
+for _, option in snap.primaryOptions do
+	assert(option.moveId == "BasicStrike" or option.moveId == "Defend", "Unequipped move leaked into the duo fight")
+	if option.moveId == "BasicStrike" then assert(#option.targets == 2, "Equipped move must offer both living foes") end
+end
 
 -- Defeat Bruford first; battle must stay InProgress while Tarkus lives.
 for _ = 1, 60 do
@@ -113,5 +120,40 @@ for _ = 1, 60 do
 	snap = reply.snapshot
 end
 assert(snap.outcome == "Victory", "Expected Victory after both Bruford and Tarkus fall")
+
+-- Schoolyard's actual Kakyoin encounter publishes the cue at resolution for
+-- the same actor and target whether the volley connects or is dodged.
+local function checkEmeraldSplash(randomValue: number, expectedKind: "Damage" | "Dodged")
+	local fight = ActBattle.new(
+		{ battleId = "schoolyard", nodeId = "F2", mode = "FirstClear", act = 1 },
+		"Part3_Stand", 2, { SmokePellet = 1 }, 0, 0, nil, function() return randomValue end, clock()
+	)
+	local current = ActBattle.snapshot(fight)
+	if expectedKind == "Dodged" then
+		local useSmoke: Remote.SandboxSecondaryRequest = {
+			kind = "UseBeltItem", battleId = current.battleId, expectedRevision = current.revision,
+			actorId = current.playerActorId, targetId = current.playerActorId, itemId = "SmokePellet" :: Combat.BeltItemId,
+		}
+		local smoke = ActBattle.apply(fight, { kind = "Secondary", request = useSmoke })
+		assert(smoke.ok)
+		current = smoke.snapshot
+	end
+	local reply = ActBattle.apply(fight, { kind = "Primary", request = {
+		battleId = current.battleId, expectedRevision = current.revision, actorId = assert(current.activeActorId),
+		slot = "Primary", moveId = "Defend", targetId = current.playerActorId,
+	} })
+	assert(reply.ok)
+	local cues = 0
+	for _, event in reply.snapshot.log do
+		if event.vfxKey == "EmeraldSplash" then
+			assert(event.kind == expectedKind and event.actorId == "kakyoin" and event.targetId == current.playerActorId)
+			cues += 1
+		end
+	end
+	assert(cues == 1, "Expected one Emerald Splash cue for Kakyoin's volley")
+end
+
+checkEmeraldSplash(0, "Damage")
+checkEmeraldSplash(0.9999, "Dodged")
 
 print("PASS: combat_bosses_duo")

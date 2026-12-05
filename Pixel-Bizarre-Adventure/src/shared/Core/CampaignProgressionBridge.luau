@@ -25,38 +25,43 @@ local function new(lineage: LineageController, activity: ActivityController): Pr
 			isFinalAttempt = snapshot.recoveryLedger.isFinalAttempt }
 	end
 
-	local function apply(userId: number, event: Progression.Event): boolean
+	local function apply(userId: number, event: Progression.Event): Progression.ApplyResult
 		local current = life(userId)
-		if not current then return false end
+		if not current then return "Unavailable" end
 		local id, lifeId = event.battleId, event.lifeId
 		local castle = event.nodeId == "Castle"
 		if event.outcome == "Defeat" then
-			return lineage.recordCastleWipe(userId, {
+			local wipe = lineage.recordCastleWipe(userId, {
 				lifeId = lifeId, eventId = id, act = event.act, encounterKind = "Castle",
 				mode = "FirstClear", fullPartyWipe = true,
-			}).ok
+			})
+			if wipe.ok then return "Applied" end
+			return if wipe.code == "IllegalAction" then "OutOfOrder" else "Unavailable"
 		end
 
-		if current.id ~= lifeId then return false end
+		if current.id ~= lifeId then return "Unavailable" end
 
 		-- Each hook is keyed independently. The campaign outbox can replay after
 		-- a failed save of any one hook, or after a lost acknowledgement.
 		if castle then
-			if not lineage.recordActClear(userId, lifeId, event.act, "FirstClear").ok then return false end
-			if not lineage.unlockHeirloom(userId, lifeId, heirloomForPart[event.part]).ok then return false end
+			local clear = lineage.recordActClear(userId, lifeId, event.act, "FirstClear")
+			if not clear.ok then
+				return if clear.code == "IllegalAction" then "OutOfOrder" else "Unavailable"
+			end
+			if not lineage.unlockHeirloom(userId, lifeId, heirloomForPart[event.part]).ok then return "Unavailable" end
 		end
 		if castle or event.nodeId:sub(1, 1) == "D" then
 			if event.kitId and not lineage.awardMasteryMark(userId, {
 				lifeId = lifeId, kitId = event.kitId,
 				eventId = "part:" .. event.part .. ":" .. event.nodeId, mode = "FirstClear",
-			}).ok then return false end
+			}).ok then return "Unavailable" end
 			-- Activity reads Auto-Battle eligibility directly from Lineage's
 			-- committed Act milestones. Ticket issuance has its own durable ID.
-			if not activity.GetActivitySnapshot(userId).ok or not activity.grantExpeditionTicket(userId, id) then return false end
+			if not activity.GetActivitySnapshot(userId).ok or not activity.grantExpeditionTicket(userId, id) then return "Unavailable" end
 		end
 		-- Apply age last so the milestone and rewards are vested before old age
 		-- can settle the ledger. The age event is itself replay-safe.
-		return lineage.advanceAge(userId, lifeId, id, event.years).ok
+		return if lineage.advanceAge(userId, lifeId, id, event.years).ok then "Applied" else "Unavailable"
 	end
 
 	return { life = life, apply = apply }

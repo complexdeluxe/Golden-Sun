@@ -65,7 +65,7 @@ Title.DEFAULT_SETTINGS = table.freeze({
 	menacingFx = true,
 	titleScroll = true,
 	titleSpin = false,
-	masterVolume = 80,
+	masterVolume = 50,
 	musicVolume = 70,
 	sfxVolume = 90,
 } :: Settings)

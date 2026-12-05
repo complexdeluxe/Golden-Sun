@@ -5,15 +5,12 @@
 -- locked and will be bought with Robux. An open slot is empty ("???") until
 -- a character is created in it.
 --
--- Session only for now: the server keeps one character per player and has no
--- slot contract yet, so slots, names, age, gender and bloodline reset when the
--- player rejoins. The appearance itself is still committed to the server
--- through the campaign's CommitAppearance. Swap this store for a server-backed
--- one when the contract lands; the screens only use the functions below.
+-- The server owns the slot directory in builds with character saves enabled.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
+local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 
 export type Gender = "Male" | "Female"
 -- The starting origin picked in the Creator (Part 1 Hamon or Part 3 Stand).
@@ -38,6 +35,7 @@ export type Character = {
 export type Slot = {
 	index: number,
 	locked: boolean,
+	characterId: string?,
 	character: Character?,
 }
 
@@ -52,6 +50,8 @@ SlotStore.NAME_MAX = CharacterName.MAX
 export type Store = {
 	list: (self: Store) -> { Slot },
 	get: (self: Store, index: number) -> Slot?,
+	refresh: (self: Store) -> (boolean, string?),
+	select: (self: Store, slot: Slot) -> (boolean, string?),
 	save: (self: Store, index: number, character: Character) -> (boolean, string?),
 	-- Stub for the Robux purchase. Returns false and a message until it exists.
 	unlock: (self: Store, index: number) -> (boolean, string?),
@@ -73,6 +73,32 @@ function SlotStore.new(): Store
 	end
 
 	local store = {} :: Store
+	local serverBacked = false
+	local function request(payload: { [string]: unknown }): any
+		local title = ReplicatedStorage.Shared:WaitForChild(Remote.Title.FolderName, 10)
+		local remote = if title then title:FindFirstChild(Remote.Title.CharacterSlots.name) else nil
+		if not remote or not remote:IsA("RemoteFunction") then return nil end
+		local ok, result = pcall(function() return remote:InvokeServer(payload) end)
+		return if ok and type(result) == "table" then result else nil
+	end
+
+	function store.refresh(_self: Store): (boolean, string?)
+		local reply = request({ kind = "List" })
+		if reply and reply.disabled then return true, nil end
+		if not reply or not reply.ok then return false, "Character saves unavailable. Try again." end
+		serverBacked = true
+		for _, entry in reply.slots do
+			slots[entry.index] = { index = entry.index, locked = entry.locked, characterId = entry.characterId, character = entry.identity }
+		end
+		return true, nil
+	end
+
+	function store.select(_self: Store, slot: Slot): (boolean, string?)
+		if not serverBacked then return true, nil end
+		local reply = request({ kind = "Select", index = slot.index, characterId = slot.characterId })
+		if reply and reply.ok then return true, nil end
+		return false, if reply then reply.message else "Couldn't open that character."
+	end
 
 	function store.list(_self: Store): { Slot }
 		return slots
@@ -90,6 +116,11 @@ function SlotStore.new(): Store
 		if slot.locked then
 			return false, "That slot is locked."
 		end
+		if serverBacked then
+			local reply = request({ kind = "Create", index = index, identity = character })
+			if not reply or not reply.ok then return false, if reply then reply.message else "Character save unavailable." end
+			slot.characterId = reply.characterId
+		end
 		slot.character = table.clone(character)
 		return true, nil
 	end
@@ -99,7 +130,11 @@ function SlotStore.new(): Store
 		if not slot or slot.character == nil then
 			return false
 		end
-		slot.character = nil
+		if serverBacked then
+			local reply = request({ kind = "Wipe", index = index, characterId = slot.characterId })
+			if not reply or not reply.ok then return false end
+		end
+		slot.character, slot.characterId = nil, nil
 		return true
 	end
 

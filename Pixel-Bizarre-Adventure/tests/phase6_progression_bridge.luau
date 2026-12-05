@@ -42,8 +42,8 @@ local failAck = false
 local adapter: Progression.Bridge = {
 	life = actual.life,
 	apply = function(userId, event)
-		local applied = actual.apply(userId, event)
-		return applied and not (failAck and event.nodeId == "Castle")
+		local outcome = actual.apply(userId, event)
+		return if failAck and outcome == "Applied" and event.nodeId == "Castle" then "Unavailable" else outcome
 	end,
 }
 local function makeCampaign()
@@ -176,6 +176,10 @@ for _ = 1, 7 do
 	local result = fight(STAND, standView, false)
 	standView = navigate(STAND, result, "ActMap")
 end
+local beforeCastle = session.submit(STAND, {
+	kind = "OpenPart", part = 1, sessionId = standView.sessionId, expectedRevision = standView.revision,
+})
+assert(not beforeCastle.ok and beforeCastle.code == "NodeLocked", "D3 must not unlock the next Act before the Castle")
 local loss, castle, wipeId = fight(STAND, standView, true)
 assert(castle == "Castle" and loss.scene.kind == "ActResults" and loss.scene.result.outcome == "Defeat")
 local hurt = lineage.GetLineageSnapshot(STAND)
@@ -204,4 +208,62 @@ assert(durable.snapshot.mastery[1].marks == 3 and durable.snapshot.heirlooms.unl
 standView = navigate(STAND, restored, "ActMap")
 assert(standView.scene.kind == "ActMap" and standView.scene.map.act == 2 and standView.scene.map.part == 1)
 
-print("Phase 6 progression bridge passed: five Acts, both routes, lineage and activity rewards, wipe, and restart replay")
+-- Simulate a stored result from the old D3 gate, with the Act 2 Castle's
+-- battle rewards already paid and its lineage event waiting for Act 1.
+local EARLY = 3
+seed(EARLY, "Part1_Hamon", false)
+local earlyLife = lineage.GetLineageSnapshot(EARLY)
+assert(earlyLife.ok)
+local legacy = rows[EARLY].campaign :: { [string]: unknown }
+local beforeCastleNodes = { F1 = true, F2 = true, F3 = true, F4 = true, F5 = true, F6 = true, F7 = true,
+	D1 = true, D2 = true, D3 = true }
+legacy.actOne = { clears = beforeCastleNodes, recruited = false }
+local secondActNodes = table.clone(beforeCastleNodes) :: { [string]: boolean }
+secondActNodes.Castle = true
+legacy.progression = {
+	lifeId = earlyLife.snapshot.lifeId, clears = { ["2"] = secondActNodes },
+	pending = { lifeId = earlyLife.snapshot.lifeId, battleId = "legacy-act-2-castle", act = 2, part = 2,
+		nodeId = "Castle", outcome = "Clear", years = 4, kitId = "hamon" },
+}
+local function savedProgress()
+	return assert(Progression.decode((rows[EARLY].campaign :: { [string]: unknown }).progression))
+end
+local rescued = campaign(EARLY)
+assert(savedProgress().pending == nil and savedProgress().deferredCastleClear ~= nil)
+assert(rescued.character.yen == 500)
+session.close(EARLY)
+session = makeCampaign()
+isSafeHub = session.isSafeHub
+rescued = campaign(EARLY)
+assert(savedProgress().deferredCastleClear ~= nil and rescued.character.yen == 500)
+local pendingLedger = lineage.GetLineageSnapshot(EARLY)
+assert(pendingLedger.ok and pendingLedger.snapshot.recoveryLedger.eligibleEchoes == 0)
+rescued = navigate(EARLY, rescued, "ActMap")
+assert(rescued.scene.kind == "ActMap" and rescued.scene.map.act == 1)
+local result, repaired = fight(EARLY, rescued, false)
+assert(repaired == "Castle" and savedProgress().deferredCastleClear == nil)
+local repairedLedger = lineage.GetLineageSnapshot(EARLY)
+assert(repairedLedger.ok and repairedLedger.snapshot.recoveryLedger.eligibleEchoes == 18)
+assert(repairedLedger.snapshot.age.currentAge == 26)
+rescued = navigate(EARLY, result, "ActMap")
+assert(rescued.scene.kind == "ActMap" and rescued.scene.map.act == 3)
+local afterRefresh = lineage.GetLineageSnapshot(EARLY)
+assert(afterRefresh.ok and afterRefresh.snapshot.age.currentAge == 26)
+
+local EARLY_WIPE = 4
+seed(EARLY_WIPE, "Part1_Hamon", false)
+local wipeLife = lineage.GetLineageSnapshot(EARLY_WIPE)
+assert(wipeLife.ok)
+local oldWipe = rows[EARLY_WIPE].campaign :: { [string]: unknown }
+oldWipe.actOne = { clears = table.clone(beforeCastleNodes), recruited = false }
+oldWipe.progression = {
+	lifeId = wipeLife.snapshot.lifeId, clears = {},
+	pending = { lifeId = wipeLife.snapshot.lifeId, battleId = "legacy-act-2-wipe", act = 2, part = 2,
+		nodeId = "Castle", outcome = "Defeat", years = 4 },
+}
+local wipeMap = navigate(EARLY_WIPE, campaign(EARLY_WIPE), "ActMap")
+assert(wipeMap.scene.kind == "ActMap" and wipeMap.scene.map.act == 1)
+local recoveredWipe = lineage.GetLineageSnapshot(EARLY_WIPE)
+assert(recoveredWipe.ok and recoveredWipe.snapshot.recoveryLedger.recoveriesRemaining == 5)
+
+print("Phase 6 progression bridge passed: five Acts, both routes, lineage and activity rewards, and legacy Castle recovery")

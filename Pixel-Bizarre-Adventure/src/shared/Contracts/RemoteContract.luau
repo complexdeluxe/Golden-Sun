@@ -106,6 +106,8 @@ export type CampaignActionRequest = {
 	| { read kind: "PurchaseOffer", read offerId: Hub.ShopOfferId, read quantity: number }
 	| { read kind: "SetGearSlot", read slot: Inventory.GearSlot, read entryId: Inventory.EntryId? }
 	| { read kind: "SetBeltSlot", read index: number, read entryId: Inventory.EntryId? }
+	| { read kind: "SaveLoadout", read loadout: unknown }
+	| { read kind: "AwakenStarterStand" }
 	| { read kind: "StartNode", read nodeId: Map.NodeId, read playOptionId: Map.PlayOptionId }
 	| { read kind: "RecruitCompanion", read offerId: string }
 	| { read kind: "SetParty", read companionIds: { string } }
@@ -240,6 +242,7 @@ return table.freeze({
 		GetSettings = remoteFunction("GetSettings"),
 		SaveSettings = remoteFunction("SaveSettings"),
 		CheckName = remoteFunction("CheckName"),
+		CharacterSlots = remoteFunction("CharacterSlots"),
 		ListServers = remoteFunction("ListServers"),
 		JoinServer = remoteFunction("JoinServer"),
 		QuickJoin = remoteFunction("QuickJoin"),

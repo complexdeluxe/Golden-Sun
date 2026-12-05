@@ -117,7 +117,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local stopPlace = WindowKit.label(info, "Place", 8, 22, 380, 12, "", MenuKit.TINY, Colors.Muted)
 	local stopFoe = WindowKit.label(info, "Foe", 8, 36, 380, 12, "", MenuKit.TINY, Colors.Text)
 	local stopReward = WindowKit.label(info, "Reward", 8, 52, 380, 12, "", MenuKit.TINY, Colors.Emerald)
-	local reasonLabel = WindowKit.label(info, "Reason", 200, 52, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
+	local reasonLabel = WindowKit.label(info, "Reason", 200, 36, 190, 12, "", MenuKit.TINY, Colors.Crimson, Enum.TextXAlignment.Right)
 	local startButton = WindowKit.button(info, "Start", WindowKit.WINDOW_W - 12 - 132, 10, 124, 52, "START", "Primary", MenuKit.TITLE)
 
 	-- Final-attempt confirmation, over the window.
@@ -132,8 +132,9 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local enterButton = WindowKit.button(confirmBox.frame, "Enter", 14, 100, 160, 26, "ENTER THE CASTLE", "Primary", MenuKit.SMALL)
 	local notYetButton = WindowKit.button(confirmBox.frame, "NotYet", 186, 100, 160, 26, "NOT YET", "Normal", MenuKit.SMALL)
 
-	type Stop = { holder: Frame, ring: Frame, art: Frame, press: TextButton, pulse: Tween? }
+	type Stop = { holder: Frame, ring: Frame, art: Frame, press: TextButton, pulse: Tween?, spin: Tween? }
 	local widgets: { [string]: Stop } = {}
+	local hoveredNode: string? = nil
 	local drawnKey = ""
 	local drawnPart = 0
 
@@ -278,13 +279,32 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			local size = if isFlag then FLAG else LANDMARK
 			local at = spot(view.part, node.id)
 			local holder = WindowKit.frame(stops, node.id, at.X - size // 2, at.Y - size // 2, size, size)
-			local ring = WindowKit.frame(holder, "Ring", -4, -4, size + 8, size + 8)
-			local ringStroke = Instance.new("UIStroke")
-			ringStroke.Color = Colors.GoldHi
-			ringStroke.Thickness = 2
-			ringStroke.Parent = ring
+			-- Spinning hand-drawn pixel circle highlight for hovered / selected stop.
+			local ringSize = size + 14
+			local ring = WindowKit.frame(holder, "Ring", size // 2, size // 2, ringSize, ringSize)
+			ring.AnchorPoint = Vector2.new(0.5, 0.5)
+			ring.ZIndex = 4
+			local radius = ringSize / 2 - 2
+			local dotCount = 12
+			for d = 0, dotCount - 1 do
+				local angle = (d / dotCount) * math.pi * 2
+				local dx = math.round(ringSize / 2 + math.cos(angle) * radius) - 2
+				local dy = math.round(ringSize / 2 + math.sin(angle) * radius) - 2
+				local dotSize = if d % 3 == 0 then 4 else 3
+				local dotColor = if d % 3 == 0 then Colors.GoldHi else Colors.Gold
+				local dot = WindowKit.frame(ring, `Dot{d}`, dx, dy, dotSize, dotSize, dotColor)
+				local dotStroke = Instance.new("UIStroke")
+				dotStroke.Color = Colors.Ink
+				dotStroke.Thickness = 1
+				dotStroke.Parent = dot
+			end
 			ring.Visible = false
-			local art = WindowKit.frame(holder, "Art", 0, 0, size, size)
+			local spin = TweenService:Create(ring, TweenInfo.new(3.2, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), { Rotation = 360 })
+			spin:Play()
+			local art = WindowKit.frame(holder, "Art", size // 2, size // 2, size, size)
+			art.AnchorPoint = Vector2.new(0.5, 0.5)
+			local artScale = Instance.new("UIScale")
+			artScale.Parent = art
 			local cleared = node.state == "Cleared"
 			local locked = node.state == "Locked"
 			local color = if cleared then Colors.Gold elseif locked then Color3.fromRGB(150, 128, 98) else style.color
@@ -307,22 +327,22 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 			local press = PixelUi.button(holder, "Press", -6, -6, size + 12, size + 12, "")
 			press.ZIndex = 5
-			local stop: Stop = { holder = holder, ring = ring, art = art, press = press, pulse = nil }
-			if node.state == "Available" then
-				local scale = Instance.new("UIScale")
-				scale.Parent = art
-				local pulse = TweenService:Create(scale, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.12 })
-				pulse:Play()
-				stop.pulse = pulse
-			end
+			local pulse = TweenService:Create(artScale, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Scale = 1.12 })
+			local stop: Stop = { holder = holder, ring = ring, art = art, press = press, pulse = pulse, spin = spin }
 			widgets[node.id] = stop
 			press.MouseEnter:Connect(function()
+				hoveredNode = node.id
+				ring.Visible = true
 				tip.Text = `{stopName(node.id)}  ·  {string.upper(node.label)}`
 				tip.Size = UDim2.fromOffset(math.max(120, #tip.Text * 7), 14)
 				tip.Position = UDim2.fromOffset(math.clamp(at.X - tip.Size.X.Offset // 2, 2, MAP_W - tip.Size.X.Offset - 2), math.max(2, at.Y - size // 2 - 18))
 				tip.Visible = true
 			end)
 			press.MouseLeave:Connect(function()
+				if hoveredNode == node.id then
+					hoveredNode = nil
+				end
+				ring.Visible = selectedNode == node.id
 				tip.Visible = false
 			end)
 			press.Activated:Connect(function()
@@ -361,7 +381,17 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local function renderInfo(view: MapTypes.ActMapView)
 		local node = nodeById(view, selectedNode)
 		for id, widget in widgets do
-			widget.ring.Visible = id == selectedNode
+			local isSel = id == selectedNode
+			widget.ring.Visible = isSel or id == hoveredNode
+			if widget.pulse then
+				if isSel then
+					widget.pulse:Play()
+				else
+					widget.pulse:Cancel()
+					local sc = widget.art:FindFirstChildOfClass("UIScale")
+					if sc then sc.Scale = 1 end
+				end
+			end
 		end
 		if not node then
 			stopTitle.Text = "PICK A STOP"
@@ -382,12 +412,18 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		stopPlace.TextColor3 = if node.state == "Cleared" then Colors.Emerald elseif node.state == "Locked" then Colors.Disabled else Colors.GoldHi
 		stopFoe.Text = if foe and node.state ~= "Locked" then `FOE: {string.upper(foe)}` else "FOE: ???"
 		local option = optionById(node, selectedOption)
+		local lootTag = if node.id == "Castle" then "LOOT: YEN · ACT MATS · BOSS SET / DISC CHANCE"
+			elseif string.sub(node.id, 1, 1) == "D" then "LOOT: YEN · GEAR DROP · COMPANION CHANCE"
+			else "LOOT: YEN · COMMON / UNCOMMON GEAR"
 		if option then
-			stopReward.Text = if option.levelsOnClear > 0 then `FIRST CLEAR: +{option.levelsOnClear} LEVEL AND YEN` else "YEN ONLY"
-			stopReward.TextColor3 = if option.levelsOnClear > 0 then Colors.Emerald else Colors.Muted
+			stopReward.Text = if option.levelsOnClear > 0
+				then `+{option.levelsOnClear} LV FIRST CLEAR  ·  {lootTag}`
+				else `REPLAY  ·  {lootTag}`
+			stopReward.TextColor3 = if option.levelsOnClear > 0 then Colors.Emerald else Colors.Gold
 			reasonLabel.Text = CampaignUi.reason(option.legality)
 		else
-			stopReward.Text = ""
+			stopReward.Text = lootTag
+			stopReward.TextColor3 = Colors.Muted
 			reasonLabel.Text = "Clear the stop before this one first."
 		end
 		local ready = option ~= nil and option.legality.canUse and not busy

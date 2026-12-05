@@ -16,7 +16,9 @@ local HeirReset = require("@game/ReplicatedStorage/Shared/Core/CampaignHeirReset
 -- Studio defaults to a server-local test profile. The published game uses DataStore.
 -- Existing Studio API-enabled test places can enable the isolated Studio store.
 local useStudioDataStore = game:GetService("ServerScriptService"):GetAttribute("UseTutorialDataStore") == true
-local saves = SaveService.new(useStudioDataStore)
+local useSlots = workspace:GetAttribute("PBA_SkipTitle") ~= true and
+	(game:GetService("RunService"):IsStudio() or game:GetService("ServerScriptService"):GetAttribute("EnableCharacterSlots") == true)
+local saves = SaveService.new(useStudioDataStore, useSlots)
 local checkHub: ((number) -> boolean)? = nil
 local options: Succession.Options = {
 	applyHeirReset = HeirReset.apply,
@@ -34,4 +36,4 @@ BattleService.bind(saves.tutorial, campaignAccess.recordOnboarding)
 Phase4Service.bind(saves.campaign)
 SuccessionService.bind(lineage, campaignAccess)
 ActivityService.bind(activity, campaignAccess)
-TitleService.bind(useStudioDataStore)
+TitleService.bind(useStudioDataStore, saves)

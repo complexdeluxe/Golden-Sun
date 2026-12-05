@@ -1,26 +1,16 @@
 --!strict
 
 local Combat = require("../Contracts/CombatTypes")
+local Catalog = require("./MoveCatalogData")
 
-export type Move = {
-	id: Combat.SandboxMoveId,
-	label: string,
-	tag: Combat.ScalingTag,
-	cost: number,
-	multiplier: number,
-	qte: "None" | "Standard" | "HighRiskThreeCheck",
-}
+local sandboxMoves: { Catalog.Move } = {}
+for _, move in Catalog.Moves do
+	if move.source == "Universal" or move.id == "HamonInterrupt" then table.insert(sandboxMoves, move) end
+end
+
+export type Move = Catalog.Move
 
 export type Item = { id: Combat.BeltItemId, label: string, stock: number, healFraction: number? }
-
-local moves: { Move } = {
-	{ id = "BasicStrike", label = "Basic Strike", tag = "AutoBest", cost = 0, multiplier = 1, qte = "None" },
-	{ id = "HeavyStrike", label = "Heavy Strike", tag = "Physical", cost = 3, multiplier = 1.50, qte = "Standard" },
-	{ id = "HighRiskHeavy", label = "High-Risk Heavy", tag = "Hybrid", cost = 3, multiplier = Combat.HighRiskHeavy.baseMultiplier, qte = "HighRiskThreeCheck" },
-	{ id = "Defend", label = "Defend", tag = "Physical", cost = 0, multiplier = 0, qte = "None" },
-	{ id = "HamonInterrupt", label = "Hamon Interrupt", tag = "Special", cost = 2, multiplier = 0.75, qte = "None" },
-	{ id = "Finisher", label = "Finisher", tag = "AutoBest", cost = 0, multiplier = 2, qte = "None" },
-}
 
 local items: { Item } = {
 	{ id = "MineralWater", label = "Mineral Water", stock = 2, healFraction = 0.25 },
@@ -35,7 +25,7 @@ local items: { Item } = {
 }
 
 return table.freeze({
-	Moves = moves,
+	Moves = table.freeze(sandboxMoves),
 	Items = items,
 	Choices = table.freeze({ "Left", "Center", "Right" } :: { Combat.QteInput }),
 })

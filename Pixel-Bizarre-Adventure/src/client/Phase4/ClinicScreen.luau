@@ -87,56 +87,113 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 	local penaltyLine = PixelUi.label(body, "Penalty", 2, 101, 98, 9, "", Colors.Hp)
 	local thresholdLine = PixelUi.label(body, "Threshold", 2, 110, 98, 9, "", Colors.TextDim)
 
-	-- Detail ------------------------------------------------------------------
+	-- Detail (split cleanly into BUY CYBERWARE and IMPLANT & AUGMENTS tabs) ---
 	local detail = PixelUi.frame(body, "Detail", DETAIL_X, 0, DETAIL_W, 162)
+	local buyTabBtn = CampaignUi.button(detail, "BuyTab", 0, 0, 102, 11, "BUY CYBERWARE")
+	local implantTabBtn = CampaignUi.button(detail, "ImplantTab", 106, 0, 106, 11, "IMPLANT & AUGMENTS")
 	local function line(name: string, y: number, color: Color3?, x: number?, w: number?): TextLabel
 		return PixelUi.label(detail, name, x or 0, y, w or DETAIL_W, 9, "", color or Colors.Text)
 	end
-	local title = PixelUi.label(detail, "Name", 0, 0, 120, 10, "", Palette.Gold)
-	local installedLine = line("Installed", 0, Colors.Active, 120, 92)
+	local title = PixelUi.label(detail, "Name", 0, 13, 120, 10, "", Palette.Gold)
+	local installedLine = line("Installed", 13, Colors.Active, 120, 92)
 	installedLine.TextXAlignment = Enum.TextXAlignment.Right
-	local routineLine = line("Routine", 10, Colors.TextDim)
+	local routineLine = line("Routine", 23, Colors.TextDim)
 
-	-- One header per column, over the offer text and routine columns below.
-	line("OfferHead", 20, Colors.TextDim, 0, 118).Text = "TIER  TOL   COST"
-	line("OfferRoutineHead", 20, Colors.TextDim, 118, 50).Text = "ROUTINE"
+	-- BUY tab: offers list
+	local buyGroup = PixelUi.frame(detail, "BuyGroup", 0, 33, DETAIL_W, 115)
+	PixelUi.label(buyGroup, "OfferHead", 0, 0, 118, 9, "TIER  TOL   COST", Colors.TextDim)
+	PixelUi.label(buyGroup, "OfferRoutineHead", 118, 0, 50, 9, "ROUTINE", Colors.TextDim)
 	type OfferRow = { text: TextLabel, routine: TextLabel, install: CampaignUi.Button }
 	local offerRows: { OfferRow } = {}
 	for i = 1, OFFER_ROWS do
-		local y = 29 + (i - 1) * 11
+		local y = 10 + (i - 1) * 12
 		offerRows[i] = {
-			text = line(`Offer{i}`, y, Colors.Text, 0, 118),
-			routine = line(`OfferRoutine{i}`, y, Colors.Active, 118, 50),
-			install = CampaignUi.button(detail, `Install{i}`, 168, y, 44, 10, "INSTALL"),
+			text = PixelUi.label(buyGroup, `Offer{i}`, 0, y, 118, 9, "", Colors.Text),
+			routine = PixelUi.label(buyGroup, `OfferRoutine{i}`, 118, y, 50, 9, "", Colors.Active),
+			install = CampaignUi.button(buyGroup, `Install{i}`, 168, y, 44, 10, "BUY / FIT"),
 		}
 	end
-	local removeButton = CampaignUi.button(detail, "Remove", 0, 85, 80, 12, "REMOVE")
-	local removeHint = line("RemoveHint", 86, Colors.TextDim, 84, 128)
 
-	local routineTitle = line("RoutineTitle", 100, Palette.Gold)
+	local selected: Site = Format.SITE_ORDER[1]
+	local confirmRemove: Site? = nil
+	local confirmReplace: { site: Site, tier: number }? = nil
+	local function selectSite(site: Site)
+		if shell.busy() or site == selected then
+			return
+		end
+		selected = site
+		confirmRemove = nil
+		confirmReplace = nil
+		shell.setStatus(nil)
+		shell.render()
+	end
+
+	-- IMPLANT tab: Bit Heroes-style body augment diagram + remove + active routines
+	local implantGroup = PixelUi.frame(detail, "ImplantGroup", 0, 33, DETAIL_W, 115)
+	implantGroup.Visible = false
+	-- Bit Heroes-inspired cyan lab-tank body augment diagram with wired slots.
+	local diagram = PixelUi.frame(implantGroup, "BodyDiagram", 0, 1, 110, 68, Color3.fromRGB(22, 40, 56))
+	local tankBg = PixelUi.frame(diagram, "Tank", 32, 3, 46, 62, Color3.fromRGB(46, 108, 126))
+	local _ = tankBg
+	PixelUi.frame(diagram, "Head", 50, 9, 10, 10, Color3.fromRGB(168, 224, 152))
+	PixelUi.frame(diagram, "Torso", 47, 20, 16, 22, Color3.fromRGB(134, 198, 122))
+	PixelUi.frame(diagram, "ArmL", 42, 21, 5, 16, Color3.fromRGB(118, 178, 108))
+	PixelUi.frame(diagram, "ArmR", 63, 21, 5, 16, Color3.fromRGB(118, 178, 108))
+	PixelUi.frame(diagram, "LegL", 48, 43, 6, 18, Color3.fromRGB(102, 162, 94))
+	PixelUi.frame(diagram, "LegR", 56, 43, 6, 18, Color3.fromRGB(102, 162, 94))
+	-- Connector wires from body to augment squares
+	PixelUi.frame(diagram, "Wire1", 34, 14, 16, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire2", 60, 14, 16, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire3", 34, 34, 13, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire4", 63, 34, 13, 1, Color3.new(1, 1, 1))
+	PixelUi.frame(diagram, "Wire5", 54, 42, 2, 8, Color3.new(1, 1, 1))
+	local slotSpots = {
+		{ 3, 6 },   -- Site 1 (Head/Optics)
+		{ 73, 6 },  -- Site 2 (Right Arm)
+		{ 3, 27 },  -- Site 3 (Left Arm)
+		{ 73, 27 }, -- Site 4 (Legs/Mobility)
+		{ 38, 49 }, -- Site 5 (Chest/Core)
+	}
+	for i, site in Format.SITE_ORDER do
+		local spot = slotSpots[i] or { 4, 4 }
+		local nodeBtn = CampaignUi.button(diagram, `Diag_{site}`, spot[1], spot[2], 34, 14, string.sub(string.upper(Format.site(site)), 1, 5))
+		nodeBtn.button.Activated:Connect(function()
+			selectSite(site)
+		end)
+	end
+	local removeButton = CampaignUi.button(implantGroup, "Remove", 112, 6, 98, 14, "REMOVE IMPLANT")
+	local removeHint = PixelUi.label(implantGroup, "RemoveHint", 112, 24, 98, 28, "", Colors.TextDim)
+	removeHint.TextWrapped = true
+	local routineTitle = PixelUi.label(implantGroup, "RoutineTitle", 0, 72, DETAIL_W, 9, "", Palette.Gold)
 	type Toggle = { id: Routine, button: CampaignUi.Button }
 	local toggles: { Toggle } = {}
 	for i, id in Format.ROUTINE_ORDER do
 		toggles[i] = {
 			id = id,
-			button = CampaignUi.button(detail, `Routine{i}`, (i - 1) * (ROUTINE_W + 0.5) // 1, 110, ROUTINE_W, 12, Format.routineShort(id)),
+			button = CampaignUi.button(implantGroup, `Routine{i}`, (i - 1) * (ROUTINE_W + 0.5) // 1, 82, ROUTINE_W, 12, Format.routineShort(id)),
 		}
 	end
-	local draftLine = line("Draft", 124, Colors.Text)
-	local saveButton = CampaignUi.button(detail, "SaveRoutines", 0, 134, 104, 13, "EQUIP ROUTINES")
-	local resetButton = CampaignUi.button(detail, "ResetRoutines", 108, 134, 104, 13, "UNDO CHANGES")
+	local draftLine = PixelUi.label(implantGroup, "Draft", 0, 96, DETAIL_W, 9, "", Colors.Text)
+	local saveButton = CampaignUi.button(implantGroup, "SaveRoutines", 0, 106, 104, 12, "EQUIP AUGMENTS")
+	local resetButton = CampaignUi.button(implantGroup, "ResetRoutines", 108, 106, 104, 12, "UNDO CHANGES")
+	local function setClinicTab(mode: "Buy" | "Implant")
+		buyGroup.Visible = mode == "Buy"
+		implantGroup.Visible = mode == "Implant"
+		buyTabBtn.setState(if mode == "Buy" then "Selected" else "Normal")
+		implantTabBtn.setState(if mode == "Implant" then "Selected" else "Normal")
+	end
+	buyTabBtn.button.Activated:Connect(function() setClinicTab("Buy") end)
+	implantTabBtn.button.Activated:Connect(function() setClinicTab("Implant") end)
+	setClinicTab("Buy")
 	local statusLine = line("Status", 150, Colors.TextDim)
 
-	-- Act 2 lock, drawn over the detail controls.
-	local lock = PixelUi.frame(detail, "Lock", 0, 20, DETAIL_W, 128, Palette.Backdrop)
-	lock.ZIndex = 2
-	PixelUi.label(lock, "Title", 0, 30, DETAIL_W, 10, "CLINIC LOCKED", Colors.Hp, Enum.TextXAlignment.Center)
-	local lockReason = PixelUi.label(lock, "Reason", 0, 42, DETAIL_W, 10, "", Colors.Text, Enum.TextXAlignment.Center)
-	PixelUi.label(lock, "Hint", 0, 54, DETAIL_W, 10, "IMPLANTS AND ROUTINES OPEN THEN.", Colors.TextDim, Enum.TextXAlignment.Center)
+	-- Act 2 lock, covering the entire detail pane so zero buttons peek out below.
+	local lock = PixelUi.frame(detail, "Lock", 0, 12, DETAIL_W, 150, Palette.Backdrop)
+	lock.ZIndex = 4
+	PixelUi.label(lock, "Title", 0, 38, DETAIL_W, 10, "CLINIC LOCKED", Colors.Hp, Enum.TextXAlignment.Center)
+	local lockReason = PixelUi.label(lock, "Reason", 0, 52, DETAIL_W, 10, "", Colors.Text, Enum.TextXAlignment.Center)
+	PixelUi.label(lock, "Hint", 0, 66, DETAIL_W, 10, "IMPLANTS AND ROUTINES OPEN THEN.", Colors.TextDim, Enum.TextXAlignment.Center)
 
-	local selected: Site = Format.SITE_ORDER[1]
-	local confirmRemove: Site? = nil
-	local confirmReplace: { site: Site, tier: number }? = nil
 	-- The routines the player is choosing, before EQUIP ROUTINES. Reset when the
 	-- server's list changes.
 	local draft: { Routine } = {}
@@ -297,14 +354,7 @@ function ClinicScreen.open(parent: Instance, deps: StationShell.Deps): Clinic
 
 	for i, row in rows do
 		row.press.Activated:Connect(function()
-			local site = Format.SITE_ORDER[i]
-			if shell.busy() or site == selected then
-				return
-			end
-			selected = site
-			clearConfirm()
-			shell.setStatus(nil)
-			shell.render()
+			selectSite(Format.SITE_ORDER[i])
 		end)
 	end
 

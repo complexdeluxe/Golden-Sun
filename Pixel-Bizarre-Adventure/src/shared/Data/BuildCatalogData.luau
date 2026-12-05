@@ -179,7 +179,7 @@ local stands: { Stand } = {
 	stand("chariot_requiem", 5, "Chariot Requiem", "D3 Boss / Requiem Story", false, "E", "E", "E", "A", "A"),
 	stand("moody_blues", 5, "Moody Blues", "Bulk-Up Arrow / Support", true, "C", "C", "C", "A", "C"),
 	stand("white_album", 5, "White Album", "Bulk-Up D2 Boss / Tank", true, "A", "C", "E", "A", "E"),
-	stand("oasis", 5, "Oasis", "Bulk-Up F6 / Grounded Boss", true, "A", "A", "E", "A", "C"),
+	stand("oasis", 5, "Oasis", "Bulk-Up F7 / Grounded Boss", true, "A", "A", "E", "A", "C"),
 	stand("the_grateful_dead", 5, "The Grateful Dead", "Bulk-Up F4 Linked Boss", true, "B", "E", "E", "A", "C"),
 	stand("beach_boy", 5, "Beach Boy", "Bulk-Up F4 Linked Boss", true, "C", "B", "C", "A", "A"),
 	stand("green_day", 5, "Green Day", "Bulk-Up F7 Boss", true, "A", "C", "E", "A", "E"),

@@ -40,7 +40,8 @@ local routes: { [Save.Origin]: Route } = {
 				{ id = "jail_thug", spriteKey = "JailThugIdle", label = "Stand-Awakened Jail Thug", jabLabel = "Stand Jab", heavyLabel = "Cell Rush" },
 			},
 			F2 = {
-				{ id = "kakyoin", spriteKey = "KakyoinIdle", label = "Kakyoin", jabLabel = "Emerald Splash", heavyLabel = "Barrier Snare",
+				{ id = "kakyoin", spriteKey = "KakyoinIdle", label = "Kakyoin", jabLabel = "Emerald Splash", jabVfxKey = "EmeraldSplash",
+					heavyLabel = "Barrier Snare",
 					hp = 52, jabPower = 8, heavyPower = 14, heavyStatus = "Stun" },
 			},
 			D1 = {

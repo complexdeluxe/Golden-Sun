@@ -22,6 +22,7 @@ export type ActorState = {
 	team: Team,
 	-- Which manifest sprite the client draws for this actor. Nil means use a local placeholder.
 	spriteKey: AssetManifest.AssetKey?,
+	standSpriteKey: AssetManifest.AssetKey?,
 	-- Optional tier for enemies: Normal (default), Miniboss (Dungeons), Boss (Castles).
 	enemyTier: EnemyTier?,
 	-- When true, the client renders the fighter as a hidden dark silhouette.
@@ -101,10 +102,11 @@ export type QteSubmissionInput = QteInput | "Confirm"
 export type TacticMode = "Aggressive" | "Defensive" | "Support"
 export type PrimarySlot = "Primary" | "BonusPrimary"
 export type SandboxMoveId = "BasicStrike" | "HeavyStrike" | "HighRiskHeavy" | "Defend" | "HamonInterrupt" | "Finisher"
+	| "hamon_ripple_strike" | "hamon_zoom_punch" | "chariot_rapier_jab" | "chariot_reaper_pierce" | "chariot_lightspeed_jabs" | "chariot_nothing_is_faster"
 export type BeltItemId =
 	"MineralWater" | "CapreseSalad" | "MedKit" | "CoffeeGum" | "BloodVial"
 	| "UVFlash" | "SmellingSalts" | "SmokePellet" | "PassioneEspresso" | "SpikedWhetstone"
-export type StatusId = "Bleed" | "Burn" | "Slow" | "FogWound" | "AgeDown" | "CoinBomb" | "Stun" | "Exposed" | "Fade"
+export type StatusId = "Bleed" | "Burn" | "Slow" | "FogWound" | "AgeDown" | "CoinBomb" | "Stun" | "Exposed" | "Fade" | "AntiRegen"
 
 export type StatusView = {
 	id: StatusId,
@@ -144,6 +146,7 @@ export type TargetOdds = {
 }
 
 export type PrimaryOption = {
+	isBasic: boolean?,
 	moveId: SandboxMoveId,
 	label: string,
 	scalingTag: ScalingTag,
@@ -246,6 +249,9 @@ export type QtePrompt =
 		nextCheckIndex: QteCheckIndex?,
 	}
 
+export type BattleVfxKey = "EmeraldSplash" | "HamonSpark" | "HamonZoomArc" | "ChariotThrust" | "ChariotBarrage"
+export type BattleClipKey = "basic" | "skill" | "heavy" | "finisher" | "guard"
+
 export type SandboxLogEvent = {
 	turn: number,
 	kind: "Action" | "Damage" | "Guard" | "Defeated" | "Outcome" | "Dodged" | "FailedQTE_0of3"
@@ -255,6 +261,8 @@ export type SandboxLogEvent = {
 	moveId: string?,
 	intentId: string?,
 	amount: number?,
+	vfxKey: BattleVfxKey?,
+	clipKey: BattleClipKey?,
 	qteGrade: QteGrade?,
 	resolveDelta: number?,
 	message: string,

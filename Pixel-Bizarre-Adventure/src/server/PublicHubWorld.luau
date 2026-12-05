@@ -1,8 +1,11 @@
 --!strict
 
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local Layout = require("@game/ReplicatedStorage/Shared/Data/PublicHubLayout")
+local Appearance = require("@game/ReplicatedStorage/Shared/Contracts/CharacterAppearanceTypes")
 
+local PLAYER_GROUP = "PBA_Players"
 local SCALE = Layout.StudsPerPixel
 local JUMPING = Enum.HumanoidStateType.Jumping
 local STAGING = CFrame.new(Layout.WorldX + 250, Layout.WorldY + 4, Layout.WorldZ)
@@ -27,7 +30,12 @@ end
 
 -- The town is drawn on the client (MoriohHubScene); this world only carries
 -- movement. Buildings open from clicks, so the station remote is not fired here.
-local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
+local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean,
+	appearanceFor: (number) -> Appearance.Appearance?)
+	if not PhysicsService:IsCollisionGroupRegistered(PLAYER_GROUP) then
+		PhysicsService:RegisterCollisionGroup(PLAYER_GROUP)
+	end
+	PhysicsService:CollisionGroupSetCollidable(PLAYER_GROUP, PLAYER_GROUP, false)
 	local world = Instance.new("Folder")
 	world.Name = "PublicHub"
 	local turf = Color3.fromRGB(108, 136, 94)
@@ -105,9 +113,20 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
 	end
 
 	local characterConnections: { [Player]: { RBXScriptConnection } } = {}
+	local partConnections: { [Player]: RBXScriptConnection } = {}
+	local function trackCollisionParts(player: Player, character: Model)
+		local previous = partConnections[player]
+		if previous then previous:Disconnect() end
+		local function setGroup(instance: Instance)
+			if instance:IsA("BasePart") then instance.CollisionGroup = PLAYER_GROUP end
+		end
+		partConnections[player] = character.DescendantAdded:Connect(setGroup)
+		for _, part in character:GetDescendants() do setGroup(part) end
+	end
 	local function watch(player: Player)
 		if characterConnections[player] then return end
 		player.RespawnLocation = waitingSpawn
+		if player.Character then trackCollisionParts(player, player.Character) end
 		local function placeAfterSpawn(character: Model)
 			local atHub = presence[player]
 			if atHub == nil or player.Character ~= character then return end
@@ -119,6 +138,7 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
 		end
 		characterConnections[player] = {
 			player.CharacterAdded:Connect(function(character)
+				trackCollisionParts(player, character)
 				task.defer(placeAfterSpawn, character)
 			end),
 			player.CharacterAppearanceLoaded:Connect(placeAfterSpawn),
@@ -128,6 +148,9 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
 	for _, player in Players:GetPlayers() do watch(player) end
 	Players.PlayerRemoving:Connect(function(player)
 		presence[player] = nil
+		local parts = partConnections[player]
+		if parts then parts:Disconnect() end
+		partConnections[player] = nil
 		for _, connection in characterConnections[player] or {} do connection:Disconnect() end
 		characterConnections[player] = nil
 	end)
@@ -135,6 +158,9 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean)
 	local function sync(player: Player)
 		if player.Parent ~= Players then return end
 		local atHub = isSafeHub(player.UserId)
+		local look = if atHub then appearanceFor(player.UserId) else nil
+		local encoded = if look then look.skinToneId .. "/" .. look.hairStyleId .. "/" .. (look.hairColorHex or "") else nil
+		if player:GetAttribute("PBA_HubLook") ~= encoded then player:SetAttribute("PBA_HubLook", encoded) end
 		local character = player.Character
 		if presence[player] == atHub and (not atHub or not character or isInTown(character)) then return end
 		presence[player] = atHub

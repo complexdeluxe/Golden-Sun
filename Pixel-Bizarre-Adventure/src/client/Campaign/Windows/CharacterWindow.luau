@@ -17,12 +17,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local InventoryTypes = require(ReplicatedStorage.Shared.Contracts.InventoryTypes)
+local LoadoutTypes = require(ReplicatedStorage.Shared.Contracts.LoadoutTypes)
 local CampaignParts = require(ReplicatedStorage.Shared.Data.CampaignPartsData)
 local Encounter = require(ReplicatedStorage.Shared.Data.BlackSabbathEncounter)
+local MoveCatalog = require(ReplicatedStorage.Shared.Data.MoveCatalogData)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local OriginSelect = require(script.Parent.Parent.Parent.Battle.OriginSelect)
 local Screen = require(script.Parent.Parent.Screen)
 local WindowKit = require(script.Parent.WindowKit)
+local LevelFrame = require(script.Parent.LevelFrame)
 local PartArt = require(script.Parent.PartArt)
 
 type Snapshot = HubTypes.CampaignSnapshot
@@ -117,10 +120,22 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		return if view then view.age.currentAge else nil
 	end
 
+	-- Player-chosen cosmetic backdrop stage asset key (nil = auto follow current Part).
+	local customBackdropAsset: string? = nil
+	local function activeBackdrop(current: Snapshot): string?
+		if customBackdropAsset then
+			return customBackdropAsset
+		end
+		local part = current.focusPart or 1
+		local stage = PartArt.backdrop(part, partCleared(current, part))
+		return stage
+	end
+
 	-- A small hero card shared by Stats, Skills and Build (left column).
 	type Card = { portrait: WindowKit.Portrait, name: TextLabel, line: TextLabel, note: TextLabel }
 	local function heroCard(parent: Frame, note: string): Card
 		local portrait = WindowKit.portrait(parent, "Hero", 8, 4, 168, 140)
+		portrait.setScrolling(true)
 		local name = WindowKit.label(parent, "Name", 8, 150, 168, 14, "", MenuKit.SMALL, Colors.GoldHi)
 		local line = WindowKit.label(parent, "Line", 8, 166, 168, 12, "", MenuKit.TINY, Colors.Text)
 		local text = WindowKit.paragraph(parent, "Note", 8, 184, 168, 60, note)
@@ -128,8 +143,7 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	end
 	local cards: { Card } = {}
 	local function drawCards(current: Snapshot)
-		local part = current.focusPart or 1
-		local stage = PartArt.backdrop(part, partCleared(current, part))
+		local stage = activeBackdrop(current)
 		local origin = current.character.origin
 		for _, card in cards do
 			card.portrait.setStage(stage)
@@ -150,14 +164,78 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	}
 	for slot, spot in gearSpots do
 		gearTiles[slot] = WindowKit.tile(bag, `Gear{slot}`, spot.X, spot.Y, TILE, SLOT_NAMES[slot])
+		-- Small [C] cosmetic button at the bottom-center of each gear slot.
+		local cBtn = WindowKit.button(bag, `Cosmetic{slot}`, spot.X + (TILE - 16) // 2, spot.Y + TILE - 7, 16, 13, "C", "Gold", MenuKit.TINY)
+		cBtn.frame.ZIndex = 6
+		cBtn.button.Activated:Connect(function()
+			actions.toast(`{SLOT_NAMES[slot]} cosmetics: equip visual overrides here!`)
+		end)
 	end
 	local bagPortrait = WindowKit.portrait(bag, "Portrait", 86, 8, 144, 144)
+	bagPortrait.setScrolling(true)
+	local bagPlayerDrawn = false
+	-- Small [C] cosmetic backdrop button right under the player portrait.
+	local bgCosmeticBtn = WindowKit.button(bag, "CosmeticBg", 86 + (144 - 18) // 2, 8 + 144 - 7, 18, 13, "C", "Gold", MenuKit.TINY)
+	bgCosmeticBtn.frame.ZIndex = 6
+	local bgPicker = WindowKit.inset(bag, "BgPicker", 68, 12, 180, 140, Colors.PanelDark, Colors.Gold)
+	bgPicker.ZIndex = 12
+	bgPicker.Visible = false
+	WindowKit.label(bgPicker, "Title", 6, 4, 144, 12, "UNLOCKED BACKDROPS", MenuKit.TINY, Colors.GoldHi)
+	local bgClose = WindowKit.button(bgPicker, "Close", 156, 2, 20, 14, "X", "Normal", MenuKit.TINY)
+	bgClose.frame.ZIndex = 13
+	bgClose.button.Activated:Connect(function() bgPicker.Visible = false end)
+	local bgScroll, setBgHeight = WindowKit.scroller(bgPicker, "List", 4, 18, 172, 118)
+	bgScroll.ZIndex = 13
+	local function rebuildBgList(current: Snapshot)
+		for _, child in bgScroll:GetChildren() do
+			if child:IsA("GuiObject") then child:Destroy() end
+		end
+		local y = 2
+		-- Auto option
+		local autoBtn = WindowKit.button(bgScroll, "BgAuto", 2, y, 160, 18, "AUTO (CURRENT PART)", if customBackdropAsset == nil then "Gold" else "Normal", MenuKit.TINY)
+		autoBtn.frame.ZIndex = 14
+		autoBtn.button.Activated:Connect(function()
+			customBackdropAsset = nil
+			bgPicker.Visible = false
+			actions.toast("Backdrop set to Auto.")
+			rerender()
+		end)
+		y += 21
+		-- List unlocked / cleared stages by Part & Node location name (never locked Parts!)
+		for _, partView in current.parts or {} do
+			if partView.state == "Locked" then continue end
+			local pData = PartArt.data(partView.part)
+			local maxIdx = math.max(1, math.min(#pData.nodes, partView.clearedNodes + 1))
+			for idx = 1, maxIdx do
+				local node = pData.nodes[idx]
+				local stageAsset = WindowKit.asset(node.stageAssetKey) or WindowKit.asset(PartArt.style(partView.part).stageKey)
+				if not stageAsset then continue end
+				local label = `P{partView.part} {node.id} · {string.upper(node.location)}`
+				local btn = WindowKit.button(bgScroll, `Bg_{partView.part}_{node.id}`, 2, y, 160, 18, label, if customBackdropAsset == stageAsset then "Gold" else "Normal", MenuKit.TINY)
+				btn.frame.ZIndex = 14
+				btn.button.TextXAlignment = Enum.TextXAlignment.Left
+				btn.button.TextTruncate = Enum.TextTruncate.AtEnd
+				btn.button.Activated:Connect(function()
+					customBackdropAsset = stageAsset
+					bgPicker.Visible = false
+					actions.toast(`Backdrop: {label}`)
+					rerender()
+				end)
+				y += 21
+			end
+		end
+		setBgHeight(y + 4)
+	end
+	bgCosmeticBtn.button.Activated:Connect(function()
+		bgPicker.Visible = not bgPicker.Visible
+		if bgPicker.Visible and snapshot then
+			rebuildBgList(snapshot)
+		end
+	end)
 	local bagLevel = WindowKit.label(bagPortrait.frame, "Level", 6, 4, 132, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 	bagLevel.ZIndex = 3
 	local bagStats = WindowKit.label(bagPortrait.frame, "Stats", 4, 124, 136, 14, "", MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Center)
 	bagStats.ZIndex = 3
-	local bagPlace = WindowKit.label(bagPortrait.frame, "Place", 4, 110, 136, 12, "", MenuKit.TINY, Colors.Muted, Enum.TextXAlignment.Center)
-	bagPlace.ZIndex = 3
 	local bagName = WindowKit.label(bag, "Name", 14, 158, 288, 14, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
 	WindowKit.label(bag, "BeltTitle", 14, 176, 60, 12, "BELT", MenuKit.TINY, Colors.Gold)
 	local beltTiles: { WindowKit.Tile } = {}
@@ -258,12 +336,20 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		return { label = "TO BELT", fields = nil, reason = "Belt is full. Pick a belt slot to swap." }
 	end
 
+	-- Tiered pixel-art Level Frame around the Bag/Character portrait (Lv 1 borderless -> Lv 100 Joestar Star).
+	local function applyLevelBorder(frame: Frame, lv: number)
+		LevelFrame.apply(frame, lv, 5)
+	end
+
 	local function renderBag(current: Snapshot)
 		local inventory = hubInventory()
-		local part = current.focusPart or 1
-		local stage, place = PartArt.backdrop(part, partCleared(current, part))
+		local stage = activeBackdrop(current)
 		bagPortrait.setStage(stage)
-		bagPlace.Text = string.upper(place)
+		applyLevelBorder(bagPortrait.frame, current.character.level)
+		if not bagPlayerDrawn then
+			bagPlayerDrawn = true
+			bagPortrait.setPlayer(current.character.appearance, current.character.appearanceSprites)
+		end
 		bagLevel.Text = `LEVEL {current.character.level}` .. (if age() then `   AGE {age()}` else "")
 		bagName.Text = displayName()
 		local stats = current.stats
@@ -525,37 +611,99 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 
 	-- SKILLS -------------------------------------------------------------------
 	local skillsPage = pages.Skills
-	table.insert(cards, heroCard(skillsPage, "Every fighter starts with these moves. Stands and techniques add more."))
+	table.insert(cards, heroCard(skillsPage, "Choose moves for the next fight. Keep a basic attack. Defend is always available."))
 	local skillList = WindowKit.inset(skillsPage, "List", 184, 2, 170, 254, Colors.Row, Colors.RowEdge)
 	local skillDetail = WindowKit.inset(skillsPage, "Detail", 360, 2, 176, 254, Colors.Row, Colors.RowEdge)
 	local skillName = WindowKit.label(skillDetail, "Name", 8, 6, 160, 14, "", MenuKit.SMALL, Colors.GoldHi)
 	local skillKind = WindowKit.label(skillDetail, "Kind", 8, 22, 160, 10, "", MenuKit.TINY, Colors.Muted)
 	local skillCost = WindowKit.label(skillDetail, "Cost", 8, 38, 160, 12, "", MenuKit.TINY, Colors.Text)
 	local skillPower = WindowKit.label(skillDetail, "Power", 8, 52, 160, 12, "", MenuKit.TINY, Colors.Text)
-	local skillText = WindowKit.paragraph(skillDetail, "Text", 8, 72, 160, 120, "", MenuKit.TINY, Colors.Text)
-	local chosenSkill = 1
+	local skillText = WindowKit.paragraph(skillDetail, "Text", 8, 72, 160, 106, "", MenuKit.TINY, Colors.Text)
+	local skillStatus = WindowKit.label(skillDetail, "Status", 8, 184, 160, 16, "", MenuKit.SMALL, Colors.Gold)
+	local skillToggle = WindowKit.button(skillDetail, "ToggleMove", 8, 211, 160, 26, "EQUIP", "Normal", MenuKit.SMALL)
+	local chosenSkill: CombatTypes.SandboxMoveId = "BasicStrike"
+	local moveScroll, setMoveHeight = WindowKit.scroller(skillList, "Moves", 2, 2, 166, 195)
 	type SkillRow = { button: WindowKit.Button }
-	local skillRows: { SkillRow } = {}
-	for i, move in Encounter.Moves do
-		local button = WindowKit.button(skillList, move.id, 6, 6 + (i - 1) * 26, 158, 22, string.upper(move.label), "Normal", MenuKit.TINY)
-		skillRows[i] = { button = button }
+	local skillRows: { [CombatTypes.SandboxMoveId]: SkillRow } = {}
+	for _, move in MoveCatalog.Moves do
+		local button = WindowKit.button(moveScroll, move.id, 4, 0, 154, 22, string.upper(move.label), "Normal", MenuKit.TINY)
+		skillRows[move.id] = { button = button }
 		button.button.Activated:Connect(function()
-			chosenSkill = i
+			chosenSkill = move.id
 			rerender()
 		end)
 	end
-	WindowKit.paragraph(skillList, "More", 6, 6 + #Encounter.Moves * 26 + 6, 158, 60, "MORE SKILL SLOTS OPEN WITH STANDS, TECHNIQUES AND RACES.", MenuKit.TINY, Colors.Disabled)
-	local function renderSkills()
-		for i, row in skillRows do
-			row.button.setStyle(if i == chosenSkill then "Gold" else "Normal")
+	local slotsUsed = WindowKit.label(skillList, "SlotsUsed", 6, 200, 158, 16, "", MenuKit.TINY, Colors.Muted)
+	local awaken = WindowKit.button(skillList, "AwakenStand", 6, 222, 158, 24, "AWAKEN STARTER STAND", "Gold", MenuKit.TINY)
+	awaken.button.Activated:Connect(function() submit({ kind = "AwakenStarterStand" }) end)
+	local function equipped(loadout: LoadoutTypes.View, id: CombatTypes.SandboxMoveId): boolean
+		return id == "Defend" or id == loadout.equipped.finisherMoveId or table.find(loadout.equipped.slotMoveIds, id) ~= nil
+	end
+	local function available(loadout: LoadoutTypes.View, id: CombatTypes.SandboxMoveId): boolean
+		for _, entry in loadout.available do
+			if entry.id == id then return true end
 		end
-		local move = Encounter.Moves[chosenSkill]
-		local text = SKILL_TEXT[move.id] or { kind = "MOVE", detail = "" }
+		return false
+	end
+	skillToggle.button.Activated:Connect(function()
+		local loadout = if snapshot then snapshot.loadout else nil
+		local id = chosenSkill
+		if busy or not loadout or id == "Defend" or not available(loadout, id) then return end
+		local nextSlots = table.clone(loadout.equipped.slotMoveIds)
+		local finisher = loadout.equipped.finisherMoveId
+		if MoveCatalog.ById[id].trait == "Finisher" then
+			finisher = if finisher == id then nil else id
+		elseif MoveCatalog.isBasic(id) then
+			for index, other in nextSlots do
+				if MoveCatalog.isBasic(other) then nextSlots[index] = id; break end
+			end
+		else
+			local index = table.find(nextSlots, id)
+			if index then
+				table.remove(nextSlots, index)
+			elseif #nextSlots >= loadout.slotLimit then
+				toast("Unequip a move to make room.")
+				return
+			else
+				nextSlots[#nextSlots + 1] = id
+			end
+		end
+		submit({ kind = "SaveLoadout", loadout = { slotMoveIds = nextSlots, finisherMoveId = finisher } })
+	end)
+	local function renderSkills(current: Snapshot)
+		local loadout = current.loadout
+		local displayed = 0
+		if loadout and chosenSkill ~= "Defend" and not available(loadout, chosenSkill) then chosenSkill = "BasicStrike" end
+		for _, move in MoveCatalog.Moves do
+			local row = skillRows[move.id]
+			local show = if loadout then (move.id == "Defend" or available(loadout, move.id))
+				else table.find(Encounter.Moves, move) ~= nil
+			row.button.frame.Visible = show
+			if not show then continue end
+			row.button.frame.Position = UDim2.fromOffset(4, 4 + displayed * 26)
+			displayed += 1
+			row.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
+			row.button.setText((if loadout and equipped(loadout, move.id) then "✓ " else "") .. string.upper(move.label))
+		end
+		setMoveHeight(displayed * 26 + 4)
+		awaken.frame.Visible = loadout ~= nil and loadout.starterStandReady == true
+		awaken.setEnabled(not busy)
+		local move = MoveCatalog.ById[chosenSkill]
+		local text = SKILL_TEXT[move.id] or { kind = if move.trait == "Finisher" then "FINISHER" else "MOVE", detail = "" }
 		skillName.Text = string.upper(move.label)
 		skillKind.Text = `{text.kind}  ·  SCALES WITH {string.upper(move.tag)}`
 		skillCost.Text = if move.cost > 0 then `COST: {move.cost} STAMINA` else "COST: FREE"
 		skillPower.Text = if move.multiplier > 0 then `POWER: {move.multiplier}x` else "POWER: -"
-		skillText.Text = text.detail
+		skillText.Text = move.description or text.detail
+		slotsUsed.Text = if loadout then `{#loadout.equipped.slotMoveIds} / {loadout.slotLimit} MOVE SLOTS` else ""
+		local always = move.id == "Defend"
+		local allowed = loadout ~= nil and available(loadout, move.id)
+		local active = loadout ~= nil and equipped(loadout, move.id)
+		skillStatus.Text = if not loadout then "" elseif always then "ALWAYS AVAILABLE" elseif not allowed then "LOCKED"
+			elseif active then "EQUIPPED" else "AVAILABLE"
+		skillToggle.frame.Visible = not always and allowed and not (active and MoveCatalog.isBasic(move.id))
+		skillToggle.setText(if MoveCatalog.isBasic(move.id) then "SET BASIC" elseif active then "UNEQUIP" else "EQUIP")
+		skillToggle.setEnabled(not busy and allowed and not always)
 	end
 
 	-- BUILD --------------------------------------------------------------------
@@ -762,7 +910,7 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		elseif tab == "Stats" then
 			renderStats(current)
 		elseif tab == "Skills" then
-			renderSkills()
+			renderSkills(current)
 		elseif tab == "Build" then
 			renderBuild(current)
 		else

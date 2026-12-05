@@ -121,12 +121,17 @@ export type AssetKey =
 	| "KakyoinIdle"
 	| "AvdolIdle"
 	| "HierophantGreenSheet"
+	| "EmeraldSplashEffect"
 	| "MagiciansRedSheet"
 	| "SilverChariotSheet"
 	| "StarPlatinumSheet"
 	| "TheWorldSheet"
 	| "EmperorSheet"
 	| "AnubisSheet"
+	| "StationBazaarLuxury"
+	| "StationExpeditionBoard"
+	| "StationBlacksmith"
+	| "StationCatacombs"
 
 -- Asset 0 is an unset placeholder. Render a local fallback for it.
 local assets: { [AssetKey]: AssetId } = {
@@ -247,12 +252,17 @@ local assets: { [AssetKey]: AssetId } = {
 	KakyoinIdle = "rbxassetid://111276683171946", -- [CHARACTER 96x96] Part 3 F2 Kakyoin battle idle (MUGEN v7 Row 88)
 	AvdolIdle = "rbxassetid://118601613443071", -- [CHARACTER 96x96] Part 3 D1 Wave 2 & Companion: Avdol battle idle (MUGEN v7 Row 88)
 	HierophantGreenSheet = "rbxassetid://95098649469348", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
+	EmeraldSplashEffect = "rbxassetid://0", -- [VFX 32x32] Standalone projectile cell, centered on a transparent canvas.
 	MagiciansRedSheet = "rbxassetid://106283174462346", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	SilverChariotSheet = "rbxassetid://123698784998359", -- [STAND_SHEET 864x96] Grounded 9-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	StarPlatinumSheet = "rbxassetid://126116770985426", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	TheWorldSheet = "rbxassetid://73191403027477", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmperorSheet = "rbxassetid://104152246077452", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	AnubisSheet = "rbxassetid://138418549971432", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
+	StationBazaarLuxury = "rbxthumb://type=Asset&id=103538250244974&w=768&h=432", -- [STATION] Bazaar Luxury Boutique backdrop (decal 103538250244974)
+	StationExpeditionBoard = "rbxthumb://type=Asset&id=78525820061978&w=768&h=432", -- [STATION] Expedition Board backdrop (decal 78525820061978)
+	StationBlacksmith = "rbxthumb://type=Asset&id=102985889516505&w=768&h=432", -- [STATION] Blacksmith Forge backdrop (decal 102985889516505)
+	StationCatacombs = "rbxthumb://type=Asset&id=137124691594120&w=768&h=432", -- [STATION] Catacombs Subway backdrop (decal 137124691594120)
 }
 
 return table.freeze(assets)

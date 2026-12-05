@@ -18,6 +18,7 @@ local RemoteContract = require(ReplicatedStorage.Shared.Contracts.RemoteContract
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
 local CombatHudV2 = require(script.Parent.Parent.Battle.CombatHudV2)
+local BattleStatsStore = require(script.Parent.Parent.Battle.BattleStatsStore)
 local ActBattleConnection = require(script.Parent.ActBattleConnection)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
 
@@ -98,6 +99,7 @@ function ActBattle.open(
 			return
 		end
 		snapshot = incoming
+		BattleStatsStore.capture(incoming.encounterId, incoming, incoming.outcome ~= "InProgress")
 		view:render(incoming :: any)
 		if terminal(incoming) and not endedAt then
 			endedAt = os.clock()

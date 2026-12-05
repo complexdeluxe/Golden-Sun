@@ -9,14 +9,17 @@ export type Event = {
 	lifeId: string, battleId: string, act: number, part: number, nodeId: Map.NodeId,
 	outcome: "Clear" | "Defeat", kitId: string?, years: number,
 }
+export type ApplyResult = "Applied" | "OutOfOrder" | "Unavailable"
 export type Bridge = {
 	life: (number, boolean?) -> Life?,
-	apply: (number, Event) -> boolean,
+	apply: (number, Event) -> ApplyResult,
 }
 export type Saved = {
 	lifeId: string?,
 	clears: { [string]: { [Map.NodeId]: boolean } },
 	pending: Event?,
+	-- A Castle cleared under the old Dungeon 3 gate waits for its prerequisites.
+	deferredCastleClear: Event?,
 	-- Present until the heir starts an encounter. Rank 0 means no bonus has been paid.
 	starterPurseRank: number?,
 	-- The route position (Act) of the last encounter started. Breaks ties for the Bag backdrop.
@@ -45,9 +48,12 @@ function Progression.decode(value: unknown): Saved?
 	end
 	local last = raw.lastAct
 	if last ~= nil and (type(last) ~= "number" or not (last >= 1 and last <= 5 and last % 1 == 0)) then return nil end
-	if raw.pending ~= nil then
-		if type(raw.pending) ~= "table" then return nil end
-		local event = raw.pending :: { [string]: unknown }
+	for _, field in { "pending", "deferredCastleClear" } do
+		local entry = raw[field]
+		if entry == nil then continue end
+		if type(entry) ~= "table" then return nil end
+		local event = entry :: { [string]: unknown }
+		if field == "deferredCastleClear" and (event.nodeId ~= "Castle" or event.outcome ~= "Clear") then return nil end
 		local act, part, years = event.act, event.part, event.years
 		if type(event.lifeId) ~= "string" or event.lifeId ~= raw.lifeId or type(event.battleId) ~= "string"
 			or not Progression.nodeId(event.nodeId) or (event.outcome ~= "Clear" and event.outcome ~= "Defeat")
@@ -61,7 +67,7 @@ function Progression.decode(value: unknown): Saved?
 end
 
 -- A Part opens once the Part before it on the route has cleared this node.
-Progression.UnlockNode = "D3" :: Map.NodeId
+Progression.UnlockNode = "Castle" :: Map.NodeId
 Progression.Acts = 5
 
 function Progression.clears(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): { [Map.NodeId]: boolean }
@@ -71,7 +77,10 @@ end
 function Progression.unlocked(progression: Saved, first: { [Map.NodeId]: boolean }, act: number): boolean
 	if act <= 1 then return true end
 	if act > Progression.Acts then return false end
-	return Progression.clears(progression, first, act - 1)[Progression.UnlockNode] == true
+	for prior = 1, act - 1 do
+		if not Progression.clears(progression, first, prior)[Progression.UnlockNode] then return false end
+	end
+	return true
 end
 
 -- The furthest Part opened on the route.
@@ -92,8 +101,7 @@ end
 -- What a locked Act asks for, in player words.
 function Progression.requirement(origin: Save.Origin, act: number): string
 	local previous = Progression.part(origin, act - 1)
-	local node = string.gsub(Progression.UnlockNode, "^D", "Dungeon ")
-	return `Complete Part {previous.storyPart} {node}`
+	return `Complete Part {previous.storyPart} {Progression.UnlockNode}`
 end
 
 function Progression.part(origin: Save.Origin, act: number): Campaign.Part

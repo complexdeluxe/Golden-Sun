@@ -139,6 +139,13 @@ function BattleGround.draw(parent: Frame, stageAssetKey: string?, stageTag: stri
 	local ground = PixelUi.frame(parent, "Ground", 0, horizonY, w, h, p.mid)
 	ground.ZIndex = 2
 
+	-- Soft multi-step blend strip above the ground so it merges smoothly into any stage backdrop.
+	for step = 1, 3 do
+		local blend = PixelUi.frame(parent, `GroundBlend{step}`, 0, horizonY - step * 3, w, 3, p.edge)
+		blend.BackgroundTransparency = 0.25 + step * 0.22
+		blend.ZIndex = 2
+	end
+
 	-- Horizon seam + subtle 3-band depth shading (lighter near horizon, deeper at bottom).
 	PixelUi.frame(ground, "Edge", 0, 0, w, 2, p.edge)
 	PixelUi.frame(ground, "TopBand", 0, 2, w, math.max(12, math.floor(h * 0.34)), p.top)

@@ -147,6 +147,8 @@ local function checkHeir(user: number, yen: number, shards: number): Hub.Campaig
 	assert(view.scene.kind == "Hub" and view.character.level == 1 and view.character.yen == yen)
 	assert(view.character.origin == "Part1_Hamon" and view.character.tutorialCompleted and view.character.appearance ~= nil)
 	assert(view.companion.state == "Locked")
+	local stats = assert(view.stats)
+	assert(stats.spent.Power == 0 and stats.spent.Vitality == 0 and stats.spent.Defense == 0 and stats.spent.Speed == 0 and stats.unspent == 0 and not stats.resetLegality.canUse, "Heirs start with no inherited stat allocations")
 	local record = assert(Profile.decode(rows[user]))
 	assert(record.phase4.act == 1 and record.phase4.salvageShards == shards)
 	assert(record.phase4.cosmetics["permanent-swatch"] and rows[user].bloodlineVault == vault)
@@ -182,6 +184,11 @@ for act = 1, 3 do
 		view = navigate(VOLUNTARY, result, if act == 3 and index == 11 then "Hub" else "ActMap")
 	end
 end
+local allocation = campaign.submit(VOLUNTARY, {
+	kind = "SpendStatPoints", stat = "Vitality", amount = 3,
+	sessionId = view.sessionId, expectedRevision = view.revision,
+})
+assert(allocation.ok and assert(allocation.snapshot.stats).spent.Vitality == 3)
 local retire = openLineage(VOLUNTARY)
 assert(retire.generation == 1 and retire.lifeId == first.lifeId and retire.recoveryLedger.retireNowEchoes == 30)
 assert(retire.mastery[1].marks == 8 and #retire.heirlooms.unlockedIds == 4)

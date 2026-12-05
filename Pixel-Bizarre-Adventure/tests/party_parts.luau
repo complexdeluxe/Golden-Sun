@@ -25,7 +25,7 @@ local function makeId(): string
 end
 local bridge: Progression.Bridge = {
 	life = function() return { id = "life-1", settled = false, isFinalAttempt = false } end,
-	apply = function() return true end,
+	apply = function() return "Applied" end,
 }
 local session = Campaign.new(store, clock, makeId, clock, function() return 0 end, bridge)
 
@@ -90,14 +90,14 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 	return campaign(userId), first
 end
 
--- A fresh Stand profile: Part 3 is open, everything else waits on Dungeon 3.
+-- A fresh Stand profile: Part 3 is open, the next Part waits on its Castle.
 local STAND = 1
 seed(STAND, "Part3_Stand")
 local view = campaign(STAND)
 assert(#assert(view.parts) == 5)
 assert(partState(view, 3).state == "Available" and partState(view, 3).act == 1)
-assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Dungeon 3")
-assert(partState(view, 2).requirement == "Complete Part 1 Dungeon 3")
+assert(partState(view, 1).state == "Locked" and partState(view, 1).requirement == "Complete Part 3 Castle")
+assert(partState(view, 2).requirement == "Complete Part 1 Castle")
 assert(view.focusPart == 3)
 
 -- Old saves without party or stats decode, and the party starts empty.
@@ -157,14 +157,18 @@ for _, actor in second.actors do
 	if actor.id == "player" then assert(actor.maxHp == assert(view.stats).fight.maxHp, "Vitality raises Max HP in battle") end
 end
 
--- Clearing Dungeon 3 opens the next Part on the route, while Part 3 stays open.
+-- D3 exposes the Castle. Its clear opens the next Part, while Part 3 stays open.
 local profile = assert(Profile.decode(rows[STAND].campaign))
 assert(Progression.currentAct(profile.progression, profile.actOne.clears) == 1)
 local actOne = (rows[STAND].campaign :: { [string]: any }).actOne
 for _, id in { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3" } do actOne.clears[id] = true end
 now += 1
 view = campaign(STAND)
-assert(partState(view, 1).state == "Available" and partState(view, 3).state == "Available")
+assert(partState(view, 1).state == "Locked")
+view = ok(submit(STAND, view, { kind = "OpenPart", part = 3 }))
+assert(view.scene.kind == "ActMap" and view.scene.map.nodes[11].state == "Available")
+view = win(STAND, view)
+assert(partState(view, 1).state == "Available" and partState(view, 3).state == "Cleared")
 assert(partState(view, 2).state == "Locked")
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 1 }))
 assert(view.scene.kind == "ActMap" and view.scene.map.act == 2 and view.scene.map.part == 1)
@@ -173,16 +177,16 @@ view = ok(submit(STAND, view, { kind = "Navigate", destination = "Hub" }))
 view = ok(submit(STAND, view, { kind = "Navigate", destination = "ActMap" }))
 assert(view.scene.kind == "ActMap" and view.scene.map.act == 2)
 view = ok(submit(STAND, view, { kind = "OpenPart", part = 3 }))
-assert(view.scene.kind == "ActMap" and view.scene.map.act == 1 and view.scene.map.nodes[11].state == "Available")
+assert(view.scene.kind == "ActMap" and view.scene.map.act == 1 and view.scene.map.nodes[11].state == "Cleared")
 
--- Bag backdrop: the Part furthest along. Part 3 has 10 clears, Part 1 none.
-assert(view.focusPart == 3)
+-- The Bag uses the next unfinished Part after the opener is cleared.
+assert(view.focusPart == 1)
 
 -- Recruiting the story companion fills a free party slot.
 local HAMON = 2
 seed(HAMON, "Part1_Hamon")
 local hamon = campaign(HAMON)
-assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 2 Dungeon 3")
+assert(partState(hamon, 1).state == "Available" and partState(hamon, 3).requirement == "Complete Part 2 Castle")
 hamon = ok(submit(HAMON, hamon, { kind = "SetParty", companionIds = { "danny" } }))
 hamon = ok(submit(HAMON, hamon, { kind = "OpenPart", part = 1 }))
 for _ = 1, 3 do

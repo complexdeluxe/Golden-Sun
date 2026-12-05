@@ -25,22 +25,23 @@ local RarityFx = require(script.Parent.RarityFx)
 local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
 local MenuMotion = require(script.Parent.MenuMotion)
+local LevelFrame = require(script.Parent.Parent.Campaign.Windows.LevelFrame)
 
 local RunService = game:GetService("RunService")
 
 local Colors = MenuKit.Colors
 
 local PER_PAGE = 3
-local CARD_W, CARD_H = 172, 248
-local CARD_GAP = 16
-local CARD_TOP = 70
-local PORTRAIT_W, PORTRAIT_H = 152, 150
+local CARD_W, CARD_H = 148, 204
+local CARD_GAP = 24
+local CARD_TOP = 90
+local PORTRAIT_W, PORTRAIT_H = 128, 114
 -- The star pattern in an empty or locked portrait drifts down at this many
 -- canvas pixels per second (the title background's dots drift up).
 local STAR_FALL_SPEED = 10
 local STAR_STEP = 28
--- Cards rest at this scale and grow to full size while hovered.
-local CARD_REST = 1 / MenuMotion.CONFIG.hoverScale
+-- Cards rest smaller and grow to 1.0x (never overflowing headers or bottom buttons).
+local CARD_REST = 0.88
 
 export type Callbacks = {
 	-- A filled slot was picked: play that character.
@@ -69,13 +70,13 @@ end
 
 local function drawLock(parent: Frame)
 	local white = Color3.new(1, 1, 1)
-	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 72) // 2, 30, 72, 84)
+	local lock = PixelUi.frame(parent, "Lock", (PORTRAIT_W - 50) // 2, (PORTRAIT_H - 60) // 2, 50, 60)
 	lock.ZIndex = 3
-	for _, part in { { "ShackleLeft", 12, 0, 10, 40 }, { "ShackleRight", 50, 0, 10, 40 }, { "ShackleTop", 12, 0, 48, 10 }, { "Body", 0, 36, 72, 48 } } do
+	for _, part in { { "ShackleLeft", 8, 0, 8, 28 }, { "ShackleRight", 34, 0, 8, 28 }, { "ShackleTop", 8, 0, 34, 8 }, { "Body", 0, 26, 50, 34 } } do
 		local piece = PixelUi.frame(lock, part[1] :: string, part[2] :: number, part[3] :: number, part[4] :: number, part[5] :: number, white)
 		piece.ZIndex = 3
 	end
-	local keyhole = PixelUi.frame(lock, "Keyhole", 32, 50, 8, 20, Colors.Input)
+	local keyhole = PixelUi.frame(lock, "Keyhole", 22, 36, 6, 14, Colors.Input)
 	keyhole.ZIndex = 4
 	return lock
 end
@@ -108,6 +109,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		frame: Frame,
 		name: TextLabel,
 		sub: TextLabel,
+		portrait: Frame,
 		preview: CampaignUi.Preview,
 		question: TextLabel,
 		lock: Frame,
@@ -125,7 +127,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 
 	for i = 1, PER_PAGE do
 		local x = left + (i - 1) * (CARD_W + CARD_GAP)
-		local header = MenuKit.label(root, `Header{i}`, x, CARD_TOP - 16, CARD_W, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
+		local header = MenuKit.label(root, `Header{i}`, x, CARD_TOP - 22, CARD_W, 14, "", MenuKit.TEXT, Colors.Text, Enum.TextXAlignment.Center)
 		local frame = MenuKit.panel(root, `Card{i}`, x, CARD_TOP, CARD_W, CARD_H).frame
 		local name = MenuKit.label(frame, "Name", 6, 6, CARD_W - 12, 18, "", MenuKit.TITLE, Colors.Text, Enum.TextXAlignment.Center)
 		local sub = MenuKit.label(frame, "Sub", 6, 24, CARD_W - 12, 12, "", MenuKit.SMALL, Colors.Muted, Enum.TextXAlignment.Center)
@@ -145,17 +147,17 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 				star.TextSize = 16
 			end
 		end
-		local holder = PixelUi.frame(portrait, "Figure", (PORTRAIT_W - 144) // 2, PORTRAIT_H - 136, 96, 96)
+		local holder = PixelUi.frame(portrait, "Figure", (PORTRAIT_W - 120) // 2, PORTRAIT_H - 114, 96, 96)
 		holder.ZIndex = 2
 		local scale = Instance.new("UIScale")
-		scale.Scale = 1.5
+		scale.Scale = 1.25
 		scale.Parent = holder
 		local preview = CampaignUi.preview(holder, "Preview", 0, 0)
-		local question = MenuKit.label(portrait, "Question", 0, 0, PORTRAIT_W, PORTRAIT_H, "?", 80, Colors.Text, Enum.TextXAlignment.Center)
+		local question = MenuKit.label(portrait, "Question", 0, 0, PORTRAIT_W, PORTRAIT_H, "?", 72, Colors.Text, Enum.TextXAlignment.Center)
 		question.ZIndex = 3
 		local lock = drawLock(portrait)
 
-		local line = PixelUi.frame(frame, "Bloodline", 4, 196, CARD_W - 8, 14)
+		local line = PixelUi.frame(frame, "Bloodline", 4, 158, CARD_W - 8, 14)
 		line.ZIndex = 2
 		local layout = Instance.new("UIListLayout")
 		layout.FillDirection = Enum.FillDirection.Horizontal
@@ -167,8 +169,8 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		inline(line, "Prefix", "BLOODLINE:", Colors.Text, 1)
 		local bloodlineName = inline(line, "Name", "", Colors.Text, 2)
 		local bloodlineRarity = inline(line, "Rarity", "", Colors.Muted, 3)
-		local race = MenuKit.label(frame, "Race", 6, 212, CARD_W - 12, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
-		local primary = MenuKit.label(frame, "Primary", 6, 228, CARD_W - 12, 14, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+		local race = MenuKit.label(frame, "Race", 6, 173, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
+		local primary = MenuKit.label(frame, "Primary", 6, 187, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 		local press = PixelUi.button(frame, "Press", 0, 0, CARD_W, CARD_H, "")
 		press.ZIndex = 5
 		-- Shown over slots with a character while wiping.
@@ -182,6 +184,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			frame = frame,
 			name = name,
 			sub = sub,
+			portrait = portrait,
 			preview = preview,
 			question = question,
 			lock = lock,
@@ -294,6 +297,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 					local line = Bloodlines.byId(character.bloodlineId)
 					card.name.Text = string.upper(SlotSelect.fullName(character))
 					card.sub.Text = `LEVEL {character.level} || AGE: {character.age}`
+					LevelFrame.apply(card.portrait, character.level, 5)
 					card.preview.set(character.appearance, Looks.swatchHex(character.appearance.skinToneId), Looks.spritesFor(character.appearance))
 					if line then
 						card.rarity = line.rarity
@@ -311,6 +315,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 					card.question.Visible = not slot.locked
 					card.name.Text = if slot.locked then "LOCKED" else "??? ???"
 					card.sub.Text = if slot.locked then "UNLOCK WITH ROBUX" else "LEVEL 0 || AGE: 0"
+					LevelFrame.apply(card.portrait, 1, 5)
 					card.bloodlineName.Text = "NONE"
 					RarityFx.paintText(card.bloodlineName, nil, Colors.Text)
 					card.bloodlineRarity.Text = ""
@@ -363,7 +368,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		end
 		yes.button.Activated:Connect(function()
 			close()
-			store:wipe(slot.index)
+			if not store:wipe(slot.index) then callbacks.toast("Couldn't wipe that slot. Reopen Character Select.") end
 			setWiping(false)
 		end)
 		no.button.Activated:Connect(close)

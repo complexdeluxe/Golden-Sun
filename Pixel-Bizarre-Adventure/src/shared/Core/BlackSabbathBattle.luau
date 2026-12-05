@@ -5,6 +5,7 @@ local Assets = require("../Contracts/AssetManifest")
 local Remote = require("../Contracts/RemoteContract")
 local Math = require("./SandboxMath")
 local Encounter = require("../Data/BlackSabbathEncounter")
+local MoveCatalog = require("../Data/MoveCatalogData")
 
 local Limits = Combat.Phase2Limits
 local Heavy = Combat.HighRiskHeavy
@@ -21,6 +22,7 @@ export type ActOpponent = {
 	id: string,
 	label: string,
 	jabLabel: string,
+	jabVfxKey: Combat.BattleVfxKey?,
 	heavyLabel: string,
 	hp: number?,
 	jabPower: number?,
@@ -52,6 +54,9 @@ type Actor = {
 	stunned: boolean,
 	lowHpTriggered: boolean,
 	fireStartedAfterPrimary: boolean,
+	naturalTurns: number,
+	readyTurnByMove: { [string]: number },
+	bleedSourceId: string?,
 }
 
 type Challenge = {
@@ -68,6 +73,7 @@ type Challenge = {
 )
 
 export type State = {
+	playerMoves: { Encounter.Move }?,
 	id: string,
 	level: number,
 	act: number,
@@ -195,7 +201,8 @@ local function syncPrimaryEnemy(state: State)
 	end
 end
 
-local function applyDamage(state: State, source: Actor, target: Actor, damage: number, moveId: string, grade: number?)
+local function applyDamage(state: State, source: Actor, target: Actor, damage: number, moveId: string, grade: number?,
+	vfxKey: Combat.BattleVfxKey?, clipKey: Combat.BattleClipKey?)
 	local view = target.view
 	local before = view.hp
 	view.hp = math.max(0, view.hp - damage)
@@ -203,7 +210,7 @@ local function applyDamage(state: State, source: Actor, target: Actor, damage: n
 	local verb = if view.id == PLAYER then "take" else "takes"
 	raise(state, {
 		turn = state.round, kind = "Damage", actorId = source.view.id, targetId = view.id,
-		moveId = moveId, amount = damageTaken, qteGrade = grade,
+		moveId = moveId, amount = damageTaken, qteGrade = grade, vfxKey = vfxKey, clipKey = clipKey,
 		message = string.format("%s %s %d damage.", view.displayName, verb, damageTaken),
 	})
 	if view.hp == 0 then
@@ -232,6 +239,20 @@ local function applyDamage(state: State, source: Actor, target: Actor, damage: n
 		target.lowHpTriggered = true
 		addResolve(state, target, Limits.LowHpResolve)
 	end
+end
+
+local function applyStatus(target: Actor, source: Actor, id: "Bleed" | "AntiRegen", turns: number)
+	for i = #target.view.statuses, 1, -1 do
+		local status = target.view.statuses[i]
+		if status.id == id then
+			turns = math.max(turns, status.turnsRemaining or 0)
+			table.remove(target.view.statuses, i)
+		end
+	end
+	if id == "Bleed" then target.bleedSourceId = source.view.id end
+	table.insert(target.view.statuses, {
+		id = id, label = if id == "Bleed" then "Bleeding" else "Anti-Regen", isRemovable = true, turnsRemaining = turns,
+	})
 end
 
 local function canInterrupt(state: State, target: Actor): boolean
@@ -280,17 +301,18 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 		return
 	end
 
-	if not chance(state, Math.hitPercent(dodge(target), actor.view.precisionPercent, highRisk or move.id == "BasicStrike")) then
+	if not chance(state, Math.hitPercent(dodge(target), actor.view.precisionPercent + (move.precisionPp or 0), highRisk or move.trait == "Basic")) then
 		raise(state, {
 			turn = state.round, kind = "Dodged", message = target.view.displayName .. " dodges.",
 			actorId = actor.view.id, targetId = target.view.id, moveId = move.id, qteGrade = grade, resolveDelta = resolveDelta,
+			vfxKey = move.vfxKey, clipKey = move.clipKey,
 		})
-		if move.id == "Finisher" then stopFire(actor) end
+		if move.trait == "Finisher" then stopFire(actor) end
 		return
 	end
 
 	local manualPerfect = challenge ~= nil and challenge.mode == "Manual" and grade == #challenge.results
-	local interrupted = canInterrupt(state, target) and (move.id == "HamonInterrupt" or (highRisk and grade == 3))
+	local interrupted = canInterrupt(state, target) and (move.trait == "WindupInterrupt" or (highRisk and grade == 3))
 	local timing = if highRisk then Heavy.timingByGrade[grade or 0]
 		elseif grade == nil then 1 elseif grade == 1 then 1.10 else 0.90
 	local onFire = actor.view.onFireTurnsRemaining > 0
@@ -305,14 +327,18 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 		guarding = target.view.isDefending, act = state.act,
 	})
 	actor.whetstone = false
-	applyDamage(state, actor, target, damage, move.id, grade)
+	applyDamage(state, actor, target, damage, move.id, grade, move.vfxKey, move.clipKey)
+	local effect = move.onHit
+	if effect and target.view.hp > 0 and chance(state, effect.chance) then
+		applyStatus(target, actor, effect.status, effect.turns)
+	end
 
 	if highRisk then
 		if grade == 3 then resolveDelta = addResolve(state, actor, Heavy.resolveOnLandedFull) end
-	elseif move.id == "Finisher" then
+	elseif move.trait == "Finisher" then
 		stopFire(actor)
 	else
-		resolveDelta = addResolve(state, actor, if move.id == "BasicStrike" then 8 else 10)
+		resolveDelta = addResolve(state, actor, if move.trait == "Basic" then 8 else 10)
 	end
 	if resolveDelta ~= 0 then
 		raise(state, {
@@ -324,7 +350,7 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 	if interrupted then cancelGrab(state, actor.view.id, true, target.view.id) end
 
 	local partner = state.actors[if actor.view.id == PLAYER then COMPANION else PLAYER]
-	if manualPerfect and not state.assistUsed and partner and partner.view.hp > 0 and not partner.stunned then
+	if manualPerfect and target.view.hp > 0 and not state.assistUsed and partner and partner.view.hp > 0 and not partner.stunned then
 		state.assistUsed = true
 		note(state, "Assist", partner.view.displayName .. " follows up at 25% strength.", partner.view.id)
 		local assistRaw = Math.basicRaw(state.level, math.max(partner.physical, partner.special))
@@ -353,6 +379,7 @@ local function enemyTurn(state: State, enemyId: string)
 	local target = state.actors[intent.targetId]
 	local grab = intent.moveId == "ShadowGrab"
 	local flag = if state.actOpponents then state.actOpponents[enemyId] else state.actOpponent
+	local vfxKey = if flag and intent.moveId == "FlagJab" then flag.jabVfxKey else nil
 	local status = if grab then "Stun" elseif flag and intent.moveId == "FlagHeavy" then flag.heavyStatus else nil
 	state.intents[enemyId] = nil
 	if state.intent == intent then state.intent = nil end
@@ -364,22 +391,19 @@ local function enemyTurn(state: State, enemyId: string)
 	if not chance(state, 100 - dodge(target)) then
 		raise(state, {
 			turn = state.round, kind = "Dodged", actorId = enemyId, targetId = target.view.id,
-			moveId = intent.moveId, message = target.view.displayName .. " dodges " .. intent.label .. ".",
+			moveId = intent.moveId, vfxKey = vfxKey, message = target.view.displayName .. " dodges " .. intent.label .. ".",
 		})
 		return
 	end
 	applyDamage(state, enemy, target, Math.damage({
 		raw = intent.estimatedPower, defense = target.defense, armor = target.view.armor,
 		guarding = target.view.isDefending, act = state.act, stageMatch = state.stage == "Night",
-	}), intent.moveId, nil)
+	}), intent.moveId, nil, vfxKey)
 	if status and target.view.hp > 0 and not target.view.isDefending and chance(state, Math.statusChance(100, Math.focusResist(target.focus))) then
 		if status == "Stun" then
 			target.stunned = true
 		else
-			for i = #target.view.statuses, 1, -1 do
-				if target.view.statuses[i].id == "Bleed" then table.remove(target.view.statuses, i) end
-			end
-			table.insert(target.view.statuses, { id = "Bleed" :: "Bleed", label = "Bleed", isRemovable = true, turnsRemaining = 2 })
+			applyStatus(target, enemy, "Bleed", 2)
 		end
 		note(state, "Status", target.view.displayName .. (if status == "Stun" then " is Stunned." else " is Bleeding."), target.view.id)
 	end
@@ -444,6 +468,16 @@ local function startRound(state: State)
 	table.sort(state.queue, function(a, b) return Math.turnComesFirst(a, b, state.round, state.tieOrder) end)
 end
 
+local function expireAntiRegen(actor: Actor)
+	for i = #actor.view.statuses, 1, -1 do
+		local status = actor.view.statuses[i]
+		if status.id == "AntiRegen" then
+			local remaining = (status.turnsRemaining or 1) - 1
+			if remaining <= 0 then table.remove(actor.view.statuses, i) else status.turnsRemaining = remaining end
+		end
+	end
+end
+
 local function nextTurn(state: State)
 	state.active = nil
 	while state.outcome == "InProgress" do
@@ -457,19 +491,23 @@ local function nextTurn(state: State)
 		local actor = state.actors[entry.actorId]
 		local view = actor.view
 		if view.hp == 0 then continue end
+		actor.naturalTurns += 1
+		for i = #view.statuses, 1, -1 do
+			local status = view.statuses[i]
+			if status.id ~= "Bleed" then continue end
+			local remaining = (status.turnsRemaining or 1) - 1
+			if remaining == 0 then table.remove(view.statuses, i) else status.turnsRemaining = remaining end
+			if status.id == "Bleed" and actor.bleedSourceId then
+				local source = state.actors[actor.bleedSourceId] or state.actors[state.enemyId]
+				applyDamage(state, source, actor, 2, "Bleed", nil)
+				if view.hp == 0 then break end
+			end
+		end
+		if view.hp == 0 then continue end
 		if view.team == "Enemy" then
 			enemyTurn(state, view.id)
+			expireAntiRegen(actor)
 			continue
-		end
-		if state.actOpponent then
-			for i, status in view.statuses do
-				if status.id ~= "Bleed" then continue end
-				local remaining = (status.turnsRemaining or 1) - 1
-				if remaining == 0 then table.remove(view.statuses, i) else status.turnsRemaining = remaining end
-				applyDamage(state, state.actors[state.enemyId], actor, 2, "Bleed", nil)
-				break
-			end
-			if view.hp == 0 then continue end
 		end
 
 		state.active = view.id
@@ -490,6 +528,7 @@ end
 
 local function endTurn(state: State, actor: Actor)
 	local view = actor.view
+	expireAntiRegen(actor)
 	view.primaryAvailable = false
 	view.secondaryAvailable = false
 	view.bonusPrimaryAvailable = false
@@ -538,23 +577,25 @@ local function primaryLegality(state: State, actor: Actor, move: Encounter.Move,
 		return blocked(if slot == "BonusPrimary" then "No Bonus Primary available." else "Primary is unavailable.")
 	end
 	if view.stamina < move.cost then return blocked("Not enough Stamina.") end
-	if move.id == "Finisher" and not view.finisherReady then return blocked("Finisher requires On Fire.") end
+	local wait = (actor.readyTurnByMove[move.id] or 0) - actor.naturalTurns
+	if wait > 0 then return blocked(string.format("Ready in %d turn%s.", wait, if wait == 1 then "" else "s")) end
+	if move.trait == "Finisher" and not view.finisherReady then return blocked("Finisher requires On Fire.") end
 	if move.id == "HamonInterrupt" and not anyInterruptible(state) then return blocked("No interruptible windup.") end
 	return ALLOWED
 end
 
 local function targetOdds(state: State, actor: Actor, move: Encounter.Move, target: Actor): Combat.TargetOdds
 	local view = target.view
-	local defensive = move.id == "Defend"
+	local defensive = move.trait == "Guard"
 	local valid = view.hp > 0 and (if defensive then view.id == actor.view.id else view.team == "Enemy")
-	local precision = actor.view.precisionPercent
+	local precision = actor.view.precisionPercent + (move.precisionPp or 0)
 	local targetDodge = dodge(target)
-	local hit = if defensive then 100 else Math.hitPercent(targetDodge, precision, move.id == "HighRiskHeavy" or move.id == "BasicStrike")
+	local hit = if defensive then 100 else Math.hitPercent(targetDodge, precision, move.qte == "HighRiskThreeCheck" or move.trait == "Basic")
 	return {
 		targetId = view.id, legality = when(valid, "Pick a living target for this move."),
 		effectiveDodgePercent = if defensive then 0 else Math.dodgePercent(targetDodge, precision),
 		hitIfExecutedPercent = hit,
-		interruptIfExecutedPercent = if canInterrupt(state, target) and (move.id == "HamonInterrupt" or move.id == "HighRiskHeavy") then hit else nil,
+		interruptIfExecutedPercent = if canInterrupt(state, target) and (move.trait == "WindupInterrupt" or move.qte == "HighRiskThreeCheck") then hit else nil,
 	}
 end
 
@@ -564,13 +605,20 @@ local function qteMode(state: State, move: Encounter.Move): Combat.QteMode?
 	return if move.qte == "HighRiskThreeCheck" then "UntimedCue" else "AutoGood"
 end
 
+local function movesFor(state: State, actor: Actor): { Encounter.Move }
+	if state.playerMoves then
+		return if actor.view.id == PLAYER then state.playerMoves else MoveCatalog.Universal
+	end
+	return Encounter.Moves
+end
+
 local function viewOptions(state: State, actor: Actor?): { Combat.PrimaryOption }
 	local options: { Combat.PrimaryOption } = {}
 	if actor then
 		local slot = availablePrimarySlot(actor) or "Primary"
-		for _, move in Encounter.Moves do
+		for _, move in movesFor(state, actor) do
 			local targets: { Combat.TargetOdds } = {}
-			if move.id == "Defend" then
+			if move.trait == "Guard" then
 				table.insert(targets, targetOdds(state, actor, move, actor))
 			else
 				for _, id in state.enemyIds do
@@ -585,6 +633,7 @@ local function viewOptions(state: State, actor: Actor?): { Combat.PrimaryOption 
 			end
 			table.insert(options, {
 				moveId = move.id, label = move.label, scalingTag = move.tag, staminaCost = move.cost, slot = slot,
+				isBasic = move.trait == "Basic",
 				legality = primaryLegality(state, actor, move, slot), targets = targets,
 				qte = move.qte, effectiveQteMode = qteMode(state, move),
 			})
@@ -802,6 +851,7 @@ local function newActor(id: string, name: string, level: number, act: number): A
 		physical = stat, special = stat, defense = if enemy then 50 + 10 * (act - 1) elseif act == 1 then 14 else 50,
 		focus = focus, baseDodge = 0, smoke = false, whetstone = false, stunned = false,
 		fireStartedAfterPrimary = false, lowHpTriggered = false,
+		naturalTurns = 0, readyTurnByMove = {},
 	}
 end
 
@@ -829,6 +879,8 @@ function Battle.new(id: string, request: Remote.StartSandboxRequest, random: () 
 end
 
 export type ActSetup = {
+	playerMoves: { Encounter.Move }?,
+	standSpriteKey: Assets.AssetKey?,
 	act: number?,
 	stageTag: ("Night" | "Neutral")?,
 	level: number,
@@ -857,6 +909,7 @@ end
 function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> number, clock: () -> number): State
 	local act = setup.act or 1
 	local player = newActor(PLAYER, "You", setup.level, act)
+	player.view.standSpriteKey = setup.standSpriteKey
 	local bonus = setup.bonus
 	if bonus then
 		player.physical += bonus.power
@@ -890,6 +943,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		enemyId = primary.id, enemyIds = enemyIds, actOpponent = primary, actOpponents = actOpponents,
 		actors = actors, roster = roster, tieOrder = tieOrder,
 		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, intents = {}, exposed = false,
+		playerMoves = setup.playerMoves,
 		random = random, clock = clock, charges = Limits.PartyBeltCharges, heals = Limits.DirectHealsPerFight,
 		medKit = false, stock = table.clone(setup.stock), tactic = "Aggressive", redirects = 0, assistUsed = false,
 	}
@@ -1018,11 +1072,11 @@ function Battle.submitPrimary(state: State, request: Remote.SandboxPrimaryReques
 	if stale then return stale end
 	local actor = state.actors[request.actorId]
 	if not actor then return reject(state, "IllegalAction", "Unknown fighter.") end
-	for _, move in Encounter.Moves do
+	for _, move in movesFor(state, actor) do
 		if move.id ~= request.moveId then continue end
 		local legality = primaryLegality(state, actor, move, request.slot)
 		if not legality.canUse then return reject(state, if state.qte then "QtePending" else "IllegalAction", legality.disabledReason) end
-		local targetId = request.targetId or (if move.id == "Defend" then actor.view.id else "")
+		local targetId = request.targetId or (if move.trait == "Guard" then actor.view.id else "")
 		local target = state.actors[targetId]
 		if not target or not targetOdds(state, actor, move, target).legality.canUse then
 			return reject(state, "IllegalAction", "Choose a legal target.")
@@ -1030,6 +1084,7 @@ function Battle.submitPrimary(state: State, request: Remote.SandboxPrimaryReques
 
 		local view = actor.view
 		view.stamina -= move.cost
+		if move.cooldown then actor.readyTurnByMove[move.id] = actor.naturalTurns + move.cooldown + 1 end
 		if request.slot == "Primary" then
 			view.primaryAvailable = false
 			view.secondaryAvailable = false
@@ -1037,10 +1092,10 @@ function Battle.submitPrimary(state: State, request: Remote.SandboxPrimaryReques
 			view.bonusPrimaryAvailable = false
 		end
 		raise(state, {
-			turn = state.round, kind = "Action", actorId = view.id, targetId = targetId, moveId = move.id,
+			turn = state.round, kind = "Action", actorId = view.id, targetId = targetId, moveId = move.id, clipKey = move.clipKey,
 			message = view.displayName .. (if view.id == PLAYER then " use " else " uses ") .. move.label .. ".",
 		})
-		if move.id == "Defend" then
+		if move.trait == "Guard" then
 			view.isDefending = true
 			view.stamina = math.min(view.maxStamina, view.stamina + 1)
 			note(state, "Guard", if view.id == PLAYER then "You guard." else view.displayName .. " guards.", view.id)
@@ -1055,6 +1110,7 @@ function Battle.submitPrimary(state: State, request: Remote.SandboxPrimaryReques
 		if not state.qte then completePrimary(state, actor) end
 		return commit(state)
 	end
+	if MoveCatalog.ById[request.moveId] then return reject(state, "IllegalAction", "This move is not equipped.") end
 	return reject(state, "InvalidRequest", "Unknown Primary.")
 end
 

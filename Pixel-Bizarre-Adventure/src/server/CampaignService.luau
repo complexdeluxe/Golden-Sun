@@ -32,6 +32,8 @@ local function validAction(payload: Payload): boolean
 
 	local kind = payload.kind
 	if kind == "CommitAppearance" then return type(payload.appearance) == "table" end
+	if kind == "SaveLoadout" then return type(payload.loadout) == "table" end
+	if kind == "AwakenStarterStand" then return true end
 	if kind == "Navigate" then return payload.destination == "Hub" or payload.destination == "ActMap" end
 	if kind == "OpenPart" then
 		local part = payload.part
@@ -123,7 +125,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	local station = Instance.new("RemoteEvent")
 	station.Name = routes.OpenHubStation.name
 	station.Parent = folder
-	local hubWorld = PublicHubWorld.new(station, session.isSafeHub)
+	local hubWorld = PublicHubWorld.new(station, session.isSafeHub, session.appearance)
 	HubMusicService.bind(folder)
 
 	local timers: { [number]: { battleId: string, deadline: number } } = {}

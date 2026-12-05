@@ -14,6 +14,8 @@ local Stats = require("./CharacterStats")
 local Campaign = require("../Data/CampaignPartsData")
 local Companions = require("../Data/CompanionCatalog")
 local Battle = require("./BlackSabbathBattle")
+local Lineage = require("./SuccessionProfile")
+local LoadoutValidator = require("./LoadoutValidator")
 
 export type Store = {
 	load: (number) -> (unknown, boolean),
@@ -22,7 +24,7 @@ export type Store = {
 }
 
 type Lease = { sessionId: string, expiresAt: number }
-type Record = { profile: Profile.Profile, tutorial: Save.Profile, lease: Lease?, writeRevision: number }
+type Record = { profile: Profile.Profile, tutorial: Save.Profile, lease: Lease?, writeRevision: number, tacticalBreadth: boolean }
 type State = {
 	sessionId: string,
 	revision: number,
@@ -56,7 +58,16 @@ local function decode(value: unknown): Record?
 		if type(id) ~= "string" or type(expiresAt) ~= "number" or not (expiresAt >= 0 and expiresAt < 2 ^ 53) then return nil end
 		lease = { sessionId = id, expiresAt = expiresAt }
 	end
-	return { profile = profile, tutorial = tutorial, lease = lease, writeRevision = writeRevision }
+	local _, lineage = Lineage.decodeRow(raw)
+	return {
+		profile = profile, tutorial = tutorial, lease = lease, writeRevision = writeRevision,
+		tacticalBreadth = lineage ~= nil and (lineage.ranks.tactical_breadth or 0) > 0,
+	}
+end
+
+local function slotLimit(record: Record, origin: Save.Origin): number
+	-- Until personal Stands are persisted, the Stand origin reserves its Stand budget.
+	return LoadoutValidator.limit(origin == "Part1_Hamon", record.tacticalBreadth)
 end
 
 local function currentFight(state: State): ActBattle.Fight?
@@ -236,6 +247,7 @@ end
 
 local function snapshot(state: State): Hub.CampaignSnapshot
 	local record = state.record
+	local origin = record.tutorial.origin
 	return {
 		sessionId = state.sessionId, revision = state.revision,
 		character = {
@@ -251,6 +263,8 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		focusPart = focusPart(record.profile, record.tutorial.origin),
 		party = partyView(record),
 		stats = statsView(record.profile),
+		loadout = if origin then LoadoutValidator.view(record.profile.equippedLoadout, origin, slotLimit(record, origin),
+			record.profile.starterStand) else nil,
 	}
 end
 
@@ -314,6 +328,8 @@ local function new(
 				campaign.progression = profile.progression
 				campaign.party = profile.party
 				campaign.stats = profile.stats
+				campaign.equippedLoadout = profile.equippedLoadout
+				campaign.starterStand = profile.starterStand
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
 				raw.campaign = record.profile
@@ -336,29 +352,47 @@ local function new(
 		end
 		if record.writeRevision ~= state.record.writeRevision
 			or record.tutorial.tutorialCompleted ~= state.record.tutorial.tutorialCompleted
-			or record.tutorial.origin ~= state.record.tutorial.origin then
+			or record.tutorial.origin ~= state.record.tutorial.origin
+			or record.tacticalBreadth ~= state.record.tacticalBreadth then
 			state.revision += 1
 		end
 		state.record = record
 	end
 
 	local function drain(userId: number, state: State): boolean
-		local event = state.record.profile.progression.pending
+		local existing = state.record.profile.progression
+		local pending = existing.pending
+		local event = pending or existing.deferredCastleClear
 		if not event then return true end
-		if not bridge or not bridge.apply(userId, event) then return false end
+		if not bridge then return false end
+		-- Avoid retrying legacy clears while their earlier Castles are still open.
+		if not pending and not Progression.unlocked(existing, state.record.profile.actOne.clears, event.act) then return true end
+		local outcome = bridge.apply(userId, event)
+		if outcome ~= "Applied" and (outcome ~= "OutOfOrder" or not pending) then return false end
+
 		local profile = table.clone(state.record.profile)
-		profile.progression = table.clone(profile.progression)
-		profile.progression.pending = nil
+		profile.progression = table.clone(existing)
+		if pending then
+			profile.progression.pending = nil
+			-- The earlier build let players enter later Castles before qualifying.
+			-- Keep a victory and its paid battle rewards. A premature wipe costs
+			-- no recovery because the player was not eligible for that Castle.
+			if outcome == "OutOfOrder" and event.outcome == "Clear" then
+				profile.progression.deferredCastleClear = event
+			end
+		else
+			profile.progression.deferredCastleClear = nil
+		end
 		local saved, _, newer = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
 		if saved then
 			replaceRecord(state, saved)
-			return true
+			return not pending or drain(userId, state)
 		end
 		if newer then
 			replaceRecord(state, newer)
-			-- A terminal wipe can acknowledge its outbox entry by atomically
-			-- replacing the whole campaign with the heir's starter state.
-			return newer.profile.progression.pending == nil
+			-- A terminal wipe may already have replaced the campaign with an heir.
+			local progress = newer.profile.progression
+			return progress.pending == nil and progress.deferredCastleClear == nil
 		end
 		return false
 	end
@@ -467,7 +501,7 @@ local function new(
 			return reject("StaleRevision", "Campaign state changed. Try again.", state)
 		end
 
-		if state.record.profile.progression.pending and not drain(userId, state) then
+		if not drain(userId, state) then
 			return reject("SaveUnavailable", "Progression is still saving. Try again.", state)
 		end
 		if state.revision ~= request.expectedRevision then return reject("StaleRevision", "Refresh the committed progression.", state) end
@@ -487,6 +521,7 @@ local function new(
 				if old.progression.lifeId then
 					profile.actOne = { clears = {}, recruited = false }
 					profile.progression.clears = {}
+					profile.progression.deferredCastleClear = nil
 				end
 				local bound, code, newer = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
 				if not bound then
@@ -565,8 +600,10 @@ local function new(
 					act = if bridge then currentScene.map.act else nil, lifeId = if life then life.id else nil,
 					kitId = if bridge then (if origin == "Part1_Hamon" then "hamon" else "stand_origin") else nil,
 				}
-				fight = ActBattle.new(attempt, assert(state.record.tutorial.origin), Profile.level(profile), stock,
-					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats))
+				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin), profile.starterStand)
+				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
+					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
+					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil)
 				state.fight = fight
 			end
 			updated = table.clone(profile)
@@ -578,6 +615,27 @@ local function new(
 				updated.progression.starterPurseRank = nil
 				if bridge then updated.progression.lastAct = playedAct end
 			end
+		elseif request.kind == "AwakenStarterStand" then
+			if currentScene.kind ~= "Hub" or state.record.tutorial.origin ~= "Part3_Stand" then
+				return reject("IllegalAction", "The Stand origin awakens its starter at the Hub.", state)
+			end
+			if state.record.profile.starterStand then return { ok = true, snapshot = snapshot(state) } end
+			updated = table.clone(state.record.profile)
+			updated.starterStand = "silver_chariot"
+			-- The pilot uses a deterministic starter so every tester can exercise the same kit.
+			updated.equippedLoadout = nil
+		elseif request.kind == "SaveLoadout" then
+			local origin = state.record.tutorial.origin
+			if currentScene.kind ~= "Hub" or not origin then
+				return reject("IllegalAction", "Return to the Hub to save your move loadout.", state)
+			end
+			local loadout = LoadoutValidator.shape(request.loadout)
+			if not loadout then return reject("InvalidRequest", "Choose distinct moves and exactly one basic attack.", state) end
+			if not LoadoutValidator.allowed(loadout, origin, slotLimit(state.record, origin), state.record.profile.starterStand) then
+				return reject("IllegalAction", "This build cannot equip the selected moves.", state)
+			end
+			updated = table.clone(state.record.profile)
+			updated.equippedLoadout = loadout
 		elseif request.kind == "RecruitCompanion" then
 			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActResults" then
 				return reject("IllegalAction", "Recruit from Results or the Hub.", state)
@@ -709,6 +767,10 @@ local function new(
 
 	return table.freeze({
 		get = get, submit = submit, renew = renew, close = close,
+		appearance = function(userId: number)
+			local state = sessions[userId]
+			return if state then state.record.profile.appearance else nil
+		end,
 		isSafeHub = isSafeHub, onboarding = onboarding,
 		battle = battle, nextCheck = nextCheck, expireChecks = expireChecks,
 	})

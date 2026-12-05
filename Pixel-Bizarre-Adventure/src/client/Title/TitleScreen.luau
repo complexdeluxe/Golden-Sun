@@ -152,9 +152,9 @@ TitleScreen.CONFIG = {
 	},
 
 	menu = {
-		top = 196,
-		-- Distance between button tops, before scaling (mockup: 36).
-		spacing = 36,
+		top = 188,
+		-- Clear visible gap between Character Select, Server Select, and Settings + shadows.
+		spacing = 54,
 	},
 
 	-- Bottom-right text such as the update number. Empty shows nothing.
@@ -432,7 +432,8 @@ end
 export type MenuButton = { id: MenuId, image: GuiButton, setHighlighted: (on: boolean) -> () }
 
 local function buildMenu(parent: Frame): { MenuButton }
-	local scale = TitleScreen.CONFIG.buttonScale
+	-- 10% smaller menu buttons with a crisp dark drop shadow underneath each.
+	local scale = TitleScreen.CONFIG.buttonScale * 0.90
 	local w, h = BUTTON_WIDTH * scale, BUTTON_HEIGHT * scale
 	local x = (CANVAS_WIDTH - w) / 2
 	local buttons: { MenuButton } = {}
@@ -451,11 +452,38 @@ local function buildMenu(parent: Frame): { MenuButton }
 			button.ResampleMode = Enum.ResamplerMode.Pixelated
 			button.ZIndex = 7
 			button.Parent = parent
+
+			-- Parent shadow inside button so it scales 1:1 with button on hover!
+			local shadow = Instance.new("ImageLabel")
+			shadow.Name = "DropShadow"
+			shadow.BackgroundTransparency = 1
+			shadow.BorderSizePixel = 0
+			shadow.Position = UDim2.fromOffset(2, 5)
+			shadow.Size = UDim2.fromScale(1, 1)
+			shadow.Image = normal
+			shadow.ImageColor3 = Color3.new(0, 0, 0)
+			shadow.ImageTransparency = 0.68
+			shadow.ResampleMode = Enum.ResamplerMode.Pixelated
+			shadow.ZIndex = 6
+			shadow.Parent = button
+
+			-- Keep the lit texture mounted as a child overlay so switching never blinks blank on first hover.
+			local litImg = Instance.new("ImageLabel")
+			litImg.Name = "LitOverlay"
+			litImg.BackgroundTransparency = 1
+			litImg.BorderSizePixel = 0
+			litImg.Size = UDim2.fromScale(1, 1)
+			litImg.Image = lit
+			litImg.ResampleMode = Enum.ResamplerMode.Pixelated
+			litImg.ZIndex = 8
+			litImg.Visible = false
+			litImg.Parent = button
+
 			buttons[i] = {
 				id = entry.id,
 				image = button,
 				setHighlighted = function(on: boolean)
-					button.Image = if on then lit else normal
+					litImg.Visible = on
 				end,
 			}
 		else
@@ -566,7 +594,8 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 	end
 
-	local menuLayer = PixelUi.frame(canvas, "Menu", 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)
+	local menuLayer = PixelUi.frame(canvas, "Menu", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, CANVAS_WIDTH, CANVAS_HEIGHT)
+	menuLayer.AnchorPoint = Vector2.new(0.5, 0.5)
 	menuLayer.ZIndex = 4
 	local logo = buildLogo(menuLayer)
 	logo.bizarre.Visible = false
@@ -633,8 +662,16 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	end
 	highlight(1)
 
+	local selecting = false
 	local function finish(slot: SlotStore.Slot)
-		if leaving then
+		if leaving or selecting then
+			return
+		end
+		selecting = true
+		local ok, message = slots:select(slot)
+		selecting = false
+		if not ok then
+			toast(message or "Couldn't open that character.")
 			return
 		end
 		leaving = true
@@ -646,6 +683,43 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		tween:Play()
 	end
 
+	local menuScale = Instance.new("UIScale")
+	menuScale.Name = "MenuScale"
+	menuScale.Parent = menuLayer
+	local menuFadeToken = 0
+	local function setMenuVisible(visible: boolean)
+		menuFadeToken += 1
+		local token = menuFadeToken
+		local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if visible then
+			menuLayer.Visible = true
+			menuScale.Scale = 0.92
+			TweenService:Create(menuScale, info, { Scale = 1 }):Play()
+			for _, desc in menuLayer:GetDescendants() do
+				if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+					local targetAlpha = if desc.Name == "DropShadow" then 0.68 else 0
+					TweenService:Create(desc, info, { ImageTransparency = targetAlpha }):Play()
+				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					TweenService:Create(desc, info, { TextTransparency = 0 }):Play()
+				end
+			end
+		else
+			TweenService:Create(menuScale, info, { Scale = 0.92 }):Play()
+			for _, desc in menuLayer:GetDescendants() do
+				if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+					TweenService:Create(desc, info, { ImageTransparency = 1 }):Play()
+				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					TweenService:Create(desc, info, { TextTransparency = 1 }):Play()
+				end
+			end
+			task.delay(0.21, function()
+				if menuFadeToken == token then
+					menuLayer.Visible = false
+				end
+			end)
+		end
+	end
+
 	local openSlots: () -> ()
 	local function openMenu()
 		local old = page
@@ -655,7 +729,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		page = nil
 		pageKind = "Menu"
 		setShade(false)
-		menuLayer.Visible = true
+		setMenuVisible(true)
 		highlight(selected)
 	end
 
@@ -685,13 +759,18 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	end
 
 	function openSlots()
+		local loaded, message = slots:refresh()
+		if not loaded then
+			toast(message or "Character saves unavailable.")
+			return
+		end
 		local old = page
 		if old then
 			old.destroy()
 		end
 		pageKind = "Slots"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = SlotSelect.new(canvas, slots, {
 			play = finish,
 			create = openCreator,
@@ -707,7 +786,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		pageKind = "Servers"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = ServerSelect.new(canvas, { back = openMenu, toast = toast })
 	end
 
@@ -718,7 +797,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		end
 		pageKind = "Settings"
 		setShade(true)
-		menuLayer.Visible = false
+		setMenuVisible(false)
 		page = SettingsScreen.new(canvas, { back = openMenu, toast = toast })
 	end
 
@@ -793,23 +872,14 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 			end
 			local x, y = TitleScreen.logoOffset(elapsed)
 			logo.bizarre.Visible = x ~= nil
-			-- Smooth sampling while it moves (sharp pixels at fractional
-			-- positions shimmer), crisp pixels again once it has landed.
-			local moving = x ~= nil and (x ~= 0 or y ~= 0)
-			if moving ~= logoMoving then
-				logoMoving = moving
-				local mode = if moving then Enum.ResamplerMode.Default else Enum.ResamplerMode.Pixelated
-				for _, item in logo.bizarre:GetDescendants() do
-					if item:IsA("ImageLabel") then
-						item.ResampleMode = mode
-					end
-				end
-			end
+			-- Keep Pixelated resampling at all times (never blur to Default during flight).
 			if x then
-				-- By Scale: an Offset is whole canvas pixels (about 3 screen
-				-- pixels each), which made the flight step and stutter.
-				local holder = logo.holder.Size
-				logo.bizarre.Position = UDim2.fromScale((logo.left + x) / holder.X.Offset, (logo.top + y) / holder.Y.Offset)
+				if x == 0 and y == 0 then
+					logo.bizarre.Position = UDim2.fromOffset(logo.left, logo.top)
+				else
+					local holder = logo.holder.Size
+					logo.bizarre.Position = UDim2.fromScale((logo.left + x) / holder.X.Offset, (logo.top + y) / holder.Y.Offset)
+				end
 			end
 			local star = logo.star
 			if star then

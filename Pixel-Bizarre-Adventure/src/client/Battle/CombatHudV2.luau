@@ -37,12 +37,16 @@ local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
+local MoveCatalog = require(ReplicatedStorage.Shared.Data.MoveCatalogData)
+local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local PixelUi = require(script.Parent.PixelUi)
 local FighterSprite = require(script.Parent.FighterSprite)
 local BattleGround = require(script.Parent.BattleGround)
+local BattleVfx = require(script.Parent.BattleVfx)
 local SpriteSheet = require(script.Parent.SpriteSheet)
 local Audio = require(script.Parent.Parent.Audio.Audio)
 local ClientSettings = require(script.Parent.Parent.Settings.ClientSettings)
@@ -142,6 +146,13 @@ type FighterView = {
 	hudRoot: Frame,
 	shadow: Frame,
 	sprite: Frame,
+	stand: Frame?,
+	standHome: UDim2,
+	standDirection: number,
+	standAnimation: number,
+	avatar: PresetAvatar.View?,
+	avatarLayer: Frame?,
+	avatarAnimation: number,
 	aura: Frame,
 	flash: Frame,
 	marker: Frame,
@@ -168,6 +179,9 @@ local GROUND_Y = 108
 local DOCK_Y = 127
 local DOCK_H = PixelUi.NATIVE_HEIGHT - DOCK_Y
 local FEET_Y = 116
+-- At the battle camera’s three-quarter angle and 11° FOV, the classic R6
+-- body projects to rows 32–88 of the 96px canvas, matching PlayerBodyTan.
+local BATTLE_AVATAR_FRAMING = table.freeze({ distance = 44.743, targetY = 0.598, elevation = 0 })
 local PLATE_W = 50
 local MINIBOSS_PLATE_W = 58
 -- Player 1 stands center-left; Companion 1 and 2 stand behind with subtle depth stagger.
@@ -224,7 +238,7 @@ local CENTER_X = 67
 local CENTER_W = 160
 local RIGHT_X = 228
 local RIGHT_W = 92
-local SKILL_ROWS = 4
+local SKILL_ROWS = 8
 local TARGET_ROWS = 3
 
 type MenuEntry = "Attack" | "Skills" | "Guard" | "Belt"
@@ -360,6 +374,9 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local stageNight: string? = nil
 	local fighterLayer = PixelUi.frame(root, "Fighters", 0, 0, PixelUi.NATIVE_WIDTH, ARENA_H)
 	fighterLayer.ClipsDescendants = true
+	local effectLayer = PixelUi.frame(root, "Effects", 0, 0, PixelUi.NATIVE_WIDTH, ARENA_H)
+	effectLayer.ClipsDescendants = true
+	effectLayer.ZIndex = 3
 	local hud = Hud.frame(overlay, "Hud", 0, 0, PixelUi.NATIVE_WIDTH, PixelUi.NATIVE_HEIGHT)
 	-- Fighter plates, statuses and callouts, clipped to the arena like the sprites.
 	local fighterHud = Hud.frame(hud, "FighterPlates", 0, 0, PixelUi.NATIVE_WIDTH, ARENA_H)
@@ -477,10 +494,18 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	end
 
 	local skillsBody = Hud.frame(centerFill, "Skills", 0, 9, CENTER_W - 2, DOCK_H - 11)
+	local skillsScroll = Instance.new("ScrollingFrame")
+	skillsScroll.Name = "Moves"
+	skillsScroll.Size = UDim2.fromScale(1, 1)
+	skillsScroll.BackgroundTransparency = 1
+	skillsScroll.BorderSizePixel = 0
+	skillsScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	skillsScroll.ScrollBarThickness = 3
+	skillsScroll.Parent = skillsBody
 	local skillRows: { Row } = {}
 	for i = 1, SKILL_ROWS do
 		-- name | cost | tag | note
-		table.insert(skillRows, makeRow(skillsBody, `Skill{i}`, (i - 1) * 10, { 66, 20, 26, 40 }))
+		table.insert(skillRows, makeRow(skillsScroll, `Skill{i}`, (i - 1) * 10, { 66, 20, 26, 40 }))
 	end
 
 	local beltBody = Hud.frame(centerFill, "Belt", 0, 9, CENTER_W - 2, DOCK_H - 11)
@@ -782,7 +807,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 
 	local function optionFor(snapshot: Snapshot, moveId: string): PrimaryOption?
 		for _, option in snapshot.primaryOptions do
-			if option.moveId == moveId then
+			if option.moveId == moveId or (moveId == "BasicStrike" and option.isBasic) then
 				return option
 			end
 		end
@@ -792,7 +817,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 	local function skillOptions(snapshot: Snapshot): { PrimaryOption }
 		local list: { PrimaryOption } = {}
 		for _, option in snapshot.primaryOptions do
-			if option.moveId ~= "BasicStrike" and option.moveId ~= "Defend" then
+			if not option.isBasic and option.moveId ~= "BasicStrike" and option.moveId ~= "Defend" then
 				table.insert(list, option)
 			end
 		end
@@ -881,7 +906,27 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local isPlayer = actor.spriteKey == "PlayerIdle"
 		local look = if isPlayer then callbacks.playerAppearance else nil
 		local layers = if isPlayer then callbacks.playerSprites else nil
+		local stand = if actor.standSpriteKey then FighterSprite.create(holder, actor.standSpriteKey, facingLeft) else nil
+		local standDirection = if facingLeft then -1 else 1
+		local standHome = UDim2.fromOffset(-16 * standDirection, -5)
+		if stand then
+			stand.Position = standHome
+			stand.Visible = false
+		end
 		local sprite = FighterSprite.create(holder, actor.spriteKey, facingLeft, look, layers, actor.silhouette)
+		local avatarLayer: Frame? = nil
+		local avatar: PresetAvatar.View? = nil
+		if isPlayer and look then
+			local layer = PixelUi.frame(holder, "PlayerR6", 0, 0, FighterSprite.CANVAS, FighterSprite.CANVAS)
+			layer.Visible = false
+			avatarLayer = layer
+			avatar = PresetAvatar.mount(layer, look, function()
+				layer:SetAttribute("Ready", true)
+				layer.Visible = sprite.Visible
+				sprite.Visible = false
+			end, BATTLE_AVATAR_FRAMING)
+			avatar.pose("Idle", 0)
+		end
 		local flash = PixelUi.frame(holder, "HitFlash", 34, 28, 28, 60, Colors.Hp)
 		flash.BackgroundTransparency = 1
 
@@ -955,6 +1000,13 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			hudRoot = hudHolder,
 			shadow = shadow,
 			sprite = sprite,
+			stand = stand,
+			standHome = standHome,
+			standDirection = standDirection,
+			standAnimation = 0,
+			avatar = avatar,
+			avatarLayer = avatarLayer,
+			avatarAnimation = 0,
 			aura = aura,
 			flash = flash,
 			marker = marker,
@@ -1118,7 +1170,10 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			local isMiniboss = actor.enemyTier == "Miniboss"
 			local onFire = actor.onFireTurnsRemaining > 0
 			local active = actor.id == snapshot.activeActorId
-			view.sprite.Visible = not down
+			local avatarLayer = view.avatarLayer
+			local avatarReady = avatarLayer ~= nil and avatarLayer:GetAttribute("Ready") == true
+			view.sprite.Visible = not down and not avatarReady
+			if avatarLayer then avatarLayer.Visible = not down and avatarReady end
 			view.shadow.Visible = not down
 			view.aura.Visible = onFire and not down
 			view.marker.Visible = active and snapshot.outcome == "InProgress" and not isBoss
@@ -1529,12 +1584,14 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		centerTag.Text = hoverNote or "PRI - ENDS TURN"
 		centerTag.TextColor3 = if hoverNote then Colors.Heavy else Colors.Active
 		local list = skillOptions(snapshot)
+		skillsScroll.CanvasSize = UDim2.fromOffset(0, 20 * #list)
 		for i, row in skillRows do
 			local option = list[i]
 			row.box.Visible = option ~= nil
 			if option then
 				local usable = option.legality.canUse and not busy
-				local finisher = option.moveId == "Finisher" and option.legality.canUse
+				local move = MoveCatalog.ById[option.moveId]
+				local finisher = move ~= nil and move.trait == "Finisher" and option.legality.canUse
 				row.cells[1].Text = MOVE_NAME[option.moveId] or option.label
 				row.cells[2].Text = if option.staminaCost > 0 then `{option.staminaCost}ST` else "-"
 				row.cells[3].Text = TAG_SHORT[option.scalingTag] or ""
@@ -2272,13 +2329,52 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				task.delay(delay, work)
 			end
 		end
-		local function animate(actorId: string?, clip: SpriteSheet.Clip, delay: number)
+		local function animate(actorId: string?, clip: SpriteSheet.Clip, delay: number, standMove: boolean?)
 			local view = if actorId then fighters[actorId] else nil
 			if not view then
 				return
 			end
+			local stand = if standMove then view.stand else nil
+			if stand then
+				schedule(delay, function()
+					if not stand.Parent or not lastSnapshot or lastSnapshot.battleId ~= snapshot.battleId then return end
+					view.standAnimation += 1
+					local token = view.standAnimation
+					stand.Visible = true
+					local moving = not GuiService.ReducedMotionEnabled
+					local function current(): boolean
+						return stand.Parent ~= nil and view.standAnimation == token
+					end
+					if moving then
+						TweenService:Create(stand, TweenInfo.new(0.08), {
+							Position = view.standHome + UDim2.fromOffset(view.standDirection * 18, 0),
+						}):Play()
+					end
+					FighterSprite.play(stand, clip, function()
+						if not current() then return end
+						if moving then
+							TweenService:Create(stand, TweenInfo.new(0.08), { Position = view.standHome }):Play()
+							task.wait(0.08)
+						end
+						if not current() then return end
+						stand.Position = view.standHome
+						stand.Visible = false
+					end)
+				end)
+				return
+			end
 			local sprite = view.sprite
 			schedule(delay, function()
+				local avatar = view.avatar
+				if avatar and view.avatarLayer and view.avatarLayer.Visible then
+					view.avatarAnimation += 1
+					local token = view.avatarAnimation
+					avatar.pose(if clip == "guard" then "Guard" elseif clip == "hit" then "Hit" else "Strike", 0)
+					task.delay(0.22, function()
+						if view.avatarAnimation == token and sprite.Parent then avatar.pose("Idle", 0) end
+					end)
+					return
+				end
 				if sprite.Parent then
 					FighterSprite.play(sprite, clip)
 				end
@@ -2290,7 +2386,8 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local acted: { [string]: boolean } = {}
 		for i = from, #snapshot.log do
 			local event = snapshot.log[i]
-			if event.actorId and event.actorId ~= lastActor and (event.kind == "Action" or event.kind == "Damage" or event.kind == "Guard") then
+			if event.actorId and event.actorId ~= lastActor
+				and (event.kind == "Action" or event.kind == "Damage" or event.kind == "Guard" or event.vfxKey ~= nil) then
 				if lastActor ~= nil then
 					beat += 1
 					table.clear(acted)
@@ -2298,9 +2395,25 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				lastActor = event.actorId
 			end
 			local baseDelay = beat * TURN_BEAT_SECONDS
+			local moveInfo = if event.moveId then MoveCatalog.ById[event.moveId] else nil
+			local standMove = moveInfo ~= nil and moveInfo.presentationActor == "Stand"
+			local vfxKey = event.vfxKey
+			if vfxKey then
+				local source = event.actorId and fighters[event.actorId]
+				local target = event.targetId and fighters[event.targetId]
+				if source and target then
+					schedule(baseDelay, function()
+						if not effectLayer.Parent or not source.root.Parent or not target.root.Parent
+							or not lastSnapshot or lastSnapshot.battleId ~= snapshot.battleId then return end
+						local from, to = source.root.Position, target.root.Position
+						BattleVfx.play(vfxKey, effectLayer, Vector2.new(from.X.Offset + 48, from.Y.Offset + 53),
+							Vector2.new(to.X.Offset + 48, to.Y.Offset + 53), event.kind == "Damage", HIT_DELAY)
+					end)
+				end
+			end
 			if event.kind == "Action" and event.actorId and event.moveId ~= "Defend" then
 				acted[event.actorId] = true
-				animate(event.actorId, attackClip(event.moveId), baseDelay)
+				animate(event.actorId, event.clipKey or attackClip(event.moveId), baseDelay, standMove)
 			elseif event.kind == "Guard" then
 				animate(event.actorId, "guard", baseDelay)
 				schedule(baseDelay, function() Audio.sfx("Guard") end)
@@ -2308,10 +2421,10 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			if event.kind == "Damage" and event.targetId then
 				if event.actorId and not acted[event.actorId] then
 					acted[event.actorId] = true
-					animate(event.actorId, attackClip(event.moveId), baseDelay)
+					animate(event.actorId, event.clipKey or attackClip(event.moveId), baseDelay, standMove)
 				end
 				animate(event.targetId, "hit", baseDelay + HIT_DELAY)
-				local clip = attackClip(event.moveId)
+				local clip = event.clipKey or attackClip(event.moveId)
 				local targetView = fighters[event.targetId]
 				schedule(baseDelay + HIT_DELAY, function()
 					Audio.sfx(if clip == "heavy" or clip == "finisher" then "HeavyHit" else "Hit")

@@ -1,6 +1,13 @@
 # Phase status
 
-**Phases 0–6.1 Backend Complete.** The live campaign progression bridge and onboarding funnel are wired. Phase 4–6 client screens and Studio playtesting are next.
+**Phases 0–6.1 backend milestones implemented.** The live campaign progression bridge and onboarding funnel are wired. Launch still requires player-facing integration and end-to-end playtesting.
+
+## December 2 playability review
+
+- The local combat integration build is based on GitHub `main` at `c4d8e00`. It includes the Character Select save changes, Emerald Splash playback with a pixel fallback, and the Bag's Skills loadout editor. The new character slots still need an isolated real DataStore restart check.
+- The campaign snapshot exposes `loadout.equipped`, `loadout.available`, and `loadout.slotLimit` after Origin selection. Submit `SaveLoadout` through `CampaignRemotes.SubmitCampaignAction` with the snapshot's `sessionId` and `expectedRevision`, plus `loadout = { slotMoveIds, finisherMoveId? }`. Only the Hub may save a loadout. Defend is free and automatic. Keep Basic Strike in the selection for the current HUD. A successful reply returns the saved loadout.
+- The current catalog covers the existing combat moves. The server validates the selection again for combat and rejects a move that is unavailable or unequipped. Stand-origin players and campaign companions no longer inherit Hamon Interrupt. The full technique and racial kits, personal Stand acquisition and equipping, combat mastery swaps, cyberware actives, and the full VFX pass are still pending.
+- Next backend checkpoint is a fresh-player journey through starter acquisition, equipping origin-specific moves, seeing their combat effects, and retaining the build after rejoin. Keep admin and preview selections outside that acceptance check. Follow with live gear/stat modifiers, Castle and companion behaviors, and a published tester walkthrough.
 
 - Verification baseline: Rojo build, shared Luau analysis, server compilation, and 17/17 Lune suites passed. On Windows, run `scripts/check.ps1` for the build, analysis, and suites.
 - **DataStore restart PASS** in the isolated Studio place on November 26, 2026. Both origins restored their saved state in a fresh server. [Restart evidence](PHASE_ARCHIVE_0_3.md#isolated-datastore-restart)

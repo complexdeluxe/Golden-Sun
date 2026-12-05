@@ -3,6 +3,7 @@
 local Appearance = require("./CharacterAppearanceTypes")
 local Combat = require("./CombatTypes")
 local Inventory = require("./InventoryTypes")
+local Loadout = require("./LoadoutTypes")
 local Map = require("./MapTypes")
 local Save = require("./SaveTypes")
 local Assets = require("./AssetManifest")
@@ -40,7 +41,7 @@ export type PartView = {
 	act: number,
 	title: string,
 	state: "Locked" | "Available" | "Cleared",
-	-- Shown on a locked Part, for example "Complete Part 3 Dungeon 3".
+	-- Shown on a locked Part, for example "Complete Part 3 Castle".
 	requirement: string?,
 	clearedNodes: number,
 	totalNodes: number,
@@ -108,6 +109,7 @@ export type CampaignSnapshot = {
 	focusPart: number?,
 	party: PartyView?,
 	stats: StatsView?,
+	loadout: Loadout.View?,
 }
 
 return table.freeze({})

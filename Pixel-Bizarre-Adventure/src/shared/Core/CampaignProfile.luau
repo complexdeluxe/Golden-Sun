@@ -5,6 +5,7 @@ local Combat = require("../Contracts/CombatTypes")
 local Hub = require("../Contracts/HubTypes")
 local Inventory = require("../Contracts/InventoryTypes")
 local Map = require("../Contracts/MapTypes")
+local Loadout = require("../Contracts/LoadoutTypes")
 local Remote = require("../Contracts/RemoteContract")
 local Save = require("../Contracts/SaveTypes")
 local Starter = require("../Data/CampaignStarter")
@@ -13,6 +14,7 @@ local Progression = require("./CampaignProgression")
 local Stats = require("./CharacterStats")
 local Companions = require("../Data/CompanionCatalog")
 local Encounters = require("../Data/ActOneEncounters")
+local LoadoutValidator = require("./LoadoutValidator")
 
 export type Profile = {
 	version: number,
@@ -28,6 +30,8 @@ export type Profile = {
 	party: { string }?,
 	-- Stat points spent (CharacterStats).
 	stats: Stats.Spent,
+	equippedLoadout: Loadout.Saved?,
+	starterStand: "silver_chariot"?,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -147,6 +151,8 @@ function Profile.decode(value: unknown): Profile?
 	return {
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
+		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
+		starterStand = if raw.starterStand == "silver_chariot" then "silver_chariot" else nil,
 	}
 end
 

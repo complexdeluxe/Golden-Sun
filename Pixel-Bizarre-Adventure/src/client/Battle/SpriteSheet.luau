@@ -2,10 +2,8 @@
 -- Plays a horizontal fighter sheet from AssetManifest on a 96 x 96 canvas.
 --
 -- Each sheet is one row of 96 x 96 frames, grounded on row 88 like the static
--- idles. The manifest names the states (idle/guard/hit/basic/skill/heavy/
--- finisher) but not which frame is which, so CLIPS below is the client's
--- reading of the uploaded sheets. A clip frame past the sheet's frame count is
--- skipped, and a clip with no frames left plays idle.
+-- idles. Each sheet selects its own clip layout. The current nine- and
+-- ten-frame sheets share the first seven cells and differ on Heavy and Finisher.
 --
 -- A sheet is used when the server's spriteKey is a sheet key, or when it is a
 -- static idle whose character has a sheet (SHEET_FOR_STATIC). Everything else
@@ -20,10 +18,11 @@ export type Sheet = {
 	key: AssetManifest.AssetKey,
 	assetId: string,
 	frames: number,
+	clips: { [Clip]: { number } },
 }
 
 export type Player = {
-	play: (self: Player, clip: Clip) -> (),
+	play: (self: Player, clip: Clip, finished: (() -> ())?) -> (),
 	current: (self: Player) -> (Clip, number),
 	destroy: (self: Player) -> (),
 }
@@ -49,14 +48,21 @@ local SHEET_FOR_STATIC: { [string]: string } = {
 }
 
 -- 1-based frame numbers per state.
-local CLIPS: { [Clip]: { number } } = {
+local TEN_FRAME_CLIPS: { [Clip]: { number } } = {
 	idle = { 1, 2 },
 	guard = { 3 },
 	hit = { 4 },
 	basic = { 5, 6 },
 	skill = { 7 },
-	heavy = { 8 },
-	finisher = { 9, 10 },
+	heavy = { 8, 9 },
+	finisher = { 10 },
+}
+local NINE_FRAME_CLIPS = table.clone(TEN_FRAME_CLIPS)
+NINE_FRAME_CLIPS.heavy = { 8 }
+NINE_FRAME_CLIPS.finisher = { 9 }
+
+local CLIPS_FOR_KEY: { [string]: { [Clip]: { number } } } = {
+	SilverChariotSheet = NINE_FRAME_CLIPS,
 }
 
 -- Seconds per frame, and how long the last frame of a one-shot is held
@@ -75,7 +81,6 @@ local HOLD_SECONDS: { [Clip]: number } = {
 local SpriteSheet = {}
 
 SpriteSheet.FRAME = FRAME
-SpriteSheet.CLIPS = CLIPS
 
 -- The sheet for a server spriteKey, or nil when it has none or it is unset.
 function SpriteSheet.forKey(spriteKey: string?): Sheet?
@@ -90,13 +95,13 @@ function SpriteSheet.forKey(spriteKey: string?): Sheet?
 	if type(id) ~= "string" or id == UNSET then
 		return nil
 	end
-	return { key = key :: any, assetId = id, frames = FRAME_COUNTS[key] }
+	return { key = key :: any, assetId = id, frames = FRAME_COUNTS[key], clips = CLIPS_FOR_KEY[key] or TEN_FRAME_CLIPS }
 end
 
 -- The frames a clip plays on this sheet. Idle always has at least frame 1.
 function SpriteSheet.framesFor(sheet: Sheet, clip: Clip): { number }
 	local frames: { number } = {}
-	for _, frame in CLIPS[clip] do
+	for _, frame in sheet.clips[clip] do
 		if frame <= sheet.frames then
 			table.insert(frames, frame)
 		end
@@ -162,7 +167,7 @@ function SpriteSheet.player(image: ImageLabel, sheet: Sheet, facingLeft: boolean
 
 	local self = {} :: Player
 
-	function self.play(_self: Player, wanted: Clip)
+	function self.play(_self: Player, wanted: Clip, finished: (() -> ())?)
 		if not alive then
 			return
 		end
@@ -185,7 +190,8 @@ function SpriteSheet.player(image: ImageLabel, sheet: Sheet, facingLeft: boolean
 			end
 			task.wait(HOLD_SECONDS[wanted] or 0.2)
 			if running(mine) then
-				idle()
+				if finished then finished() end
+				if running(mine) then idle() end
 			end
 		end)
 	end

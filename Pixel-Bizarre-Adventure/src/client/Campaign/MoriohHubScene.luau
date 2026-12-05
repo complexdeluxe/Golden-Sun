@@ -9,17 +9,21 @@
 -- Day and night crossfade on server time, so every player in a server sees
 -- the same sky. The train also runs on server time; cars are local and random.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
+local Appearance = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local Art = require(ReplicatedStorage.Shared.Data.MoriohHubArt)
 local Layout = require(ReplicatedStorage.Shared.Data.PublicHubLayout)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local Audio = require(script.Parent.Parent.Audio.Audio)
+local Looks = require(script.Parent.Parent.Title.Looks)
+local HubAvatar = require(script.Parent.HubAvatar)
 
 -- One full day takes CYCLE seconds; each change of light fades over FADE.
 local CYCLE = 600
@@ -31,7 +35,7 @@ local TRAIN_TIME = 4
 local CAR_SPEED = 110 -- map pixels per second
 -- Players are drawn at this size on the FighterSprite 96 x 96 canvas.
 local PLAYER_SCALE = 0.5
-local FEET_ROW = 88
+local STEP_LIFT = table.freeze({ 0, 1, 2, 1, 0, 1, 2, 1 })
 local HOVER_GROW = 1.08
 local HOVER_LIFT = 2
 local HOVER_YELLOW = Color3.fromRGB(255, 214, 64)
@@ -289,7 +293,10 @@ local function new(
 	end
 
 	-- Players ---------------------------------------------------------------
-	type Walker = { holder: Frame, sprite: Frame, x: number, facingLeft: boolean }
+	type Walker = {
+		holder: Frame, sprite: Frame?, x: number?, facingLeft: boolean, look: string?, stepDistance: number,
+		avatar: HubAvatar.Avatar?, avatarReady: boolean,
+	}
 	local walkers: { [Player]: Walker } = {}
 	local function walkerFor(player: Player): Walker
 		local found = walkers[player]
@@ -298,7 +305,11 @@ local function new(
 		local size = Instance.new("UIScale")
 		size.Scale = PLAYER_SCALE
 		size.Parent = holder
-		local walker = { holder = holder, sprite = FighterSprite.create(holder, "PlayerIdle", false), x = 0, facingLeft = false }
+		local walker: Walker = { holder = holder, facingLeft = false, stepDistance = 0, avatarReady = false }
+		walker.avatar = HubAvatar.mount(holder, player, function()
+			walker.avatarReady = true
+			if walker.sprite then walker.sprite:Destroy(); walker.sprite = nil end
+		end)
 		walkers[player] = walker
 		return walker
 	end
@@ -309,7 +320,7 @@ local function new(
 	end
 	local leaving = Players.PlayerRemoving:Connect(dropWalker)
 
-	local function placePlayers()
+	local function placePlayers(deltaTime: number)
 		local seen: { [Player]: boolean } = {}
 		for _, player in Players:GetPlayers() do
 			local character = player.Character
@@ -321,17 +332,39 @@ local function new(
 			if x < 0 or x > Art.Width or y < 0 or y > Art.Height or math.abs(position.Y - Layout.WorldY) > 20 then continue end
 			seen[player] = true
 			local walker = walkerFor(player)
-			if math.abs(x - walker.x) > 0.05 then
-				local facingLeft = x < walker.x
-				if facingLeft ~= walker.facingLeft then
-					walker.facingLeft = facingLeft
-					walker.sprite:Destroy()
-					walker.sprite = FighterSprite.create(walker.holder, "PlayerIdle", facingLeft)
-				end
+			local encoded = player:GetAttribute("PBA_HubLook")
+			local look = if type(encoded) == "string" then encoded else nil
+			local lastX = walker.x
+			local facingLeft = if lastX and math.abs(x - lastX) > 0.05 then x < lastX else walker.facingLeft
+			local sprite = walker.sprite
+			if not walker.avatarReady and (not sprite or look ~= walker.look or facingLeft ~= walker.facingLeft) then
+				if sprite then sprite:Destroy() end
+				local skin, hair, tint = string.match(look or "", "^([^/]+)/([^/]+)/(.*)$")
+				local appearance: Appearance.Appearance? = if skin and hair then {
+					skinToneId = skin :: Appearance.SkinToneId, hairStyleId = hair :: Appearance.HairStyleId,
+					hairColorHex = if tint ~= "" then tint else nil,
+				} else nil
+				local sprites = if appearance then Looks.spritesFor(appearance) else nil
+				sprite = FighterSprite.create(walker.holder, if appearance then nil else "PlayerIdle", facingLeft, appearance, sprites)
+				walker.sprite, walker.look, walker.facingLeft = sprite, look, facingLeft
 			end
 			walker.x = x
+			local velocity = hrp.AssemblyLinearVelocity
+			if walker.avatar then walker.avatar.update(deltaTime, velocity) end
+			if sprite then
+				local speed = Vector2.new(velocity.X, velocity.Z).Magnitude
+				local walking = speed > 0.5
+				if walking then
+					walker.stepDistance = (walker.stepDistance + speed / Layout.StudsPerPixel * deltaTime) % (#STEP_LIFT * 2)
+				else
+					walker.stepDistance = 0
+				end
+				local lift = if walking and not GuiService.ReducedMotionEnabled
+					then STEP_LIFT[math.floor(walker.stepDistance / 2) % #STEP_LIFT + 1] else 0
+				sprite.Position = UDim2.fromOffset(0, -lift)
+			end
 			-- The UIScale shrinks the 96 px canvas from its top-left corner.
-			walker.holder.Position = UDim2.fromOffset(math.round(x - 48 * PLAYER_SCALE), math.round(y - FEET_ROW * PLAYER_SCALE))
+			walker.holder.Position = UDim2.fromOffset(math.round(x - 48 * PLAYER_SCALE), math.round(y - FighterSprite.FEET_ROW * PLAYER_SCALE))
 			walker.holder.ZIndex = 2 * (10 + math.round(y))
 		end
 		for player in walkers do
@@ -448,7 +481,7 @@ local function new(
 				table.remove(cars, index)
 			end
 		end
-		placePlayers()
+		placePlayers(dt)
 	end
 	frame(0)
 	local render = RunService.RenderStepped:Connect(frame)

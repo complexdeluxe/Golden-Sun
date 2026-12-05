@@ -26,6 +26,7 @@ local SlotStore = require(script.Parent.SlotStore)
 local Looks = require(script.Parent.Looks)
 local TitleConnection = require(script.Parent.TitleConnection)
 local MenuMotion = require(script.Parent.MenuMotion)
+local PresetAvatar = require(script.Parent.PresetAvatar)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
 
 local Colors = MenuKit.Colors
@@ -62,12 +63,12 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local gender: SlotStore.Gender = "Male"
 	local age = DEFAULT_AGE
 	local origin: SlotStore.Origin = "Part3_Stand"
-	local model: SlotStore.Model = "Custom2D"
+	local useRig = true
 	local bloodlineId: string? = nil
 	local rollsLeft = ROLLS
 	local typedName = ""
 	local hintText = ""
-	local pose: "Idle" | "Walk" = "Idle"
+	local pose: "Idle" | "Walk" | "Guard" = "Idle"
 	local checking = false
 
 	MenuKit.veil(root, 0.55)
@@ -204,9 +205,22 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	scale.Scale = figureScale
 	scale.Parent = figure
 	local preview = CampaignUi.preview(figure, "Preview", 0, 0)
+	local rigLayer = PixelUi.frame(pedestal, "PresetR6Figure", figureLeft, figureTop, 96, 96)
+	rigLayer.ZIndex = 2
+	local rigScale = Instance.new("UIScale")
+	rigScale.Scale = figureScale
+	rigScale.Parent = rigLayer
+	rigLayer.Visible = false
+	local rigReady = false
+	local preset = PresetAvatar.mount(rigLayer, look, function()
+		rigReady = true
+		rigLayer.Visible = useRig
+		figure.Visible = not useRig
+		if useRig then viewLabel.Text = "VIEW: R6 PRESET" end
+	end)
 	local idle = MenuKit.button(pedestal, "Idle", 10, 176, 48, 17, "IDLE", "Gold", MenuKit.TINY)
 	local walk = MenuKit.button(pedestal, "Walk", 62, 176, 56, 17, "WALK 8F", nil, MenuKit.TINY)
-	local guard = MenuKit.button(pedestal, "Guard", 122, 176, 56, 17, "GUARD", "Muted", MenuKit.TINY)
+	local guard = MenuKit.button(pedestal, "Guard", 122, 176, 56, 17, "GUARD", nil, MenuKit.TINY)
 
 	local summary = MenuKit.label(root, "Summary", 216, 276, 208, 12, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 	local summaryTwo = MenuKit.label(root, "SummaryTwo", 216, 289, 208, 12, "", MenuKit.TINY, Colors.Gold, Enum.TextXAlignment.Center)
@@ -221,9 +235,9 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local hamon = MenuKit.button(right, "Hamon", 10, 40, 88, 22, "P1: HAMON")
 	local stand = MenuKit.button(right, "Stand", 102, 40, 88, 22, "P3: STAND")
 	MenuKit.label(right, "ModelLabel", 10, 68, 180, 14, "CHARACTER MODEL", MenuKit.SMALL, Colors.Cyan)
-	local avatar = MenuKit.button(right, "Avatar", 10, 84, 100, 20, "ROBLOX AVATAR", "Muted", MenuKit.TINY)
-	local custom = MenuKit.button(right, "Custom", 114, 84, 76, 20, "CUSTOM 2D", "Gold", MenuKit.TINY)
-	MenuKit.label(right, "ModelNote", 10, 107, 180, 10, "Uses player R6/R15 captured in 8 frames", MenuKit.TINY, Colors.Muted)
+	local avatar = MenuKit.button(right, "Avatar", 10, 84, 100, 20, "R6 PRESET", "Gold", MenuKit.TINY)
+	local custom = MenuKit.button(right, "Custom", 114, 84, 76, 20, "SPRITE", nil, MenuKit.TINY)
+	MenuKit.label(right, "ModelNote", 10, 107, 180, 10, "Preview your selected skin and hair", MenuKit.TINY, Colors.Muted)
 	MenuKit.divider(right, 8, 122, 184)
 
 	MenuKit.label(right, "AppearanceLabel", 10, 130, 100, 16, "APPEARANCE", MenuKit.SMALL, Colors.Text)
@@ -292,12 +306,18 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		roll.setStyle(if rollsLeft > 0 then "Gold" else "Muted")
 
 		preview.set(look, Looks.swatchHex(look.skinToneId), Looks.spritesFor(look))
-		viewLabel.Text = if model == "Custom2D" then "VIEW:  2D PIXEL SPRITE" else "VIEW:  8-FRAME AVATAR"
+		preset.set(look)
+		rigLayer.Visible = useRig and rigReady
+		figure.Visible = not rigLayer.Visible
+		viewLabel.Text = if useRig then (if rigReady then "VIEW: R6 PRESET" else "LOADING R6 PREVIEW") else "VIEW: 2D PIXEL SPRITE"
+		avatar.setStyle(if useRig then "Gold" else "Normal")
+		custom.setStyle(if useRig then "Normal" else "Gold")
 		idle.setStyle(if pose == "Idle" then "Gold" else "Normal")
 		walk.setStyle(if pose == "Walk" then "Gold" else "Normal")
+		guard.setStyle(if not useRig then "Muted" elseif pose == "Guard" then "Gold" else "Normal")
 		summary.Text = `{string.upper(gender)}  ·  AGE {age}  ·  {ORIGIN_TEXT[origin]}`
 		local lineText = if line then `{Bloodlines.upper(line.name)} BLOODLINE` else "NO BLOODLINE YET"
-		summaryTwo.Text = `{lineText}  ·  {if model == "Custom2D" then "2D SPRITE" else "R6 RIG"}`
+		summaryTwo.Text = lineText
 
 		male.setStyle(if gender == "Male" then "Primary" else "Normal")
 		female.setStyle(if gender == "Female" then "Primary" else "Normal")
@@ -386,10 +406,12 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(avatar.button.Activated, function()
-		callbacks.toast("Roblox avatar capture is coming soon.")
+		useRig = true
+		refresh()
 	end)
 	on(custom.button.Activated, function()
-		model = "Custom2D"
+		useRig = false
+		if pose == "Guard" then pose = "Idle" end
 		refresh()
 	end)
 	on(idle.button.Activated, function()
@@ -401,7 +423,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(guard.button.Activated, function()
-		callbacks.toast("Guard frames come with the 8-frame avatar.")
+		if useRig then pose = "Guard"; refresh() end
 	end)
 	on(random.button.Activated, function()
 		look = Looks.random()
@@ -477,7 +499,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			level = 1,
 			appearance = table.clone(look),
 			origin = origin,
-			model = model,
+			model = "Custom2D",
 		})
 	end)
 
@@ -485,8 +507,12 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	task.spawn(function()
 		local tick = 0
 		while not closed do
-			local step = if pose == "Walk" then 0.14 else 0.5
-			task.wait(step)
+			local delta = task.wait(if useRig then 0.05 elseif pose == "Walk" then 0.14 else 0.5)
+			if closed then break end
+			if useRig and rigReady then
+				preset.pose(pose, delta)
+				continue
+			end
 			tick += 1
 			local lift = if pose == "Walk" then (if tick % 2 == 0 then 0 else -2) else (if tick % 2 == 0 then 0 else -1)
 			local sway = if pose == "Walk" then (if tick % 4 < 2 then 1 else -1) else 0

@@ -176,21 +176,26 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 		appearanceSprites = story.sprites,
 	})
 
-	-- 1. Rain, lightning, the empty crash site.
+	-- 1. Year card on black, then rain, lightning, and the empty crash site.
 	scene.startRain()
-	task.wait(1.6)
+	scene.titleCard("1868 — ENGLAND", "THE RAINING CARRIAGE CRASH", 1.8)
+	scene.fade(1, 0.8)
+	task.wait(0.6)
 	scene.lightning(1)
 	task.wait(0.3)
-	scene.fadeStageIn(2.6)
-	task.wait(0.6)
+	scene.fadeStageIn(2.2)
+	task.wait(0.5)
 
-	-- 2. Dario at the carriage, unseen.
-	scene.say("Dario Brando", "Ohh... what a fine ring these rich folks had on.", DARIO)
-	scene.say("Dario Brando", "And a gold pocket watch too! Heh heh... what a lucky day!", DARIO)
-	scene.say(name, "Hey! What are you doing over there?!")
-	scene.say("Dario Brando", "Huh?", DARIO)
-	scene.say("Dario's Wife", "Dario! Over there, someone saw us!", WIFE)
-	scene.say("Dario Brando", "Stay back, dear. I'll handle this.", DARIO)
+	-- 2. Dario at the carriage, unseen (portraits shown in silhouette before reveal).
+	local darioHidden = { spriteKey = "DarioIdle", hidden = true }
+	local wifeHidden = { spriteKey = "DarioWifeIdle", hidden = true }
+	local playerPortrait = { spriteKey = "PlayerIdle", hidden = false, appearance = story.appearance, sprites = story.sprites }
+	scene.say("Dario Brando", "Ohh... what a fine ring these rich folks had on.", DARIO, darioHidden)
+	scene.say("Dario Brando", "And a gold pocket watch too! Heh heh... what a lucky day!", DARIO, darioHidden)
+	scene.say(name, "Hey! What are you doing over there?!", nil, playerPortrait)
+	scene.say("Dario Brando", "Huh?", DARIO, darioHidden)
+	scene.say("Dario's Wife", "Dario! Over there, someone saw us!", WIFE, wifeHidden)
+	scene.say("Dario Brando", "Stay back, dear. I'll handle this.", DARIO, darioHidden)
 	scene.hideDialogue()
 
 	-- 3. Lightning reveals the standoff, then the HUD comes in.
@@ -214,6 +219,7 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 	scene.setBackdrop(true)
 	scene.showRainStreaks(true)
 	Audio.stopMusic()
+	-- Characters are already standing on stage here, so no duplicate dialogue portrait needed.
 	scene.say("Dario Brando", "Tch... this one's more trouble than a few trinkets are worth!", DARIO)
 	scene.say("Dario Brando", "Come on, woman, we're leaving!", DARIO)
 	scene.hideDialogue()
@@ -237,9 +243,9 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 
 	-- 6. Danny joins, the Origin is saved.
 	recruitDanny(scene)
+	-- Drop the cutscene backdrop before fading out so it never shows behind the Hub.
+	scene.setBackdrop(false)
 	if not story.preferred then
-		-- The picker draws on the battle screen under the scene.
-		scene.setBackdrop(false)
 		scene.fade(1, 0)
 	end
 	local origin = saveOrigin(battleGui, connection, story.preferred)
@@ -247,7 +253,7 @@ local function runStory(battleGui: ScreenGui, connection: TutorialConnection.Con
 	-- Fade into the hub on Morioh Cho Radio once the controller draws it.
 	MoriohHubScene.playDayTrackNext()
 	task.delay(0.4, function()
-		scene.fade(1, 1.2)
+		scene.fade(1, 1.0)
 		scene.destroy()
 	end)
 	return origin
