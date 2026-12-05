@@ -91,11 +91,42 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 	local screens = PixelUi.frame(root, "Screens", 0, 0, 320, 180)
 	local loading = PixelUi.label(root, "Loading", 0, 84, 320, 10, "LOADING...", Colors.TextDim, Enum.TextXAlignment.Center)
 
-	-- Just under the top bar, clear of the station buttons and START.
-	local toastOutline, toastFill = PixelUi.box(root, "Toast", 60, 16, 200, 14, Colors.PanelLight)
-	toastOutline.ZIndex = 10
+	-- Server-wide Rare Drop Top Ticker.
+	local TweenService = game:GetService("TweenService")
+	local rareBannerOutline, rareBannerFill = PixelUi.box(root, "RareDropBanner", 24, -18, 272, 13, Color3.fromRGB(22, 14, 38))
+	rareBannerOutline.BackgroundColor3 = CampaignUi.Colors.Gold
+	rareBannerOutline.ZIndex = 48
+	rareBannerOutline.Visible = false
+	local rareBannerLabel = PixelUi.label(rareBannerFill, "Text", 4, 1, 262, 10, "", CampaignUi.Colors.Gold, Enum.TextXAlignment.Center)
+	local rareToken = 0
+	local function announceRareDrop(who: string, itemName: string)
+		rareToken += 1
+		local token = rareToken
+		rareBannerLabel.Text = `★ {string.upper(who)} HAS OBTAINED {string.upper(itemName)} ★`
+		rareBannerOutline.Position = UDim2.fromOffset(24, -16)
+		rareBannerOutline.Visible = true
+		TweenService:Create(rareBannerOutline, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(24, 2),
+		}):Play()
+		task.delay(4.2, function()
+			if rareToken == token and rareBannerOutline.Parent then
+				local out = TweenService:Create(rareBannerOutline, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+					Position = UDim2.fromOffset(24, -18),
+				})
+				out.Completed:Once(function()
+					if rareToken == token then rareBannerOutline.Visible = false end
+				end)
+				out:Play()
+			end
+		end)
+	end
+
+	-- Compact fading toast pill.
+	local toastOutline, toastFill = PixelUi.box(root, "Toast", 84, 162, 152, 11, Color3.fromRGB(22, 16, 38))
+	toastOutline.BackgroundColor3 = CampaignUi.Colors.Gold
+	toastOutline.ZIndex = 46
 	toastOutline.Visible = false
-	local toastLabel = PixelUi.label(toastFill, "Text", 2, 0, 196, 12, "", Colors.Text, Enum.TextXAlignment.Center)
+	local toastLabel = PixelUi.label(toastFill, "Text", 3, 0, 144, 9, "", Colors.Text, Enum.TextXAlignment.Center)
 	local toastToken = 0
 	local mockBadge = PixelUi.label(root, "ServerBadge", 160, 2, 62, 10, "", Colors.Mock, Enum.TextXAlignment.Right)
 	mockBadge.ZIndex = 10
@@ -107,10 +138,24 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		toastToken += 1
 		local token = toastToken
 		toastLabel.Text = message
+		toastOutline.BackgroundTransparency = 1
+		toastFill.BackgroundTransparency = 1
+		toastLabel.TextTransparency = 1
 		toastOutline.Visible = true
+		TweenService:Create(toastOutline, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.1 }):Play()
+		TweenService:Create(toastFill, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.1 }):Play()
+		TweenService:Create(toastLabel, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 0 }):Play()
 		task.delay(TOAST_SECONDS, function()
-			if toastToken == token then
-				toastOutline.Visible = false
+			if toastToken == token and toastOutline.Parent then
+				local f1 = TweenService:Create(toastOutline, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
+				TweenService:Create(toastFill, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 }):Play()
+				TweenService:Create(toastLabel, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1 }):Play()
+				f1.Completed:Once(function()
+					if toastToken == token then
+						toastOutline.Visible = false
+					end
+				end)
+				f1:Play()
 			end
 		end)
 	end
@@ -324,6 +369,13 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		if active then
 			active:setBusy(busy)
 			active:render(current)
+			if current.scene.kind == "ActResults" and current.scene.result.outcome == "Clear" then
+				local drops = current.scene.result.rewards.items
+				if #drops > 0 and current.scene.result.nodeId == "Castle" then
+					local who = if options and options.identity and options.identity.name then options.identity.name else "A STAND USER"
+					announceRareDrop(who, drops[1].item.label)
+				end
+			end
 		elseif kind == "Tutorial" or kind == "OriginSelect" then
 			loading.Text = "STARTING THE TUTORIAL..."
 			task.defer(runTutorial, kind)

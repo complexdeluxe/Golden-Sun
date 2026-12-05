@@ -76,7 +76,7 @@ check("two waves on the Act snapshot, no Retreat, clear saved once", function()
 	local started = session.startFight(1)
 	assert(started.ok == true)
 	local snapshot = started.snapshot
-	assert(snapshot.waveIndex == 1 and snapshot.waveCount == 2 and snapshot.stageAssetKey == "TutorialStage")
+	assert(snapshot.waveIndex == 1 and snapshot.waveCount == 1 and snapshot.stageAssetKey == "TutorialStage")
 	assert(snapshot.retreatLegality.canUse == false and snapshot.activeActorId == "player")
 	local dario = nil
 	for _, actor in snapshot.actors do
@@ -99,10 +99,10 @@ check("two waves on the Act snapshot, no Retreat, clear saved once", function()
 	assert(mode.ok == true)
 	local final, presses = play(session, 1, mode.snapshot, true)
 	assert(final.outcome == "Victory", "the tutorial is winnable with plain strikes: " .. final.outcome)
-	assert(final.waveIndex == 2)
+	assert(final.waveIndex == 1)
 	local wife = nil
 	for _, actor in final.actors do
-		if actor.team == "Enemy" then wife = actor end
+		if actor.id == "wife" then wife = actor end
 	end
 	assert(wife and wife.spriteKey == "DarioWifeIdle")
 	assert(rows[1].tutorialCompleted == true and writes == 1)

@@ -34,9 +34,12 @@ local HallScreen = require(script.Parent.Parent.Lineage.HallScreen)
 local ActivitiesScreen = require(script.Parent.Parent.Activities.ActivitiesScreen)
 local WindowKit = require(script.Parent.Windows.WindowKit)
 local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
+local BazaarWindow = require(script.Parent.Windows.BazaarWindow)
 local PartyWindow = require(script.Parent.Windows.PartyWindow)
 local PartSelect = require(script.Parent.Windows.PartSelect)
 local StationWindow = require(script.Parent.Windows.StationWindow)
+local LevelFrame = require(script.Parent.Windows.LevelFrame)
+local HolyWarPlayerList = require(script.Parent.Windows.HolyWarPlayerList)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type ShopOffer = HubTypes.ShopOffer
@@ -105,20 +108,56 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	townScale.Scale = 0.5
 	townScale.Parent = townButtons
 	townButtons.ZIndex = 2
-	-- Only Bag and Party sit over the town for now (no level or yen yet).
-	local townBag = WindowKit.button(townButtons, "Bag", 10, 10, 112, 44, "BAG", "Normal", MenuKit.TITLE)
-	local townParty = WindowKit.button(townButtons, "Party", 130, 10, 112, 44, "PARTY", "Normal", MenuKit.TITLE)
+	-- Pixel Lineage-scaled Top-Left Player Card (Avatar + LevelFrame + Name/Title/XP + compact Bag/Party pills)
+	local hudBar = MenuKit.panel(townButtons, "PlayerCard", 6, 5, 224, 34, nil, MenuKit.Colors.Border, Color3.fromRGB(20, 14, 34)).frame
+	local hudAvatarBox = WindowKit.frame(hudBar, "AvatarBox", 4, 3, 28, 28, MenuKit.Colors.Input)
+	hudAvatarBox.ZIndex = 3
+	local hudAvatarImg = Instance.new("ImageLabel")
+	hudAvatarImg.Name = "Thumb"
+	hudAvatarImg.BackgroundTransparency = 1
+	hudAvatarImg.Size = UDim2.fromScale(1, 1)
+	hudAvatarImg.ZIndex = 3
+	hudAvatarImg.Parent = hudAvatarBox
+	task.spawn(function()
+		local ok, thumb = pcall(function()
+			return Players:GetUserThumbnailAsync(Players.LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+		end)
+		if ok and thumb and hudAvatarImg.Parent then
+			hudAvatarImg.Image = thumb
+		end
+	end)
+	LevelFrame.apply(hudAvatarBox, 1, 5)
+	local localUid = Players.LocalPlayer.UserId
+	local isDevUser = RunService:IsStudio() or localUid == 140138148 or localUid == 134390604 or (game.CreatorId ~= 0 and localUid == game.CreatorId)
+	local hudName = WindowKit.label(hudBar, "Name", 38, 2, 128, 12, string.upper(Players.LocalPlayer.DisplayName), 9, MenuKit.Colors.GoldHi)
+	local hudTitle = WindowKit.label(hudBar, "Title", 38, 13, 128, 10, if isDevUser then "<DEVELOPER>" else "<STAND USER>", 7, Color3.fromRGB(196, 152, 255))
+	local hudXpOuter = WindowKit.frame(hudBar, "XpTrack", 38, 24, 180, 6, Color3.fromRGB(12, 8, 22))
+	local hudXpFill = WindowKit.frame(hudXpOuter, "Fill", 0, 0, 40, 6, Color3.fromRGB(126, 86, 232))
+	local hudLvYen = WindowKit.label(hudBar, "LvYen", 142, 2, 76, 12, "LV 1  ·  0 Y", 8, MenuKit.Colors.Text, Enum.TextXAlignment.Right)
+
+	local townBag = WindowKit.button(townButtons, "Bag", 236, 8, 52, 24, "BAG", "Normal", 9)
+	local townParty = WindowKit.button(townButtons, "Party", 292, 8, 58, 24, "PARTY", "Normal", 9)
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
-	-- Top right: this server's name and clock, then MAIN MENU.
-	local serverBox = WindowKit.inset(townButtons, "ServerInfo", 300, 10, 206, 44, MenuKit.Colors.PanelDark, MenuKit.Colors.Border)
-	local serverStroke = serverBox:FindFirstChildOfClass("UIStroke")
-	if serverStroke then serverStroke.Thickness = 2 end
-	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "STUDIO"
-	WindowKit.label(serverBox, "Name", 0, 4, 206, 18, string.upper(serverName), MenuKit.TEXT, MenuKit.Colors.Gold, Enum.TextXAlignment.Center)
-	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 22, 206, 18, "", MenuKit.SMALL, MenuKit.Colors.Muted, Enum.TextXAlignment.Center)
+	-- Compact Top-Right: Server Name + SERVER AGE + compact MENU pill.
+	local serverBox = WindowKit.frame(townButtons, "ServerInfo", 392, 5, 166, 26)
+	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "MORIOH STUDIO"
+	local serverTitle = WindowKit.label(serverBox, "Name", 0, 1, 166, 12, string.upper(serverName), 8, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Right)
+	serverTitle.TextStrokeTransparency = 0.2
+	local clockLabel = WindowKit.label(serverBox, "Clock", 0, 13, 166, 12, "", 8, MenuKit.Colors.Text, Enum.TextXAlignment.Right)
+	clockLabel.TextStrokeTransparency = 0.25
+	local function formatServerAge(totalSeconds: number): string
+		local sec = math.max(0, math.floor(totalSeconds))
+		local hours = sec // 3600
+		local mins = (sec % 3600) // 60
+		local rem = sec % 60
+		if hours > 0 then
+			return string.format("SERVER AGE %dh %02dm", hours, mins)
+		end
+		return string.format("SERVER AGE %02d:%02d", mins, rem)
+	end
 	local function tickClock()
-		clockLabel.Text = "SERVER TIME " .. os.date("!%H:%M", math.floor(workspace:GetServerTimeNow())) .. " UTC"
+		clockLabel.Text = formatServerAge(workspace.DistributedGameTime)
 	end
 	tickClock()
 	local clockAlive = true
@@ -128,17 +167,16 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			if clockAlive then tickClock() end
 		end
 	end)
-	-- Leaving for the main menu rejoins the game, which opens on the title.
-	-- The first press asks; a second within a few seconds confirms.
-	local townMenu = WindowKit.button(townButtons, "MainMenu", 514, 10, 116, 44, "MAIN MENU", "Normal", MenuKit.TEXT)
+	-- Compact MENU button on far top-right; first press asks, second confirms.
+	local townMenu = WindowKit.button(townButtons, "MainMenu", 564, 8, 70, 22, "MENU", "Normal", 8)
 	local menuArmedAt = -math.huge
 	townMenu.button.Activated:Connect(function()
 		local now = os.clock()
 		if now - menuArmedAt > 3 then
 			menuArmedAt = now
-			townMenu.setText("SURE?")
+			townMenu.setText("REJOIN?")
 			task.delay(3, function()
-				if os.clock() - menuArmedAt >= 3 then townMenu.setText("MAIN MENU") end
+				if os.clock() - menuArmedAt >= 3 then townMenu.setText("MENU") end
 			end)
 			return
 		end
@@ -146,7 +184,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		townMenu.setText("LEAVING...")
 		if RunService:IsStudio() then
 			actions.toast("Main menu rejoins the game; that only works in a live server.")
-			townMenu.setText("MAIN MENU")
+			townMenu.setText("MENU")
 			return
 		end
 		local ok = pcall(function()
@@ -154,9 +192,23 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end)
 		if not ok then
 			actions.toast("Couldn't reach the main menu. Try again.")
-			townMenu.setText("MAIN MENU")
+			townMenu.setText("MENU")
 		end
 	end)
+	-- Mount Holy War X custom player list (replaces default Roblox leaderboard on top-right).
+	local currentLevelRef = 1
+	local currentBloodlineRef: string? = if actions.identity then actions.identity.bloodline else nil
+	local playerList = HolyWarPlayerList.mount(townControls, {
+		getLocalLevel = function() return currentLevelRef end,
+		getLocalClan = function() return currentBloodlineRef end,
+		toast = actions.toast,
+		onInspect = function(plr: Player)
+			local isMe = plr == Players.LocalPlayer
+			local lv = if isMe then currentLevelRef else (plr:GetAttribute("PbaLevel") :: number? or 1)
+			local clan = if isMe then (currentBloodlineRef or "No Affiliation") else "No Affiliation"
+			actions.toast(`{string.upper(plr.DisplayName)}  ·  LV {lv}  ·  {string.upper(clan)}`)
+		end,
+	})
 	local windowLayer = WindowKit.layer(root)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
@@ -767,12 +819,14 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		picker = nil
 		if open then open.destroy() end
 	end
-	local function openPopup(kind: "Bag" | "Party")
+	local function openPopup(kind: "Bag" | "Party" | "Shop")
 		if busy or overlay or openingStation or popup or picker then return end
 		local current = snapshot
 		if not current then return end
 		if kind == "Bag" then
 			popup = CharacterWindow.open(windowLayer, { actions = actions, identity = actions.identity, onClose = closePopup })
+		elseif kind == "Shop" then
+			popup = BazaarWindow.open(windowLayer, { actions = actions, onClose = closePopup })
 		else
 			local identity = actions.identity
 			popup = PartyWindow.open(windowLayer, {
@@ -995,21 +1049,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	setOut.button.Activated:Connect(venture)
 
 	local function openTab(tab: Station)
-		if tab == "Bag" or tab == "Party" then
+		if tab == "Bag" or tab == "Party" or (town and tab == "Shop") then
 			openPopup(tab)
 			return
 		end
 		if busy or overlay or openingStation or popup or picker or shopWindow then return end
 		station, selection = tab, nil
-		if town and tab == "Shop" then
-			local window = StationWindow.open(windowLayer, "Shop", "BAZAAR", closeShop)
-			shopWindow = window
-			frame.Parent = window.holder
-			frame.Visible = true
-			window.theme()
-			rerender()
-			return
-		end
 		showTown(false)
 		rerender()
 	end
@@ -1035,7 +1080,17 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local claimFirstDay = if firstDay and firstDay:IsA("RemoteFunction")
 			then function(): boolean return firstDay:InvokeServer() == true end
 			else nil
-		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay)
+		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay, {
+			onBonusYen = function(amount: number, source: string)
+				-- TODO(Wave 3): submit ClaimHubBonus server action for Yen award.
+				actions.toast(`★ {source}! +{amount} YEN!`)
+			end,
+			onInspectPlayer = function(plr: Player)
+				local isMe = plr == Players.LocalPlayer
+				local lv = if isMe then currentLevelRef else (plr:GetAttribute("PbaLevel") :: number? or 1)
+				actions.toast(`INSPECT: {string.upper(plr.DisplayName)}  ·  LV {lv}`)
+			end,
+		})
 	end
 
 	function self.render(_self: Screen.Screen, current: Snapshot)
@@ -1045,6 +1100,13 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		snapshot = current
 		local character = current.character
+		currentLevelRef = character.level
+		hudName.Text = string.upper(if actions.identity and actions.identity.name then actions.identity.name else Players.LocalPlayer.DisplayName)
+		hudLvYen.Text = `LV {character.level}  ·  {character.yen} Y`
+		local xpFrac = if character.level >= 100 then 1 else ((character.level % 10) / 10)
+		hudXpFill.Size = UDim2.fromOffset(math.max(12, math.round(180 * math.max(0.15, xpFrac))), 6)
+		LevelFrame.apply(hudAvatarBox, character.level, 5)
+		playerList.refresh()
 		local extra = if current.companion.state == "Recruited" then `+ {string.upper(current.companion.label)}` else nil
 		topBar.set("PUBLIC HUB", character.level, character.yen, extra)
 		preview.set(character.appearance, nil, character.appearanceSprites)
@@ -1065,7 +1127,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		hallButton.setState(if busy or openingStation or actions.isMock then "Disabled" else "Normal")
 		activityButton.setState(if busy or openingStation or actions.isMock then "Disabled" else "Normal")
 		local offered = current.companion.state == "Offered"
-		townParty.setText(if offered then "PARTY  NEW!" else "PARTY")
+		townParty.setText(if offered then "PARTY!" else "PARTY")
 		townParty.setStyle(if offered then "Gold" else "Normal")
 		local open = popup
 		if open then open.render(current) end
@@ -1086,6 +1148,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		closePicker()
 		closeShop()
 		clockAlive = false
+		playerList.destroy()
 		if townScene then townScene.destroy() end
 		if town then town.close() end
 		local open = overlay

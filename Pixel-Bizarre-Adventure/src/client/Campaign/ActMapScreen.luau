@@ -27,6 +27,8 @@ local Screen = require(script.Parent.Screen)
 local WindowKit = require(script.Parent.Windows.WindowKit)
 local PartArt = require(script.Parent.Windows.PartArt)
 local PartSelect = require(script.Parent.Windows.PartSelect)
+local DifficultyModal = require(script.Parent.Windows.DifficultyModal)
+local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
@@ -515,6 +517,60 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				confirm.Visible = true
 				return
 			end
+		end
+		if node.id ~= "Castle" then
+			-- Step 1: Difficulty & Possible Items Modal -> Step 2: Full-Screen 3/4-Step Pixel Lineage Expedition
+			local foeName = ""
+			local pData = PartArt.data(view.part)
+			for _, entry in pData.nodes do
+				if entry.id == node.id then foeName = entry.opponent break end
+			end
+			local currentSnap = snapshot
+			local partyNames: { string } = {}
+			if currentSnap and currentSnap.party then
+				for _, cid in currentSnap.party.members do
+					for _, card in currentSnap.party.roster do
+						if card.companionId == cid then
+							table.insert(partyNames, card.label)
+							break
+						end
+					end
+				end
+			end
+			DifficultyModal.open(layer, {
+				nodeId = node.id :: string,
+				nodeLabel = node.label,
+				part = view.part,
+				foeName = foeName,
+				onClose = function() end,
+				onPlay = function(pickedDiff, pickedMode)
+					PathChoiceOverlay.open(layer, {
+						nodeId = node.id :: string,
+						nodeLabel = node.label,
+						foeName = foeName,
+						part = view.part,
+						playerName = if actions.identity then actions.identity.name else nil,
+						playerLevel = if currentSnap then currentSnap.character.level else 1,
+						partyLabels = partyNames,
+						stageAsset = WindowKit.asset(node.stageAssetKey),
+						difficulty = pickedDiff,
+						runMode = pickedMode,
+						onBattle = function(runBonusYen: number, runBuffNote: string?)
+							if runBonusYen > 0 then
+								-- TODO(Wave 3): submit ClaimExpeditionBonus server action for Yen award.
+								actions.toast(`Expedition Loot: +{runBonusYen} Yen!`)
+							end
+							if runBuffNote then
+								actions.toast(`Expedition Buff Active: {runBuffNote}`)
+							end
+							local diffSuffix = if pickedDiff == "Extreme" then ":extreme" elseif pickedDiff == "Hard" then ":hard" else ""
+							actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
+						end,
+						onClose = function() end,
+					})
+				end,
+			})
+			return
 		end
 		actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id })
 	end)

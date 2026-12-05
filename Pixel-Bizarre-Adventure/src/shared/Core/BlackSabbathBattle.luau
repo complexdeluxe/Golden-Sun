@@ -13,10 +13,10 @@ local PLAYER = "player"
 local COMPANION = "companion"
 local SABBATH = "black_sabbath"
 local ALLOWED: Combat.ActionLegality = { canUse = true }
-local RING_LEAD_SECONDS = 0.15
-local RING_APPROACH_SECONDS = 1.15
-local RING_HIT_WINDOW_SECONDS = 0.75
-local RING_RESET_SECONDS = 0.30
+local RING_LEAD_SECONDS = 0.12
+local RING_APPROACH_SECONDS = 0.65
+local RING_HIT_WINDOW_SECONDS = 0.45
+local RING_RESET_SECONDS = 0.22
 
 export type ActOpponent = {
 	id: string,
@@ -1011,6 +1011,55 @@ end
 
 function Battle.startNextWave(state: State, opponent: ActOpponent, waveIndex: number)
 	Battle.startNextWaveGroup(state, { opponent }, waveIndex)
+end
+
+-- Adds a mid-fight reinforcement (e.g. Dario's Wife stepping into the front
+-- rank while Dario falls back, or a boss summoning adds).
+function Battle.addReinforcement(state: State, opponent: ActOpponent, frontRank: boolean?)
+	if state.actors[opponent.id] then return end
+	local enemy = actEnemy(opponent, state.level, state.act)
+	state.actors[opponent.id] = enemy
+	if not state.actOpponents then state.actOpponents = {} end
+	(state.actOpponents :: { [string]: ActOpponent })[opponent.id] = opponent
+	if frontRank then
+		table.insert(state.enemyIds, 1, opponent.id)
+		-- Insert into roster right before existing enemies so visual order puts frontRank first.
+		local insertAt = #state.roster + 1
+		for i, id in state.roster do
+			if id ~= PLAYER and id ~= COMPANION then
+				insertAt = i
+				break
+			end
+		end
+		table.insert(state.roster, insertAt, opponent.id)
+	else
+		table.insert(state.enemyIds, opponent.id)
+		table.insert(state.roster, opponent.id)
+	end
+	state.tieOrder[opponent.id] = 2 + #state.enemyIds
+	local target = if state.actors[PLAYER] and state.actors[PLAYER].view.hp > 0 then PLAYER else COMPANION
+	state.intents[opponent.id] = {
+		id = state.id .. ":" .. opponent.id .. ":" .. tostring(state.round + 1),
+		actorId = opponent.id,
+		moveId = "FlagJab",
+		label = opponent.jabLabel,
+		targetId = target,
+		landingTurn = state.round + 1,
+		telegraphKind = "Attack",
+		estimatedPower = opponent.jabPower or 8,
+		targeting = "Single",
+		stage = "Scheduled",
+		offensiveInterruptible = false,
+		uvCancelable = false,
+	}
+	if state.outcome == "Victory" then
+		state.outcome = "InProgress"
+		state.active = PLAYER
+		state.actors[PLAYER].view.primaryAvailable = true
+		state.actors[PLAYER].view.secondaryAvailable = true
+	end
+	syncPrimaryEnemy(state)
+	note(state, "Action", opponent.label .. " steps into the front rank!", opponent.id)
 end
 
 local function reject(state: State, code: Remote.SandboxErrorCode, message: string): Remote.SandboxResponse

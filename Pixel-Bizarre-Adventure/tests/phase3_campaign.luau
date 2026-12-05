@@ -257,7 +257,7 @@ local unauthorized = first.battle(3, { kind = "Get", request = { battleId = idF1
 assert(not unauthorized.ok and unauthorized.code == "BattleNotFound")
 local fight = battleAccepted(rival.battle(1, { kind = "Get", request = { battleId = idF1 } }))
 assert(fight.stageAssetKey == "OgreStreetStage" and fight.waveIndex == 1 and fight.waveCount == 1)
-assert(fight.actors[2].displayName == "Ogre Street Brawler" and fight.companion == nil)
+assert(fight.actors[2].displayName == "Street Thug" and fight.companion == nil)
 assert(#fight.belt.items == 1 and fight.belt.items[1].itemId == "MineralWater" and fight.belt.items[1].stock == 4)
 
 fight = attack(rival, 1, fight, "HeavyStrike")
@@ -377,7 +377,7 @@ local function advanceToDungeon(controller: typeof(first), userId: number, f1Rec
 	return advertisedBattle(controller, userId, dungeonMap, 3)
 end
 
-local hamonDungeon = advanceToDungeon(first, 1, assert(replayReceipt), "Ogre Street Knifeman")
+local hamonDungeon = advanceToDungeon(first, 1, assert(replayReceipt), "Jack the Ripper")
 assert(hamonDungeon.waveIndex == 1 and hamonDungeon.waveCount == 2 and not hamonDungeon.retreatLegality.canUse)
 assert(hamonDungeon.actors[2].displayName == "Ogre Street Lookout")
 local dungeonRetreat: Remote.ActBattleSecondaryRequest = {

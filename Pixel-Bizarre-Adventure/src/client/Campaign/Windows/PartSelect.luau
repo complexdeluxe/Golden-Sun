@@ -8,6 +8,7 @@
 -- the window's size and calls onPick; the campaign map then opens with that
 -- picture over it, fading away (see ActMapScreen and takeReveal).
 
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
@@ -98,11 +99,15 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	local body = window.body
 	body.ClipsDescendants = true
 
-	-- The selected Part's art behind everything, dimmed and greyed.
-	local backdrop = PixelUi.image(body, "Backdrop", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
-	backdrop.ScaleType = Enum.ScaleType.Crop
-	backdrop.ImageColor3 = Color3.fromRGB(120, 112, 136)
-	backdrop.ImageTransparency = 0.35
+	-- Crossfading dual backdrops so switching Parts fades smoothly instead of jump-cutting.
+	local backdropA = PixelUi.image(body, "BackdropA", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
+	backdropA.ScaleType = Enum.ScaleType.Crop
+	backdropA.ImageColor3 = Color3.fromRGB(120, 112, 136)
+	backdropA.ImageTransparency = 0.35
+	local backdropB = PixelUi.image(body, "BackdropB", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, "")
+	backdropB.ScaleType = Enum.ScaleType.Crop
+	backdropB.ImageColor3 = Color3.fromRGB(120, 112, 136)
+	backdropB.ImageTransparency = 1
 	local dim = PixelUi.frame(body, "Dim", 0, 0, WindowKit.WINDOW_W, WindowKit.WINDOW_H - WindowKit.BODY_Y, Colors.Veil)
 	dim.BackgroundTransparency = 0.35
 
@@ -115,6 +120,173 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 	center.frame.Position = UDim2.fromOffset(centerX, centerY)
 	center.frame.ZIndex = 2
 	local centerStroke = center.frame:FindFirstChildOfClass("UIStroke") :: UIStroke
+
+	-- Organic multi-layer Red/Orange/Yellow/White-Hot rising pixel fire border (ZERO purple!).
+	-- Parented directly to center.frame with Scale coordinates so it tracks seamlessly during slide/expand!
+	local fireAura = Instance.new("Frame")
+	fireAura.Name = "PerfectFireBorder"
+	fireAura.BackgroundTransparency = 1
+	fireAura.BorderSizePixel = 0
+	fireAura.Size = UDim2.fromScale(1, 1)
+	fireAura.ZIndex = 0
+	fireAura.Visible = false
+	fireAura.Parent = center.frame
+	local baseGlow = Instance.new("UIStroke")
+	baseGlow.Color = Color3.fromRGB(255, 112, 18)
+	baseGlow.Thickness = 4
+	baseGlow.Transparency = 0.25
+	baseGlow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	baseGlow.Parent = fireAura
+	type FlameTongue = {
+		frame: Frame,
+		core: Frame?,
+		edge: "Top" | "Left" | "Right",
+		frac: number,
+		baseW: number,
+		minH: number,
+		maxH: number,
+		freq: number,
+		phase: number,
+		lean: number,
+	}
+	local flames: { FlameTongue } = {}
+	local FIRE_OUTER = {
+		Color3.fromRGB(184, 24, 8),
+		Color3.fromRGB(236, 58, 12),
+		Color3.fromRGB(255, 124, 16),
+	}
+	local FIRE_CORE = {
+		Color3.fromRGB(255, 212, 48),
+		Color3.fromRGB(255, 246, 178),
+	}
+	for i = 0, 27 do
+		local frac = i / 27
+		local w = math.random(7, 13)
+		local minH = math.random(6, 11)
+		local maxH = math.random(16, 28)
+		local f = Instance.new("Frame")
+		f.BorderSizePixel = 0
+		f.AnchorPoint = Vector2.new(0.5, 1)
+		f.Position = UDim2.new(frac, 0, 0, 2)
+		f.Size = UDim2.fromOffset(w, minH)
+		f.BackgroundColor3 = FIRE_OUTER[(i % #FIRE_OUTER) + 1]
+		f.ZIndex = 0
+		f.Parent = fireAura
+		local core = Instance.new("Frame")
+		core.BorderSizePixel = 0
+		core.AnchorPoint = Vector2.new(0.5, 1)
+		core.Position = UDim2.new(0.5, 0, 1, 0)
+		core.Size = UDim2.fromOffset(math.max(3, w - 4), math.max(4, minH // 2))
+		core.BackgroundColor3 = FIRE_CORE[(i % #FIRE_CORE) + 1]
+		core.ZIndex = 1
+		core.Parent = f
+		table.insert(flames, {
+			frame = f,
+			core = core,
+			edge = "Top",
+			frac = frac,
+			baseW = w,
+			minH = minH,
+			maxH = maxH,
+			freq = 4.2 + math.random() * 5.6,
+			phase = math.random() * math.pi * 2,
+			lean = (math.random() - 0.5) * 3,
+		})
+	end
+	for i = 0, 11 do
+		local frac = i / 11
+		for _, side in { "Left", "Right" } do
+			local w = math.random(5, 9)
+			local minH = math.random(7, 12)
+			local maxH = math.random(14, 22)
+			local f = Instance.new("Frame")
+			f.BorderSizePixel = 0
+			f.AnchorPoint = Vector2.new(0.5, 1)
+			f.Position = UDim2.new(if side == "Left" then 0 else 1, if side == "Left" then -2 else 2, frac, 4)
+			f.Size = UDim2.fromOffset(w, minH)
+			f.BackgroundColor3 = FIRE_OUTER[(i % #FIRE_OUTER) + 1]
+			f.ZIndex = 0
+			f.Parent = fireAura
+			local core = Instance.new("Frame")
+			core.BorderSizePixel = 0
+			core.AnchorPoint = Vector2.new(0.5, 1)
+			core.Position = UDim2.new(0.5, 0, 1, 0)
+			core.Size = UDim2.fromOffset(math.max(2, w - 3), math.max(4, minH // 2))
+			core.BackgroundColor3 = FIRE_CORE[1]
+			core.ZIndex = 1
+			core.Parent = f
+			table.insert(flames, {
+				frame = f,
+				core = core,
+				edge = side :: any,
+				frac = frac,
+				baseW = w,
+				minH = minH,
+				maxH = maxH,
+				freq = 4.5 + math.random() * 5.0,
+				phase = math.random() * math.pi * 2,
+				lean = if side == "Left" then -1.5 else 1.5,
+			})
+		end
+	end
+	local emberTimer = 0
+	local function spawnEmber()
+		local onTop = math.random() < 0.7
+		local ex = if onTop then math.random() else (if math.random() < 0.5 then 0 else 1)
+		local ey = if onTop then 0 else math.random()
+		local sz = if math.random() < 0.45 then 3 else 2
+		local ember = Instance.new("Frame")
+		ember.BorderSizePixel = 0
+		ember.BackgroundColor3 = if math.random() < 0.5 then Color3.fromRGB(255, 224, 68) else Color3.fromRGB(255, 118, 22)
+		ember.Position = UDim2.new(ex, math.random(-3, 3), ey, math.random(-6, 0))
+		ember.Size = UDim2.fromOffset(sz, sz)
+		ember.ZIndex = 1
+		ember.Parent = fireAura
+		local tw = TweenService:Create(ember, TweenInfo.new(0.55 + math.random() * 0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.new(ex, math.random(-10, 10), ey, -math.random(18, 36)),
+			BackgroundTransparency = 1,
+		})
+		tw.Completed:Once(function()
+			if ember.Parent then ember:Destroy() end
+		end)
+		tw:Play()
+	end
+	local fireAlive = true
+	local fireT = 0
+	local fireConn: RBXScriptConnection? = nil
+	fireConn = RunService.RenderStepped:Connect(function(dt: number)
+		if not fireAlive or not fireAura.Parent then
+			if fireConn then fireConn:Disconnect() end
+			return
+		end
+		if not fireAura.Visible then return end
+		fireT += dt
+		for _, col in flames do
+			local n1 = math.sin(fireT * col.freq + col.phase)
+			local n2 = math.sin(fireT * (col.freq * 1.73) + col.phase * 2.1) * 0.45
+			local intensity = math.clamp(0.5 + 0.36 * n1 + 0.24 * n2, 0, 1)
+			local h = math.round(col.minH + (col.maxH - col.minH) * intensity)
+			local w = math.max(4, math.round(col.baseW * (0.82 + 0.28 * intensity)))
+			local sway = math.round(math.sin(fireT * 3.1 + col.phase) * 2 + col.lean)
+			col.frame.Size = UDim2.fromOffset(w, h)
+			col.frame.BackgroundColor3 = if intensity > 0.72 then FIRE_OUTER[3] elseif intensity > 0.38 then FIRE_OUTER[2] else FIRE_OUTER[1]
+			col.frame.BackgroundTransparency = 0.04 + (1 - intensity) * 0.22
+			if col.core then
+				col.core.Size = UDim2.fromOffset(math.max(2, w - 4), math.max(3, math.round(h * 0.48)))
+				col.core.BackgroundColor3 = if intensity > 0.78 then FIRE_CORE[2] else FIRE_CORE[1]
+			end
+			if col.edge == "Top" then
+				col.frame.Position = UDim2.new(col.frac, sway, 0, 3)
+			else
+				col.frame.Position = UDim2.new(if col.edge == "Left" then 0 else 1, (if col.edge == "Left" then -2 else 2) + sway // 2, col.frac, 4)
+			end
+		end
+		emberTimer += dt
+		if emberTimer >= 0.08 then
+			emberTimer = 0
+			spawnEmber()
+		end
+	end)
 
 	local function arrow(name: string, x: number, text: string): TextButton
 		local button = PixelUi.button(body, name, x, centerY - 24, 30, 48, text)
@@ -161,33 +333,73 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 		target.title.Text = if big then "" else style.short
 	end
 
-	local function render()
+	local lastBackdropArt = ""
+	local function render(slideDir: number?)
 		paint(center, index, true)
 		paint(left, if index > 1 then index - 1 else nil, false)
 		paint(right, if index < 5 then index + 1 else nil, false)
 		prev.Visible = index > 1
 		nextButton.Visible = index < 5
+
+		-- Smooth sliding + scaling carousel transition when stepping left/right.
+		if slideDir and slideDir ~= 0 then
+			local info = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			center.frame.Position = UDim2.fromOffset(centerX + slideDir * 130, centerY)
+			center.frame.Size = UDim2.fromOffset(SIDE_W + 40, SIDE_H + 22)
+			TweenService:Create(center.frame, info, {
+				Position = UDim2.fromOffset(centerX, centerY),
+				Size = UDim2.fromOffset(CENTER_W, CENTER_H),
+			}):Play()
+			if left.frame.Visible then
+				left.frame.Position = UDim2.fromOffset(centerX - 206 + slideDir * 80, centerY)
+				TweenService:Create(left.frame, info, { Position = UDim2.fromOffset(centerX - 206, centerY) }):Play()
+			end
+			if right.frame.Visible then
+				right.frame.Position = UDim2.fromOffset(centerX + 206 + slideDir * 80, centerY)
+				TweenService:Create(right.frame, info, { Position = UDim2.fromOffset(centerX + 206, centerY) }):Play()
+			end
+		end
+
 		local style = PartArt.style(index)
 		local view = byPart(index)
-		backdrop.Image = PartArt.thumbnail(index) or ""
+		local nextArt = PartArt.thumbnail(index) or ""
+		if nextArt ~= lastBackdropArt then
+			backdropB.Image = lastBackdropArt
+			backdropB.ImageTransparency = if lastBackdropArt ~= "" then 0.35 else 1
+			backdropA.Image = nextArt
+			backdropA.ImageTransparency = 1
+			lastBackdropArt = nextArt
+			local fadeInfo = TweenInfo.new(0.30, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			TweenService:Create(backdropA, fadeInfo, { ImageTransparency = 0.35 }):Play()
+			TweenService:Create(backdropB, fadeInfo, { ImageTransparency = 1 }):Play()
+		end
 		heading.Text = `PART {index}  ·  {string.upper(style.title)}`
-		centerStroke.Color = if view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
+		local perfectClear = view ~= nil and view.castleCleared and view.clearedNodes >= view.totalNodes
+		fireAura.Visible = perfectClear
+		centerStroke.Color = if perfectClear then Color3.fromRGB(255, 146, 36) elseif view and view.state ~= "Locked" then Colors.Gold else Colors.Ink
 		if not view or view.state == "Locked" then
 			status.Text = if view and view.requirement then string.upper(view.requirement) else "COMING SOON"
 			status.TextColor3 = Colors.Muted
 			go.setStyle("Muted")
+		elseif perfectClear then
+			status.Text = `PERFECT CLEAR  ·  {view.clearedNodes} / {view.totalNodes}`
+			status.TextColor3 = Color3.fromRGB(255, 206, 72)
+			go.setStyle("Primary")
 		else
-			status.Text = if view.state == "Cleared" then `CLEARED  ·  {view.clearedNodes} / {view.totalNodes}`
-				else `{view.clearedNodes} / {view.totalNodes} CLEARED`
-			status.TextColor3 = if view.state == "Cleared" then Colors.Emerald else Colors.Text
+			-- Show out of 10 until the secret Castle is unlocked/cleared so it isn't spoiled.
+			local shownTotal = if view.clearedNodes >= 10 then view.totalNodes else math.max(10, view.totalNodes - 1)
+			status.Text = `{view.clearedNodes} / {shownTotal} CLEARED`
+			status.TextColor3 = Colors.Text
 			go.setStyle("Primary")
 		end
 	end
 
 	local function step(delta: number)
 		if leaving then return end
-		index = math.clamp(index + delta, 1, 5)
-		render()
+		local nextIdx = math.clamp(index + delta, 1, 5)
+		if nextIdx == index then return end
+		index = nextIdx
+		render(delta)
 	end
 
 	local function pick()
@@ -232,7 +444,13 @@ function PartSelect.open(layer: Frame, options: Options): Picker
 			if not leaving then render() end
 		end,
 		destroy = function()
-			window.destroy()
+			fireAlive = false
+			if fireConn then
+				fireConn:Disconnect()
+				fireConn = nil
+			end
+			-- Skip shrink-back tween when leaving via SET OUT so the reveal crossfade is seamless.
+			window.destroy(leaving)
 		end,
 	}
 end

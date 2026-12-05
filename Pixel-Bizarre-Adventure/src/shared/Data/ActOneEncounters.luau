@@ -21,10 +21,10 @@ local routes: { [Save.Origin]: Route } = {
 	Part1_Hamon = {
 		waves = {
 			F1 = {
-				{ id = "ogre_brawler", spriteKey = "OgreBrawlerIdle", label = "Ogre Street Brawler", jabLabel = "Street Jab", heavyLabel = "Heavy Hook" },
+				{ id = "ogre_brawler", spriteKey = "OgreBrawlerIdle", label = "Street Thug", jabLabel = "Street Jab", heavyLabel = "Heavy Hook" },
 			},
 			F2 = {
-				{ id = "ogre_knifeman", spriteKey = "OgreKnifemanIdle", label = "Ogre Street Knifeman", jabLabel = "Knife Jab", heavyLabel = "Bleeding Slash",
+				{ id = "ogre_knifeman", spriteKey = "OgreKnifemanIdle", label = "Jack the Ripper", jabLabel = "Knife Jab", heavyLabel = "Bleeding Slash",
 					hp = 52, jabPower = 8, heavyPower = 15, heavyStatus = "Bleed" },
 			},
 			D1 = {

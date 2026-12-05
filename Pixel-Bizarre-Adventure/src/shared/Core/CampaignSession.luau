@@ -154,7 +154,7 @@ local function focusPart(profile: Profile.Profile, origin: Save.Origin?): number
 	local best, bestCount = nil :: number?, -1
 	local last = profile.progression.lastAct
 	for act = 1, Progression.currentAct(profile.progression, first, origin) do
-		if partFinished(profile, act) then continue end
+		if not Progression.unlocked(profile.progression, first, act, origin) or partFinished(profile, act) then continue end
 		local count = 0
 		for _ in clearsFor(profile, act) do count += 1 end
 		if count > bestCount or (count == bestCount and act == last) then
@@ -573,8 +573,20 @@ local function new(
 				end
 			end
 			if not option then return reject("NodeLocked", "Clear the previous node first.", state) end
+			-- Support optional :hard (+20%) / :extreme (+45%) difficulty suffixes on non-Castle nodes.
+			local rawOptId = request.playOptionId
+			local diffMult = 1
+			if request.nodeId ~= "Castle" then
+				if string.sub(rawOptId, -8) == ":extreme" then
+					diffMult = 1.45
+					rawOptId = string.sub(rawOptId, 1, -9)
+				elseif string.sub(rawOptId, -5) == ":hard" then
+					diffMult = 1.2
+					rawOptId = string.sub(rawOptId, 1, -6)
+				end
+			end
 			local optionId = if finalAttempt then option.id .. ":confirm" else option.id
-			if request.playOptionId ~= optionId then
+			if rawOptId ~= optionId then
 				return reject("IllegalAction", if finalAttempt then "Final attempt: confirm that defeat ends this generation."
 					else "Choose the available play option.", state)
 			end
@@ -603,7 +615,7 @@ local function new(
 				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin), profile.starterStand)
 				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
 					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
-					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil)
+					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil, diffMult)
 				state.fight = fight
 			end
 			updated = table.clone(profile)

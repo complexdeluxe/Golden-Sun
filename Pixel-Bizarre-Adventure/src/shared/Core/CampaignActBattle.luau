@@ -138,12 +138,65 @@ function ActBattle.resultView(result: SavedResult): Map.EncounterResult
 	}
 end
 
+-- Authentic squadmates from the Parts 1-5 enemy roster so Flags & Dungeons
+-- feature multi-enemy teams (2-3 foes) instead of lone enemies.
+local SQUAD_ADDS: { [string]: { string } } = {
+	["1:F1"] = { "Street Thug" },
+	["1:F2"] = { "Street Thug" },
+	["1:F3"] = { "Police Officer" },
+	["1:F4"] = { "Police Officer" },
+	["1:D2"] = { "Undead Officer" },
+	["1:F5"] = { "Ghoul" },
+	["1:F6"] = { "Spirit" },
+	["1:F7"] = { "Possessed Warrior" },
+	["2:F1"] = { "New York Thug" },
+	["2:F2"] = { "Vampire Cultist" },
+	["2:D1"] = { "Vampire Cultist" },
+	["2:F3"] = { "German Cyber-Soldier" },
+	["2:F4"] = { "Undead Subject" },
+	["2:D2"] = { "Vampire Cultist" },
+	["2:F5"] = { "Hamon Disciple" },
+	["2:F6"] = { "Pillar Guard" },
+	["2:F7"] = { "Ancient Mask Bearer" },
+	["2:D3"] = { "Pillar Guard" },
+	["3:F1"] = { "Prison Guard", "Prison Guard" },
+	["3:F2"] = { "Possessed Student" },
+	["3:F3"] = { "Freighter Smuggler" },
+	["3:F4"] = { "Hired Assassin" },
+	["3:D2"] = { "Fog Zombie", "Puppet Corpse" },
+	["3:F5"] = { "Desert Raider" },
+	["3:F6"] = { "Shadow Stalker" },
+	["3:F7"] = { "Mansion Watchguard" },
+	["3:D3"] = { "Vampire Servant" },
+	["4:F1"] = { "Morioh Delinquent" },
+	["4:F2"] = { "Toy Soldier Squad" },
+	["4:D1"] = { "Electric Drone" },
+	["4:F3"] = { "Harvest Scavenger" },
+	["4:F4"] = { "Footprint Chaser" },
+	["4:D2"] = { "Manga Trap" },
+	["4:F5"] = { "Air-Bubble Sniper" },
+	["4:F6"] = { "Hair Soldier" },
+	["4:F7"] = { "Heat-Seeking Bomb" },
+	["4:D3"] = { "Bomb Minion" },
+	["5:F1"] = { "Passione Lookout" },
+	["5:F2"] = { "Shadow-Bound Stalker" },
+	["5:D1"] = { "Passione Enforcer" },
+	["5:F3"] = { "La Squadra Scout" },
+	["5:F4"] = { "Aging Enforcer" },
+	["5:D2"] = { "Frost Assassin" },
+	["5:F5"] = { "Passione Enforcer" },
+	["5:F6"] = { "Iron Ambusher" },
+	["5:F7"] = { "Underground Ambusher" },
+	["5:D3"] = { "Soul-Swap Shade" },
+}
+
 function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
-	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?
 ): Fight
+	local diffScale = difficultyMult or 1
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
 	local node = Progression.node(origin, act, id)
@@ -152,10 +205,29 @@ function ActBattle.new(
 	local waves: { { Battle.ActOpponent } } = {}
 	local stageTag: Map.StageTag = node.stageTag or "Neutral"
 	local stageAssetKey = node.stageAssetKey
+	local function addSquad(baseGroup: { Battle.ActOpponent }, adds: { string }?, squadHp: number, light: boolean?)
+		if not adds then return end
+		for i, label in adds do
+			table.insert(baseGroup, {
+				id = `add_{storyPart}_{id}_{i}`,
+				label = label,
+				hp = math.max(1, math.round(squadHp * diffScale)),
+				jabLabel = "Strike",
+				heavyLabel = "Heavy Blow",
+				jabPower = math.max(1, math.round((if light then 3 else math.max(5, 6 + 2 * act)) * diffScale)),
+				heavyPower = math.max(1, math.round((if light then 5 else math.max(9, 11 + 3 * act)) * diffScale)),
+				enemyTier = "Normal" :: Combat.EnemyTier,
+			})
+		end
+	end
 	if legacy then
 		local firstId = id :: Map.ActOneNodeId
-		for _, opp in route.waves[firstId] do
-			table.insert(waves, { opp })
+		for waveIdx, opp in route.waves[firstId] do
+			local group = { opp }
+			if id ~= "D1" or waveIdx == 1 then
+				addSquad(group, SQUAD_ADDS[`{storyPart}:{id}`], 10, true)
+			end
+			table.insert(waves, group)
 		end
 		local stage = Starter.ActOneRoutes[origin].stages[firstId]
 		stageTag, stageAssetKey = stage.tag, stage.assetKey
@@ -164,9 +236,11 @@ function ActBattle.new(
 			key: string, name: string, hp: number, heavy: string, multiplier: number,
 			tier: Combat.EnemyTier?, silhouette: boolean?, jab: string?
 		): Battle.ActOpponent
+			-- Strip "/ <StandName>" suffix from doc labels (e.g. "Enya / Justice" -> "Enya").
+			local cleanName = string.match(name, "^(.-)%s*/") or name
 			return {
-				id = key, label = name, hp = hp, jabLabel = jab or "Quick Strike", heavyLabel = heavy,
-				jabPower = 8 + 2 * act, heavyPower = math.floor((14 + 3 * act) * multiplier),
+				id = key, label = cleanName, hp = math.max(1, math.round(hp * diffScale)), jabLabel = jab or "Quick Strike", heavyLabel = heavy,
+				jabPower = math.max(1, math.round((8 + 2 * act) * diffScale)), heavyPower = math.max(1, math.round((14 + 3 * act) * multiplier * diffScale)),
 				enemyTier = tier, silhouette = silhouette,
 			}
 		end
@@ -179,7 +253,9 @@ function ActBattle.new(
 					break
 				end
 			end
-			table.insert(waves, { opponent(approach.id, approach.opponent, 28 + 9 * act, "Heavy Strike", 1, "Normal") })
+			local w1 = { opponent(approach.id, approach.opponent, 28 + 9 * act, "Heavy Strike", 1, "Normal") }
+			addSquad(w1, SQUAD_ADDS[`{storyPart}:{id}`], 20 + 6 * act)
+			table.insert(waves, w1)
 		end
 		if node.kind == "Castle" then
 			local hideIdentity = storyPart == 5
@@ -199,7 +275,11 @@ function ActBattle.new(
 			})
 		else
 			local tier: Combat.EnemyTier = if node.kind == "Dungeon" then "Miniboss" else "Normal"
-			table.insert(waves, { opponent(key, node.opponent, 36 + 12 * act, "Heavy Strike", 1, tier) })
+			local mainGroup = { opponent(key, node.opponent, 36 + 12 * act, "Heavy Strike", 1, tier) }
+			if node.kind == "Flag" then
+				addSquad(mainGroup, SQUAD_ADDS[`{storyPart}:{id}`], 20 + 7 * act)
+			end
+			table.insert(waves, mainGroup)
 		end
 	end
 	-- The Act 1 recruit is the D1 finale opponent, so he can't fight beside you there.

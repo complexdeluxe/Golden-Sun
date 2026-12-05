@@ -141,7 +141,7 @@ function BattleGround.draw(parent: Frame, stageAssetKey: string?, stageTag: stri
 
 	-- Soft multi-step blend strip above the ground so it merges smoothly into any stage backdrop.
 	for step = 1, 3 do
-		local blend = PixelUi.frame(ground, `GroundBlend{step}`, 0, -step * 3, w, 3, p.edge)
+		local blend = PixelUi.frame(parent, `GroundBlend{step}`, 0, horizonY - step * 3, w, 3, p.edge)
 		blend.BackgroundTransparency = 0.25 + step * 0.22
 		blend.ZIndex = 2
 	end

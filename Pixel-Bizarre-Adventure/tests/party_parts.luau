@@ -78,7 +78,7 @@ local function win(userId: number, view: Hub.CampaignSnapshot): (Hub.CampaignSna
 		if battle.outcome ~= "InProgress" then break end
 		local actorId = assert(battle.activeActorId)
 		local targetId = actorId
-		for _, actor in battle.actors do if actor.team == "Enemy" then targetId = actor.id end end
+		for _, actor in battle.actors do if actor.team == "Enemy" and actor.hp > 0 then targetId = actor.id end end
 		local reply = session.battle(userId, { kind = "Primary", request = {
 			battleId = battleId, expectedRevision = battle.revision, actorId = actorId,
 			slot = "Primary", moveId = "BasicStrike", targetId = targetId,
