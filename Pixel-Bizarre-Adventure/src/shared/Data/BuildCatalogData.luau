@@ -123,6 +123,7 @@ type StandGrades = {
 export type Stand = {
 	read id: string, read storyPart: number, read name: string, read sourcePool: string, read bulkUpCandidate: boolean,
 	read arrowCore: boolean, read bossDisc: boolean, read grades: StandGrades, read sheetKey: Assets.AssetKey?,
+	read playable: boolean,
 }
 local function stand(id: string, storyPart: number, name: string, pool: string, bulk: boolean,
 	power: StandGrade, speed: StandGrade, precision: StandGrade, durability: StandGrade, potential: StandGrade, sheet: Assets.AssetKey?
@@ -130,10 +131,12 @@ local function stand(id: string, storyPart: number, name: string, pool: string, 
 	local axisGrades: StandGrades = table.freeze({
 		Power = power, Speed = speed, Precision = precision, Durability = durability, Potential = potential,
 	})
+	local playable = sheet ~= nil and string.find(sheet, "Idle", 1, true) == nil
 	return table.freeze({
 		id = id, storyPart = storyPart, name = name, sourcePool = pool, bulkUpCandidate = bulk,
 		arrowCore = string.find(pool, "Arrow Core", 1, true) ~= nil,
 		bossDisc = string.find(pool, "Disc", 1, true) ~= nil, grades = axisGrades, sheetKey = sheet,
+		playable = playable,
 	})
 end
 
@@ -187,12 +190,18 @@ local stands: { Stand } = {
 	stand("black_sabbath", 5, "Black Sabbath", "F2 Story Boss (Audited)", false, "E", "A", "E", "A", "E", "BlackSabbathStandSheet"),
 }
 local standsById: { [string]: Stand } = {}
-for _, entry in stands do standsById[entry.id] = entry end
+local playableStands: { Stand } = {}
+for _, entry in stands do
+	standsById[entry.id] = entry
+	if entry.playable then
+		table.insert(playableStands, entry)
+	end
+end
 
 return table.freeze({
 	Races = table.freeze(races), RaceOrder = table.freeze(raceOrder),
 	Techniques = table.freeze(techniques), TechniqueOrder = table.freeze(techniqueOrder),
 	Compatibility = table.freeze(matrix), Evolutions = table.freeze(evolutions),
 	StandGrades = table.freeze(grades), StandGradeScope = "StandActionsOnly",
-	Stands = table.freeze(stands), StandsById = table.freeze(standsById),
+	Stands = table.freeze(stands), PlayableStands = table.freeze(playableStands), StandsById = table.freeze(standsById),
 })
