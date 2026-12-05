@@ -37,6 +37,7 @@ export type Fight = {
 	stageAssetKey: Assets.AssetKey?,
 	-- Banner text for each wave that has one (a Rare Stand User's entrance).
 	waveIntros: { [number]: string }?,
+	tormentLevel: number?,
 }
 export type Command =
 	{ kind: "Get", request: Remote.GetActBattleSnapshotRequest }
@@ -194,6 +195,66 @@ local SQUAD_ADDS: { [string]: { string } } = {
 	["5:D3"] = { "Soul-Swap Shade" },
 }
 
+-- Difficulty rework. Normal Flags fight at the old Hard numbers; the extra
+-- challenge after a clear comes from Torment levels shared across every map.
+ActBattle.NormalFlagBaseline = 1.2
+ActBattle.MaxTorment = 10
+
+export type Torment = {
+	level: number,
+	-- Enemy HP and damage multiplier on top of the node's difficulty.
+	statScale: number,
+	-- Defence ring windows shrink toward 45%.
+	defenseWindowScale: number,
+	rules: Battle.EnemyRules,
+	-- Multiplier on rare drop chances, and extra percentage points for Bizarre drops.
+	dropChanceScale: number,
+	bizarreBonusPp: number,
+}
+
+-- Torment 0 is the plain Normal fight. Each level adds 25% enemy stats and
+-- tightens the defence ring; from 1 every heavy is block-only and jabs
+-- increasingly are, so perfect-dodging everything stops working; from 4 heavy
+-- windups can't be interrupted.
+function ActBattle.torment(level: number?): Torment
+	local tier = math.clamp(math.floor(level or 0), 0, ActBattle.MaxTorment)
+	return {
+		level = tier,
+		statScale = 1 + 0.25 * tier,
+		defenseWindowScale = math.max(0.45, 1 - 0.06 * tier),
+		rules = if tier == 0 then {} else {
+			blockOnlyHeavies = true,
+			blockOnlyJabChance = math.min(0.5, 0.08 * tier),
+			uninterruptibleHeavies = tier >= 4,
+		},
+		dropChanceScale = 1 + 0.15 * tier,
+		bizarreBonusPp = 0.5 * tier,
+	}
+end
+
+-- Scales a drop chance (0-100) for a Torment level; Bizarre drops also gain flat points.
+function ActBattle.tormentDropChance(basePercent: number, level: number?, bizarre: boolean?): number
+	local torment = ActBattle.torment(level)
+	return math.min(100, basePercent * torment.dropChanceScale + (if bizarre then torment.bizarreBonusPp else 0))
+end
+
+-- Raid bosses keep Easy / Medium / Hard; boss heavies ask for more rings on harder settings.
+export type RaidDifficulty = "Easy" | "Medium" | "Hard"
+function ActBattle.raid(difficulty: RaidDifficulty): { statScale: number, rules: Battle.EnemyRules, defenseWindowScale: number }
+	if difficulty == "Hard" then
+		return { statScale = 1.45, defenseWindowScale = 0.8, rules = { bossHeavyChecks = 3, blockOnlyHeavies = true } }
+	elseif difficulty == "Medium" then
+		return { statScale = 1.2, defenseWindowScale = 0.9, rules = { bossHeavyChecks = 2 } }
+	end
+	return { statScale = 1, defenseWindowScale = 1, rules = { bossHeavyChecks = 1 } }
+end
+
+-- Maps the play option's difficulty multiplier (1 / 1.2 / 1.45) to a Raid setting.
+function ActBattle.raidDifficulty(difficultyMult: number?): RaidDifficulty
+	local mult = difficultyMult or 1
+	return if mult >= 1.4 then "Hard" elseif mult >= 1.15 then "Medium" else "Easy"
+end
+
 -- Rare Stand Users: always on an origin's first two Act 1 Flags (first clear),
 -- otherwise this chance per Flag fight.
 ActBattle.RareEncounterChance = 0.08
@@ -296,12 +357,19 @@ function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
-	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?, tormentLevel: number?
 ): Fight
-	local diffScale = difficultyMult or 1
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
 	local node = Progression.node(origin, act, id)
+	-- Flags: Normal is the old Hard, and Torment stacks on it. Dungeons and the
+	-- Castle are Raid bosses that keep Easy / Medium / Hard.
+	local torment = ActBattle.torment(if node.kind == "Flag" then tormentLevel else 0)
+	local raid = if node.kind ~= "Flag" then ActBattle.raid(ActBattle.raidDifficulty(difficultyMult)) else nil
+	-- Act 1's authored opening Flags stay at their tuned numbers for new players.
+	local opener = act == 1 and (id == "F1" or id == "F2")
+	local diffScale = if raid then raid.statScale
+		else math.max(difficultyMult or 1, if opener then 1 else ActBattle.NormalFlagBaseline) * torment.statScale
 	local storyPart = Progression.part(origin, act).storyPart
 	local legacy = act == 1 and (id == "F1" or id == "F2" or id == "D1")
 	local waves: { { Battle.ActOpponent } } = {}
@@ -401,16 +469,19 @@ function ActBattle.new(
 	end
 	-- The Act 1 recruit is the D1 finale opponent, so he can't fight beside you there.
 	local companion = if partner and not (legacy and id == "D1" and partner.label == route.recruit.label) then partner else nil
+	local battle = Battle.newActEncounter(attempt.battleId, {
+		level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
+		physicalBonus = physicalBonus, focus = focus, companion = companion,
+		act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
+		playerMoves = playerMoves, standSpriteKey = standSpriteKey,
+		enemyRules = if raid then raid.rules elseif torment.level > 0 then torment.rules else nil,
+		defenseWindowScale = if raid then raid.defenseWindowScale elseif torment.level > 0 then torment.defenseWindowScale else nil,
+	}, random, clock)
 	return {
 		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false,
 		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle",
-		stageTag = stageTag, stageAssetKey = stageAssetKey, waveIntros = waveIntros,
-		battle = Battle.newActEncounter(attempt.battleId, {
-			level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
-			physicalBonus = physicalBonus, focus = focus, companion = companion,
-			act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
-			playerMoves = playerMoves, standSpriteKey = standSpriteKey,
-		}, random, clock),
+		stageTag = stageTag, stageAssetKey = stageAssetKey, waveIntros = waveIntros, tormentLevel = torment.level,
+		battle = battle,
 	}
 end
 

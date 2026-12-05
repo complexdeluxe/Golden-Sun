@@ -26,6 +26,7 @@ local DEFEND_BLOCK_WINDOW_SECONDS = 0.40
 local DEFEND_DODGE_WINDOW_SECONDS = 0.14
 local BLOCK_DAMAGE_FRACTION = 0.5
 local DODGE_RESOLVE = 5
+local DEFEND_RING_GAP_SECONDS = 0.25
 
 export type ActOpponent = {
 	id: string,
@@ -117,11 +118,25 @@ type Defense = {
 	status: ("Bleed" | "Stun")?,
 	vfxKey: Combat.BattleVfxKey?,
 	telegraphAt: number,
-	ring: Combat.ManualQteCheck,
-	dodgeOpens: number,
-	dodgeCloses: number,
+	-- One ring for a normal hit; boss heavies ask for several in a row.
+	rings: { Combat.ManualQteCheck },
+	dodges: { { opens: number, closes: number } },
+	results: { Combat.QteCheckResult },
+	grades: { Combat.DefenseGrade },
+	nextIndex: number,
 	blockOnly: boolean,
-	result: Combat.QteCheckResult,
+}
+
+-- Torment and Raid rules the encounter sets on the enemy side.
+export type EnemyRules = {
+	-- Every heavy can only be blocked.
+	blockOnlyHeavies: boolean?,
+	-- Chance (0-1) that a jab can only be blocked.
+	blockOnlyJabChance: number?,
+	-- Heavy windups can't be interrupted by an offensive hit.
+	uninterruptibleHeavies: boolean?,
+	-- Rings a boss heavy asks for (Raid bosses). Nil or 1: one ring.
+	bossHeavyChecks: number?,
 }
 
 export type State = {
@@ -153,6 +168,7 @@ export type State = {
 	defense: Defense?,
 	-- Torment and bosses shrink the defence windows (1 = normal).
 	defenseWindowScale: number?,
+	enemyRules: EnemyRules?,
 	companionSkills: { CompanionSkill }?,
 	companionAuto: boolean?,
 	random: () -> number,
@@ -480,26 +496,37 @@ local function beginDefense(state: State, enemy: Actor, target: Actor, intent: C
 	status: ("Bleed" | "Stun")?, vfxKey: Combat.BattleVfxKey?): boolean
 	if state.mode ~= "Manual" or target.view.id ~= PLAYER then return false end
 	local scale = math.clamp(state.defenseWindowScale or 1, 0.25, 2)
+	local rules = state.enemyRules
+	local count = if rules and rules.bossHeavyChecks and enemy.view.enemyTier == "Boss" and intent.telegraphKind == "Heavy"
+		then math.clamp(math.floor(rules.bossHeavyChecks), 1, 5) else 1
 	local now = state.clock()
-	local startsAt = now + DEFEND_TELEGRAPH_SECONDS
-	local overlapAt = startsAt + DEFEND_APPROACH_SECONDS
 	local halfBlock = (DEFEND_BLOCK_WINDOW_SECONDS + math.clamp(target.focus, 0, 150) / 1000) * scale / 2
 	local halfDodge = DEFEND_DODGE_WINDOW_SECONDS * scale / 2
 	local blockOnly = intent.blockOnly == true
+	local rings: { Combat.ManualQteCheck } = {}
+	local dodges: { { opens: number, closes: number } } = {}
+	local startsAt = now + DEFEND_TELEGRAPH_SECONDS
+	for index = 1, count do
+		local overlapAt = startsAt + DEFEND_APPROACH_SECONDS
+		rings[index] = {
+			index = index, approachStartsAtServerTime = startsAt, overlapAtServerTime = overlapAt,
+			opensAtServerTime = overlapAt - halfBlock, closesAtServerTime = overlapAt + halfBlock,
+		}
+		dodges[index] = { opens = overlapAt - halfDodge, closes = overlapAt + halfDodge }
+		startsAt = overlapAt + halfBlock + DEFEND_RING_GAP_SECONDS
+	end
 	state.defense = {
 		id = state.id .. ":defend:" .. intent.id .. ":" .. tostring(state.revision),
 		enemyId = enemy.view.id, targetId = target.view.id, intent = intent, status = status, vfxKey = vfxKey,
-		telegraphAt = now, blockOnly = blockOnly, result = "Pending",
-		ring = {
-			index = 1, approachStartsAtServerTime = startsAt, overlapAtServerTime = overlapAt,
-			opensAtServerTime = overlapAt - halfBlock, closesAtServerTime = overlapAt + halfBlock,
-		},
-		dodgeOpens = overlapAt - halfDodge, dodgeCloses = overlapAt + halfDodge,
+		telegraphAt = now, blockOnly = blockOnly, rings = rings, dodges = dodges,
+		results = table.create(count, "Pending" :: Combat.QteCheckResult), grades = {}, nextIndex = 1,
 	}
 	raise(state, {
 		turn = state.round, kind = "Telegraph", actorId = enemy.view.id, targetId = target.view.id, moveId = intent.moveId,
 		intentId = intent.id, vfxKey = vfxKey,
-		message = enemy.view.displayName .. " readies " .. intent.label .. (if blockOnly then "! It can't be dodged. Block!" else "! Block or dodge!"),
+		message = enemy.view.displayName .. " readies " .. intent.label
+			.. (if count > 1 then string.format("! %d checks", count) else "")
+			.. (if blockOnly then "! It can't be dodged. Block!" else "! Block or dodge!"),
 	})
 	return true
 end
@@ -556,6 +583,10 @@ local function startRound(state: State)
 			else
 				local windup = flagBeat == 1
 				local landing = state.round + (if windup then 1 else 0)
+				local rules = state.enemyRules
+				local blockOnly = (windup and flag.heavyBlockOnly == true)
+					or (rules ~= nil and (if windup then rules.blockOnlyHeavies == true
+						else chance(state, 100 * (rules.blockOnlyJabChance or 0))))
 				state.intents[id] = {
 					id = state.id .. ":" .. id .. ":" .. tostring(landing), actorId = flag.id,
 					moveId = if windup then "FlagHeavy" else "FlagJab",
@@ -563,8 +594,9 @@ local function startRound(state: State)
 					telegraphKind = if windup then "Heavy" else "Attack",
 					estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
 					targeting = "Single", stage = if windup then "Windup" else "Scheduled",
-					offensiveInterruptible = windup, uvCancelable = false,
-					blockOnly = if windup and flag.heavyBlockOnly then true else nil,
+					offensiveInterruptible = windup and not (rules and rules.uninterruptibleHeavies),
+					uvCancelable = false,
+					blockOnly = if blockOnly then true else nil,
 				}
 			end
 		end
@@ -1016,14 +1048,21 @@ end
 
 local function defenseView(defense: Defense): Combat.QtePrompt
 	local intent = defense.intent
+	local checks: { Combat.ManualQteCheck } = {}
+	local windows: { Combat.DodgeWindow } = {}
+	for index, ring in defense.rings do
+		checks[index] = table.clone(ring)
+		windows[index] = { opensAtServerTime = defense.dodges[index].opens, closesAtServerTime = defense.dodges[index].closes }
+	end
+	local current = math.min(defense.nextIndex, #defense.rings)
 	return {
-		id = defense.id, mode = "Manual", kind = "Standard", checks = { table.clone(defense.ring) },
-		checkResults = { defense.result }, nextCheckIndex = if defense.result == "Pending" then 1 else nil,
+		id = defense.id, mode = "Manual", kind = if #checks > 1 then "HighRiskThreeCheck" else "Standard", checks = checks,
+		checkResults = table.clone(defense.results), nextCheckIndex = if defense.nextIndex <= #defense.rings then defense.nextIndex else nil,
 		defense = {
 			attackerId = defense.enemyId, targetId = defense.targetId, intentId = intent.id, label = intent.label,
 			telegraphKind = intent.telegraphKind, telegraphAtServerTime = defense.telegraphAt,
-			dodgeOpensAtServerTime = defense.dodgeOpens, dodgeClosesAtServerTime = defense.dodgeCloses,
-			blockOnly = defense.blockOnly, blockDamageFraction = BLOCK_DAMAGE_FRACTION,
+			dodgeOpensAtServerTime = defense.dodges[current].opens, dodgeClosesAtServerTime = defense.dodges[current].closes,
+			dodgeWindows = windows, blockOnly = defense.blockOnly, blockDamageFraction = BLOCK_DAMAGE_FRACTION,
 		},
 	}
 end
@@ -1173,6 +1212,9 @@ export type ActSetup = {
 	companion: ActCompanion?,
 	-- Stat point bonuses (CharacterStats.bonus). Nil adds nothing.
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
+	-- Torment / Raid rules for the enemy side, and the defence ring scale.
+	enemyRules: EnemyRules?,
+	defenseWindowScale: number?,
 }
 
 local function actEnemy(opponent: ActOpponent, level: number, act: number): Actor
@@ -1243,7 +1285,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		enemyId = primary.id, enemyIds = enemyIds, actOpponent = primary, actOpponents = actOpponents,
 		actors = actors, roster = roster, tieOrder = tieOrder,
 		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, intents = {}, exposed = false,
-		playerMoves = setup.playerMoves,
+		playerMoves = setup.playerMoves, enemyRules = setup.enemyRules, defenseWindowScale = setup.defenseWindowScale,
 		random = random, clock = clock, charges = Limits.PartyBeltCharges, heals = Limits.DirectHealsPerFight,
 		medKit = false, stock = table.clone(setup.stock), tactic = "Aggressive", redirects = 0, assistUsed = false,
 	}
@@ -1590,33 +1632,49 @@ local function checkResult(state: State, challenge: Challenge, hit: boolean)
 	end
 end
 
-local function resolveDefense(state: State, defense: Defense, grade: Combat.DefenseGrade)
-	defense.result = if grade == "Miss" then "Miss" else "Hit"
+-- Several rings: any miss lets the hit land, all perfect dodges it, else a Block.
+local function finalGrade(grades: { Combat.DefenseGrade }): Combat.DefenseGrade
+	local dodged = true
+	for _, grade in grades do
+		if grade == "Miss" then return "Miss" end
+		if grade ~= "Dodge" then dodged = false end
+	end
+	return if dodged then "Dodge" else "Block"
+end
+
+local function gradeDefense(defense: Defense, at: number): Combat.DefenseGrade
+	local ring, dodgeWindow = defense.rings[defense.nextIndex], defense.dodges[defense.nextIndex]
+	if at < ring.opensAtServerTime or at > ring.closesAtServerTime then return "Miss" end
+	if not defense.blockOnly and at >= dodgeWindow.opens and at <= dodgeWindow.closes then return "Dodge" end
+	return "Block"
+end
+
+-- Records the current ring; once the last ring is in, the hit lands.
+local function defendCheck(state: State, defense: Defense, grade: Combat.DefenseGrade)
+	defense.results[defense.nextIndex] = if grade == "Miss" then "Miss" else "Hit"
+	table.insert(defense.grades, grade)
+	defense.nextIndex += 1
+	if defense.nextIndex <= #defense.rings then return end
 	state.defense = nil
 	local enemy, target = state.actors[defense.enemyId], state.actors[defense.targetId]
 	if enemy and target then
-		landEnemyAttack(state, enemy, target, defense.intent, defense.status, defense.vfxKey, grade)
+		landEnemyAttack(state, enemy, target, defense.intent, defense.status, defense.vfxKey, finalGrade(defense.grades))
 	end
 	if state.outcome == "InProgress" then nextTurn(state) end
 end
 
-local function gradeDefense(defense: Defense, at: number): Combat.DefenseGrade
-	if at < defense.ring.opensAtServerTime or at > defense.ring.closesAtServerTime then return "Miss" end
-	if not defense.blockOnly and at >= defense.dodgeOpens and at <= defense.dodgeCloses then return "Dodge" end
-	return "Block"
-end
-
 function Battle.nextDeadline(state: State): number?
-	if state.defense then return state.defense.ring.closesAtServerTime end
+	local defense = state.defense
+	if defense then return defense.rings[defense.nextIndex].closesAtServerTime end
 	local challenge = state.qte
 	return if challenge and challenge.mode == "Manual" then challenge.rings[challenge.nextIndex].closesAtServerTime else nil
 end
 
 local function expireChecksAt(state: State, now: number): boolean
 	local expired = false
-	while state.defense and now >= state.defense.ring.closesAtServerTime do
-		-- The next enemy may open another ring at once; it has a later deadline.
-		resolveDefense(state, state.defense, "Miss")
+	while state.defense and now >= state.defense.rings[state.defense.nextIndex].closesAtServerTime do
+		-- The next ring, or the next enemy's, has a later deadline.
+		defendCheck(state, state.defense, "Miss")
 		expired = true
 	end
 	if expired then
@@ -1643,10 +1701,12 @@ function Battle.submitCheck(state: State, request: Remote.SandboxQteCheckRequest
 	expireChecksAt(state, receivedAt)
 	local defense = state.defense
 	if defense and state.id == request.battleId and defense.id == request.challengeId then
-		if request.checkIndex ~= 1 then return reject(state, "InvalidCheck", "Answer the current check in order.") end
+		if request.checkIndex ~= defense.nextIndex then return reject(state, "InvalidCheck", "Answer the current check in order.") end
 		if request.input ~= "Confirm" then return reject(state, "InvalidCheck", "Use Confirm for this timing check.") end
-		if receivedAt < defense.ring.approachStartsAtServerTime then return reject(state, "InvalidCheck", "Wait for the ring.") end
-		resolveDefense(state, defense, gradeDefense(defense, receivedAt))
+		if receivedAt < defense.rings[defense.nextIndex].approachStartsAtServerTime then
+			return reject(state, "InvalidCheck", "Wait for the ring.")
+		end
+		defendCheck(state, defense, gradeDefense(defense, receivedAt))
 		return commit(state)
 	end
 	local challenge = state.qte

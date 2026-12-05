@@ -245,6 +245,8 @@ export type QteCheckResult = "Pending" | "Hit" | "Miss"
 
 export type DefenseGrade = "Dodge" | "Block" | "Miss"
 
+export type DodgeWindow = { opensAtServerTime: number, closesAtServerTime: number }
+
 -- Present on a Manual prompt while an enemy attack waits on the player's
 -- defence. The attack is telegraphed from telegraphAtServerTime; the ring then
 -- approaches like an offensive ring. A press inside the dodge window avoids the
@@ -257,8 +259,12 @@ export type DefensePrompt = {
 	label: string,
 	telegraphKind: "Attack" | "Heavy" | "Guard",
 	telegraphAtServerTime: number,
+	-- The current ring's dodge window.
 	dodgeOpensAtServerTime: number,
 	dodgeClosesAtServerTime: number,
+	-- One per check. Raid boss heavies ask for several rings: any miss lands
+	-- the hit, all perfect dodges it, anything else blocks.
+	dodgeWindows: { DodgeWindow }?,
 	blockOnly: boolean,
 	-- Fraction of the hit still taken on a Block.
 	blockDamageFraction: number,
