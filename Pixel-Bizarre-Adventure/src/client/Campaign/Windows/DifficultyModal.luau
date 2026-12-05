@@ -1,10 +1,14 @@
 --!strict
--- Bit Heroes-inspired Difficulty Selector & Possible Items Grid Modal.
--- Shows 3 side-by-side difficulty columns (NORMAL / HARD / EXTREME) with exact
--- stat & loot multipliers, Solo / Party (up to 3) toggle, and a Chest button
--- under each column that opens the 6x4 POSSIBLE ITEMS grid with rarity-colored
--- borders, hover tooltips, AND transparent drop rate percentages.
+-- Difficulty Selector & Possible Items Grid Modal.
+-- Flags: one NORMAL column (the old Hard numbers) and a TORMENT column whose
+-- level is shared across every map and unlocks after a clear.
+-- Dungeons / Castle (Raid bosses): EASY / MEDIUM / HARD, with 1 / 2 / 3
+-- defence rings on boss heavies.
+-- Every column has a Chest button for the POSSIBLE ITEMS grid, and the strip
+-- on top toggles Solo / Party (up to 3).
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CampaignActBattle = require(ReplicatedStorage.Shared.Core.CampaignActBattle)
 local PixelUi = require(script.Parent.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local WindowKit = require(script.Parent.WindowKit)
@@ -30,7 +34,10 @@ export type Options = {
 	nodeLabel: string,
 	part: number,
 	foeName: string,
-	onPlay: (difficulty: Difficulty, mode: "Solo" | "Party") -> (),
+	-- Highest Torment level the player has unlocked (shared across maps). Nil or 0: locked.
+	tormentUnlocked: number?,
+	-- torment is set when the player starts a Torment run (Flags only).
+	onPlay: (difficulty: Difficulty, mode: "Solo" | "Party", torment: number?) -> (),
 	onClose: () -> (),
 }
 
@@ -38,11 +45,14 @@ export type Handle = {
 	destroy: () -> (),
 }
 
-local function buildLootPool(nodeId: string, part: number, foeName: string, diff: Difficulty): { PossibleItem }
+local function buildLootPool(nodeId: string, part: number, foeName: string, diff: Difficulty, torment: number?): { PossibleItem }
 	local isDungeon = string.sub(nodeId, 1, 1) == "D"
 	local isCastle = nodeId == "Castle"
 	local rateBoost = if diff == "Extreme" then 1.6 elseif diff == "Hard" then 1.25 else 1.0
-	local function r(base: number): number
+	local function r(base: number, bizarre: boolean?): number
+		if torment and torment > 0 then
+			return math.min(95, math.round(CampaignActBattle.tormentDropChance(base, torment, bizarre) * 10) / 10)
+		end
 		return math.min(95, math.round(base * rateBoost * 10) / 10)
 	end
 	local pool: { PossibleItem } = {
@@ -53,13 +63,13 @@ local function buildLootPool(nodeId: string, part: number, foeName: string, diff
 		{ id = "coat", name = `Part {part} Trench Coat`, rarity = "Uncommon", slot = "BODY", ratePct = r(15), desc = "Reinforced street armor (+HP / +DEF).", badge = "B" },
 		{ id = "cap", name = "Brimmed Street Cap", rarity = "Uncommon", slot = "HEAD", ratePct = r(14), desc = "Sharpens Focus ceiling (+2 Max Focus).", badge = "H" },
 		{ id = "shard", name = "Salvage Shards", rarity = "Rare", slot = "MAT", ratePct = r(16), desc = "Used at the Blacksmith & Cyberware Clinic.", badge = "◆" },
-		{ id = "charm", name = `Part {part} Bizarre Emblem`, rarity = "Rare", slot = "ACC", ratePct = r(10), desc = "Increases Crit Chance and Speed.", badge = "★" },
+		{ id = "charm", name = `Part {part} Bizarre Emblem`, rarity = "Rare", slot = "ACC", ratePct = r(10, true), desc = "Increases Crit Chance and Speed.", badge = "★" },
 	}
 	if isDungeon or isCastle then
 		table.insert(pool, { id = "blueprint", name = `{foeName} Gear Blueprint`, rarity = "Epic", slot = "SCHEMA", ratePct = r(8), desc = "Forges signature equipment at the Blacksmith.", badge = "📜" })
 		table.insert(pool, { id = "ally", name = `{foeName} Recruitment Token`, rarity = "Epic", slot = "ALLY", ratePct = r(12), desc = "Chance to recruit an ally from this district.", badge = "♦" })
-		table.insert(pool, { id = "relic", name = `Part {part} Stand Relic`, rarity = "Legendary", slot = "RELIC", ratePct = r(if isCastle then 5 else 2.5), desc = "Ultra-rare drop! Triggers server-wide banner.", badge = "♛" })
-		table.insert(pool, { id = "disc", name = `Part {part} Memory Disc`, rarity = "Legendary", slot = "DISC", ratePct = r(if isCastle then 3.5 else 1.5), desc = "Unlocks hidden Stand mastery techniques.", badge = "◎" })
+		table.insert(pool, { id = "relic", name = `Part {part} Stand Relic`, rarity = "Legendary", slot = "RELIC", ratePct = r(if isCastle then 5 else 2.5, true), desc = "Ultra-rare drop! Triggers server-wide banner.", badge = "♛" })
+		table.insert(pool, { id = "disc", name = `Part {part} Memory Disc`, rarity = "Legendary", slot = "DISC", ratePct = r(if isCastle then 3.5 else 1.5, true), desc = "Unlocks hidden Stand mastery techniques.", badge = "◎" })
 	end
 	return pool
 end
@@ -182,47 +192,115 @@ function DifficultyModal.open(layer: Frame, options: Options): Handle
 	soloBtn.button.Activated:Connect(function() runMode = "Solo"; refreshMode() end)
 	partyBtn.button.Activated:Connect(function() runMode = "Party"; refreshMode() end)
 
-	-- 3 Bit Heroes Difficulty Columns (Normal / Hard / Extreme)
-	local cols: { { diff: Difficulty, title: string, accent: Color3, enemyTxt: string, lootTxt: string, yenTxt: string } } = {
-		{ diff = "Normal", title = "NORMAL", accent = Color3.fromRGB(88, 214, 120), enemyTxt = "1.0x Enemy Stats", lootTxt = "1.0x Item Drop Rate", yenTxt = "Standard Yen & XP" },
-		{ diff = "Hard", title = "HARD", accent = Color3.fromRGB(255, 196, 64), enemyTxt = "1.20x Enemy Stats", lootTxt = "+25% Rare Drop Rate", yenTxt = "+25% Bonus Yen" },
-		{ diff = "Extreme", title = "EXTREME", accent = Color3.fromRGB(236, 72, 92), enemyTxt = "1.45x Enemy Stats", lootTxt = "+60% Rare / Epic Rate", yenTxt = "+60% Bonus Yen" },
+	local function start(diff: Difficulty, torment: number?)
+		if not alive then return end
+		alive = false
+		root:Destroy()
+		options.onPlay(diff, runMode, torment)
+	end
+
+	type Column = {
+		diff: Difficulty, title: string, accent: Color3, lines: { string }, style: MenuKit.ButtonStyle,
+		torment: boolean?,
 	}
+	local isFlag = string.sub(options.nodeId, 1, 1) == "F"
+	local cols: { Column }
+	if isFlag then
+		-- Easy / Medium are gone on Flags: the old Hard is the Normal baseline.
+		cols = {
+			{ diff = "Normal", title = "NORMAL", accent = Color3.fromRGB(88, 214, 120), style = "Primary",
+				lines = { "1.2x Enemy Stats", "Standard Drop Rates", "Standard Yen & XP" } },
+			{ diff = "Normal", title = "TORMENT", accent = Color3.fromRGB(236, 72, 92), style = "Danger", torment = true, lines = {} },
+		}
+	else
+		-- Raid bosses keep three settings; harder ones ask for more defence rings.
+		cols = {
+			{ diff = "Normal", title = "EASY", accent = Color3.fromRGB(88, 214, 120), style = "Primary",
+				lines = { "1.0x Boss Stats", "1 Ring on Boss Heavies", "Standard Drops" } },
+			{ diff = "Hard", title = "MEDIUM", accent = Color3.fromRGB(255, 196, 64), style = "Gold",
+				lines = { "1.2x Boss Stats", "2 Rings on Boss Heavies", "+25% Rare Drop Rate" } },
+			{ diff = "Extreme", title = "HARD", accent = Color3.fromRGB(236, 72, 92), style = "Danger",
+				lines = { "1.45x Boss Stats", "3 Rings, Block-Only Heavies", "+60% Rare / Epic Rate" } },
+		}
+	end
+	local width = if #cols == 2 then 220 else 144
+	local unlocked = math.clamp(math.floor(options.tormentUnlocked or 0), 0, CampaignActBattle.MaxTorment)
 	for i, c in cols do
-		local cx = 14 + (i - 1) * 154
-		local card = WindowKit.inset(panel, `Col_{c.diff}`, cx, 52, 144, 206, Color3.fromRGB(22, 16, 38), c.accent)
+		local cx = 14 + (i - 1) * (width + 10)
+		local card = WindowKit.inset(panel, `Col_{c.title}`, cx, 52, width, 206, Color3.fromRGB(22, 16, 38), c.accent)
 		card.ZIndex = 57
 		local st = card:FindFirstChildOfClass("UIStroke")
 		if st then st.Thickness = 2 end
 
-		local hdr = WindowKit.frame(card, "Hdr", 0, 0, 144, 22, c.accent)
+		local hdr = WindowKit.frame(card, "Hdr", 0, 0, width, 22, c.accent)
 		hdr.BackgroundTransparency = 0.78
 		hdr.ZIndex = 58
-		WindowKit.label(card, "Title", 4, 3, 136, 16, c.title, MenuKit.TEXT, c.accent, Enum.TextXAlignment.Center).ZIndex = 59
+		local titleLabel = WindowKit.label(card, "Title", 4, 3, width - 8, 16, c.title, MenuKit.TEXT, c.accent, Enum.TextXAlignment.Center)
+		titleLabel.ZIndex = 59
 
-		WindowKit.label(card, "S1", 8, 32, 128, 14, `• {c.enemyTxt}`, MenuKit.TINY, Colors.Text).ZIndex = 58
-		WindowKit.label(card, "S2", 8, 50, 128, 14, `• {c.lootTxt}`, MenuKit.TINY, Colors.GoldHi).ZIndex = 58
-		WindowKit.label(card, "S3", 8, 68, 128, 14, `• {c.yenTxt}`, MenuKit.TINY, Colors.Emerald).ZIndex = 58
-		WindowKit.label(card, "S4", 8, 86, 128, 22, `• {stepCount} Choose-Your-Path\n  Encounters`, MenuKit.TINY, Colors.Muted).ZIndex = 58
+		local lineLabels: { TextLabel } = {}
+		for li = 1, 3 do
+			local color = if li == 1 then Colors.Text elseif li == 2 then Colors.GoldHi else Colors.Emerald
+			local label = WindowKit.label(card, `S{li}`, 8, 32 + (li - 1) * 18, width - 16, 14, "", MenuKit.TINY, color)
+			label.ZIndex = 58
+			lineLabels[li] = label
+		end
+		WindowKit.label(card, "S4", 8, 86, width - 16, 22, `• {stepCount} Choose-Your-Path\n  Encounters`, MenuKit.TINY, Colors.Muted).ZIndex = 58
 
-		-- Bit Heroes Chest Button -> Opens Possible Items Grid!
-		local lootBtn = WindowKit.button(card, "LootChest", 12, 124, 120, 26, "📦 POSSIBLE ITEMS", "Normal", MenuKit.TINY)
+		local level = math.max(1, unlocked)
+		local function refreshLines()
+			if c.torment then
+				local torment = CampaignActBattle.torment(level)
+				titleLabel.Text = if unlocked > 0 then `TORMENT {level}` else "TORMENT (LOCKED)"
+				lineLabels[1].Text = string.format("• %.2fx Enemy Stats, tighter rings", 1.2 * torment.statScale)
+				lineLabels[2].Text = string.format("• +%d%% Rare, +%.1f%% Bizarre", math.round((torment.dropChanceScale - 1) * 100), torment.bizarreBonusPp)
+				lineLabels[3].Text = "• Heavies can only be blocked"
+			else
+				for li, text in c.lines do lineLabels[li].Text = `• {text}` end
+			end
+		end
+
+		local lootBtn = WindowKit.button(card, "LootChest", 12, 124, width - 24, 26, "📦 POSSIBLE ITEMS", "Normal", MenuKit.TINY)
 		lootBtn.frame.ZIndex = 59
 		lootBtn.button.Activated:Connect(function()
-			local pool = buildLootPool(options.nodeId, options.part, options.foeName, c.diff)
+			local torment = if c.torment and unlocked > 0 then level else nil
+			local pool = buildLootPool(options.nodeId, options.part, options.foeName, c.diff, torment)
 			openPossibleItems(layer, options.nodeLabel, pool, c.diff)
 		end)
 
-		local playBtn = WindowKit.button(card, "Play", 12, 160, 120, 34, `START {c.title}`, if c.diff == "Normal" then "Primary" elseif c.diff == "Hard" then "Gold" else "Danger", MenuKit.SMALL)
+		if c.torment then
+			-- Level stepper; Torment is shared across maps and unlocks after a clear.
+			local down = WindowKit.button(card, "Down", 12, 104, 24, 16, "<", "Normal", MenuKit.TINY)
+			local up = WindowKit.button(card, "Up", width - 36, 104, 24, 16, ">", "Normal", MenuKit.TINY)
+			down.frame.ZIndex = 59
+			up.frame.ZIndex = 59
+			down.button.Activated:Connect(function()
+				level = math.max(1, level - 1)
+				refreshLines()
+			end)
+			up.button.Activated:Connect(function()
+				level = math.min(math.max(1, unlocked), level + 1)
+				refreshLines()
+			end)
+		end
+		refreshLines()
+
+		local locked = c.torment and unlocked == 0
+		local playText = if locked then "CLEAR TO UNLOCK" else `START {c.title}`
+		local playBtn = WindowKit.button(card, "Play", 12, 160, width - 24, 34, playText, if locked then "Normal" else c.style, MenuKit.SMALL)
 		playBtn.frame.ZIndex = 59
 		playBtn.button.Activated:Connect(function()
-			if not alive then return end
-			alive = false
-			root:Destroy()
-			options.onPlay(c.diff, runMode)
+			if locked then return end
+			if c.torment then
+				playBtn.setText(`START TORMENT {level}`)
+				start(c.diff, level)
+			else
+				start(c.diff, nil)
+			end
 		end)
 	end
 
+	-- Choose Your Path reuses this pool for its Possible Drops preview.
 	return {
 		destroy = function()
 			if alive then
@@ -231,6 +309,10 @@ function DifficultyModal.open(layer: Frame, options: Options): Handle
 			end
 		end,
 	}
+end
+
+function DifficultyModal.possibleItems(nodeId: string, part: number, foeName: string, diff: Difficulty, torment: number?): { PossibleItem }
+	return buildLootPool(nodeId, part, foeName, diff, torment)
 end
 
 return DifficultyModal
