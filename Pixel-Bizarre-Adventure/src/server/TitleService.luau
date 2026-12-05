@@ -38,14 +38,19 @@ local function bind(useStudioDataStore: boolean)
 	folder.Name = routes.FolderName
 
 	local isStudio = RunService:IsStudio()
-	local useDataStore = not isStudio or useStudioDataStore
+	local useDataStore = not isStudio or (useStudioDataStore and game.PlaceId ~= 0)
 	local isPrivate = game.PrivateServerId ~= ""
 	local startedAt = os.time()
 
 	-- Settings ------------------------------------------------------------------
 	local settingsStore: GlobalDataStore? = nil
 	if useDataStore then
-		settingsStore = DataStoreService:GetDataStore(if isStudio then "PBA_PlayerSettings_Studio_v1" else "PBA_PlayerSettings_v1")
+		local ok, store = pcall(function()
+			return DataStoreService:GetDataStore(if isStudio then "PBA_PlayerSettings_Studio_v1" else "PBA_PlayerSettings_v1")
+		end)
+		if ok then
+			settingsStore = store
+		end
 	end
 	local settingsMemory: { [number]: Title.Settings } = {}
 
@@ -62,6 +67,10 @@ local function bind(useStudioDataStore: boolean)
 			end)
 			if ok then
 				settings = Title.sanitizeSettings(raw)
+				settingsMemory[userId] = settings
+			elseif isStudio then
+				-- Graceful fallback when Studio API Services is disabled.
+				settingsStore = nil
 				settingsMemory[userId] = settings
 			else
 				warn("Settings load failed for user", userId)
@@ -80,7 +89,11 @@ local function bind(useStudioDataStore: boolean)
 				store:SetAsync("player:" .. userId, settings, { userId })
 			end)
 			if not ok then
-				return { ok = false, message = "Couldn't save settings. Try again.", settings = loadSettings(userId) }
+				if isStudio then
+					settingsStore = nil
+				else
+					return { ok = false, message = "Couldn't save settings. Try again.", settings = loadSettings(userId) }
+				end
 			end
 		end
 		settingsMemory[userId] = settings
@@ -101,6 +114,9 @@ local function bind(useStudioDataStore: boolean)
 			return result:GetNonChatStringForBroadcastAsync()
 		end)
 		if not ok then
+			if isStudio then
+				return { ok = true, name = name }
+			end
 			return { ok = false, message = "Couldn't check that name. Try again." }
 		end
 		if filtered ~= name then
