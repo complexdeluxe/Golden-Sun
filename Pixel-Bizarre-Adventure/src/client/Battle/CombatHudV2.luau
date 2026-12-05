@@ -179,9 +179,6 @@ local GROUND_Y = 108
 local DOCK_Y = 127
 local DOCK_H = PixelUi.NATIVE_HEIGHT - DOCK_Y
 local FEET_Y = 116
--- At the battle camera’s three-quarter angle and 11° FOV, the classic R6
--- body projects to rows 32–88 of the 96px canvas, matching PlayerBodyTan.
-local BATTLE_AVATAR_FRAMING = table.freeze({ distance = 44.743, targetY = 0.598, elevation = 0 })
 local PLATE_W = 50
 local MINIBOSS_PLATE_W = 58
 -- Player 1 stands center-left; Companion 1 and 2 stand behind with subtle depth stagger.
@@ -924,7 +921,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				layer:SetAttribute("Ready", true)
 				layer.Visible = sprite.Visible
 				sprite.Visible = false
-			end, BATTLE_AVATAR_FRAMING)
+			end, PresetAvatar.BattleFraming)
 			avatar.pose("Idle", 0)
 		end
 		local flash = PixelUi.frame(holder, "HitFlash", 34, 28, 28, 60, Colors.Hp)

@@ -31,7 +31,8 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local snapshot: Snapshot? = nil
 	local busy = false
 	local recruitedHere = false
-	local chestOpenedForNode: string? = nil
+	local lastChestEncounter: string? = nil
+	local openingChest = false
 	local recruitPressed: () -> ()
 	local topBar = CampaignUi.topBar(frame)
 
@@ -87,13 +88,15 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local chestClick = PixelUi.button(chestLayer, "OpenChest", 0, 0, 640, 360, "")
 	chestClick.ZIndex = 28
 	chestClick.Activated:Connect(function()
-		if not chestLayer.Visible then return end
+		if not chestLayer.Visible or openingChest then return end
+		openingChest = true
 		-- Gold flash burst into Rewards!
 		local pop = Instance.new("UIScale")
 		pop.Parent = chestBody
 		local tw = TweenService:Create(pop, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1.25 })
 		tw.Completed:Once(function()
 			chestLayer.Visible = false
+			openingChest = false
 			pop:Destroy()
 		end)
 		tw:Play()
@@ -169,9 +172,8 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 		-- Show Boss Treasure Chest once on Dungeon or Castle clear!
 		local isBossNode = result.outcome == "Clear" and (string.sub(result.nodeId, 1, 1) == "D" or result.nodeId == "Castle")
-		local chestKey = `{result.nodeId}:{result.mode}:{current.revision}`
-		if isBossNode and chestOpenedForNode == nil then
-			chestOpenedForNode = chestKey
+		if isBossNode and lastChestEncounter ~= result.encounterId then
+			lastChestEncounter = result.encounterId
 			chestTitle.Text = `{result.nodeId} TREASURE CHEST!`
 			chestLayer.Visible = true
 		end

@@ -28,3 +28,18 @@ Source is `pba-hotfix-playtest.rbxlx`. The comparison used the common Git base `
 ## Verification
 
 The local combined place is `PBA-Partner-Hotfix-Integrated-Review.rbxlx`. Rojo, strict shared analysis, and 23/23 Lune suites passed. The 19 edited or added Roblox client/server scripts compiled. Studio smoke testing opened Title Settings and its Audio tab, navigated to Character Select, and mounted the map, results, and tutorial views. It verified encounter-specific damage totals and self-collision filtering for the Hub player group. Full progression, multiplayer movement, mobile layout, production thumbnail loading, and the published save issue still need playtesting. The live Roblox place and save data were outside this review.
+
+
+## Continuity follow-up · December 5, 2026
+
+Compared the pre-integration foundation at `d3b51d3`, the partner source place, and the exact tree merged to `main` at `b38c09d`. No files from the foundation were deleted. The first merge carried the Creator and battle R6 renderer, battle scale, character-slot storage, authored moves and loadouts, Castle recovery, heir stat reset, and separate Stand clip playback. The other known local checkout had no uncommitted PBA changes in the status check. This comparison covers those sources and the supplied place. Studio edits outside them were not available in the source comparison.
+
+| Finding | Follow-up |
+| --- | --- |
+| Some screens still displayed sprites or account outfits | Morioh now applies the player's saved preset skin and hair to its stepped R6 renderer. The account R6 remains the fallback for players whose saved appearance has not arrived. Tutorial cutscenes, saved slot previews, and player portraits now use the same custom R6. Creator framing stays tailored to its preview, and combat keeps its measured 57px body height. |
+| Bag's stage location label was removed by the portrait update | Restored the place label. The imported backdrop selection now survives reopening during a campaign session, and the portrait refreshes when the saved appearance changes. Gear cosmetic buttons are disabled until they can apply a real override. |
+| Tutorial, settings, and ground rendering | The year card appears above the blackout. The horizon blend belongs to the ground it fades with. Settings describe the controls, QTE timing, and pixel scaling actually present. |
+| Other reviewed edges | Boss chest clicks are guarded during the animation and tracked by encounter. Hidden map rings stop animating, rebuilt rings and pulses are cleaned up, and Clinic tabs are hidden until the server unlocks the station. |
+| Partner work still awaiting integration | Alternate route ordering, Dario's reinforcement and other encounter changes, faster QTEs, difficulty/reward experiments, alternate Hub interactions, administration, Bazaar/Holy War prototypes, and global fractional scaling remain in the supplied source place. Sections above explain the overlap or missing server rules. The two mapped station thumbnails remain. Bazaar and Catacombs are not added as production stations here, and approved image IDs are still needed to replace thumbnail references. |
+
+Verification passed Rojo, strict shared analysis, and all 23 Lune suites. The 14 changed client scripts compiled. In the local Studio build, the R6 fixture verified saved skin and hair in Morioh, the tutorial cutscene and player portraits, in-place updates to the same Hub rig, the year card layer, and ground-blend ownership. The published character-slot persistence report still requires a separate live-server restart check.

@@ -204,7 +204,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local scale = Instance.new("UIScale")
 	scale.Scale = figureScale
 	scale.Parent = figure
-	local preview = CampaignUi.preview(figure, "Preview", 0, 0)
+	local preview = CampaignUi.preview(figure, "Preview", 0, 0, true)
 	local rigLayer = PixelUi.frame(pedestal, "PresetR6Figure", figureLeft, figureTop, 96, 96)
 	rigLayer.ZIndex = 2
 	local rigScale = Instance.new("UIScale")

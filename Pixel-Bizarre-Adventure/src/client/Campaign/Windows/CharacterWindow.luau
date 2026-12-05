@@ -79,6 +79,8 @@ local SKILL_TEXT: { [string]: { kind: string, detail: string } } = {
 
 local CharacterWindow = {}
 
+local backdropBySession: { [Screen.Actions]: { asset: string, place: string } } = setmetatable({}, { __mode = "k" })
+
 function CharacterWindow.open(layer: Frame, options: Options): Window
 	local actions = options.actions
 	local window = WindowKit.window(layer, "CharacterWindow", "CHARACTER", options.onClose)
@@ -121,14 +123,13 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	end
 
 	-- Player-chosen cosmetic backdrop stage asset key (nil = auto follow current Part).
-	local customBackdropAsset: string? = nil
-	local function activeBackdrop(current: Snapshot): string?
-		if customBackdropAsset then
-			return customBackdropAsset
+	local customBackdrop = backdropBySession[actions]
+	local function activeBackdrop(current: Snapshot): (string?, string)
+		if customBackdrop then
+			return customBackdrop.asset, customBackdrop.place
 		end
 		local part = current.focusPart or 1
-		local stage = PartArt.backdrop(part, partCleared(current, part))
-		return stage
+		return PartArt.backdrop(part, partCleared(current, part))
 	end
 
 	-- A small hero card shared by Stats, Skills and Build (left column).
@@ -167,13 +168,13 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		-- Small [C] cosmetic button at the bottom-center of each gear slot.
 		local cBtn = WindowKit.button(bag, `Cosmetic{slot}`, spot.X + (TILE - 16) // 2, spot.Y + TILE - 7, 16, 13, "C", "Gold", MenuKit.TINY)
 		cBtn.frame.ZIndex = 6
-		cBtn.button.Activated:Connect(function()
-			actions.toast(`{SLOT_NAMES[slot]} cosmetics: equip visual overrides here!`)
-		end)
+		cBtn.setEnabled(false)
+		cBtn.button.Text = "C"
 	end
 	local bagPortrait = WindowKit.portrait(bag, "Portrait", 86, 8, 144, 144)
 	bagPortrait.setScrolling(true)
-	local bagPlayerDrawn = false
+	local bagPlace = WindowKit.label(bagPortrait.frame, "Place", 4, 110, 136, 12, "", MenuKit.TINY, Colors.Text, Enum.TextXAlignment.Center)
+	bagPlace.ZIndex = 3
 	-- Small [C] cosmetic backdrop button right under the player portrait.
 	local bgCosmeticBtn = WindowKit.button(bag, "CosmeticBg", 86 + (144 - 18) // 2, 8 + 144 - 7, 18, 13, "C", "Gold", MenuKit.TINY)
 	bgCosmeticBtn.frame.ZIndex = 6
@@ -192,10 +193,11 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		end
 		local y = 2
 		-- Auto option
-		local autoBtn = WindowKit.button(bgScroll, "BgAuto", 2, y, 160, 18, "AUTO (CURRENT PART)", if customBackdropAsset == nil then "Gold" else "Normal", MenuKit.TINY)
+		local autoBtn = WindowKit.button(bgScroll, "BgAuto", 2, y, 160, 18, "AUTO (CURRENT PART)", if customBackdrop == nil then "Gold" else "Normal", MenuKit.TINY)
 		autoBtn.frame.ZIndex = 14
 		autoBtn.button.Activated:Connect(function()
-			customBackdropAsset = nil
+			customBackdrop = nil
+			backdropBySession[actions] = nil
 			bgPicker.Visible = false
 			actions.toast("Backdrop set to Auto.")
 			rerender()
@@ -211,12 +213,14 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 				local stageAsset = WindowKit.asset(node.stageAssetKey) or WindowKit.asset(PartArt.style(partView.part).stageKey)
 				if not stageAsset then continue end
 				local label = `P{partView.part} {node.id} · {string.upper(node.location)}`
-				local btn = WindowKit.button(bgScroll, `Bg_{partView.part}_{node.id}`, 2, y, 160, 18, label, if customBackdropAsset == stageAsset then "Gold" else "Normal", MenuKit.TINY)
+				local btn = WindowKit.button(bgScroll, `Bg_{partView.part}_{node.id}`, 2, y, 160, 18, label, if customBackdrop and customBackdrop.asset == stageAsset then "Gold" else "Normal", MenuKit.TINY)
 				btn.frame.ZIndex = 14
 				btn.button.TextXAlignment = Enum.TextXAlignment.Left
 				btn.button.TextTruncate = Enum.TextTruncate.AtEnd
 				btn.button.Activated:Connect(function()
-					customBackdropAsset = stageAsset
+					local backdrop = { asset = stageAsset, place = node.location }
+					customBackdrop = backdrop
+					backdropBySession[actions] = backdrop
 					bgPicker.Visible = false
 					actions.toast(`Backdrop: {label}`)
 					rerender()
@@ -343,13 +347,11 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 
 	local function renderBag(current: Snapshot)
 		local inventory = hubInventory()
-		local stage = activeBackdrop(current)
+		local stage, place = activeBackdrop(current)
 		bagPortrait.setStage(stage)
+		bagPlace.Text = string.upper(place)
 		applyLevelBorder(bagPortrait.frame, current.character.level)
-		if not bagPlayerDrawn then
-			bagPlayerDrawn = true
-			bagPortrait.setPlayer(current.character.appearance, current.character.appearanceSprites)
-		end
+		bagPortrait.setPlayer(current.character.appearance, current.character.appearanceSprites)
 		bagLevel.Text = `LEVEL {current.character.level}` .. (if age() then `   AGE {age()}` else "")
 		bagName.Text = displayName()
 		local stats = current.stats

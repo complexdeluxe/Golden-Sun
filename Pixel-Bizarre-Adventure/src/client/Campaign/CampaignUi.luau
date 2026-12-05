@@ -12,6 +12,7 @@ local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppe
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local AppearanceArt = require(script.Parent.Parent.Battle.AppearanceArt)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
+local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 
 type Legality = CombatTypes.ActionLegality
 type Appearance = AppearanceTypes.Appearance
@@ -165,15 +166,29 @@ export type Preview = {
 -- With `sprites` whose body layer is uploaded, the same layered art as in
 -- battle is drawn (body, hair tinted with the saved colour, untinted trim).
 -- Otherwise a silhouette, with the hair in the saved colour when there is one.
-function CampaignUi.preview(parent: Instance, name: string, x: number, y: number): Preview
+function CampaignUi.preview(parent: Instance, name: string, x: number, y: number, spriteOnly: boolean?): Preview
 	local root = PixelUi.frame(parent, name, x, y, 96, 96)
 	local body = PixelUi.frame(root, "Body", 0, 0, 96, 96)
+	local avatar: PresetAvatar.View? = nil
 	local function set(appearance: Appearance?, swatchHex: string?, sprites: AppearanceTypes.AppearanceSprites?)
+		if avatar and appearance then
+			avatar.set(appearance)
+			return
+		end
+		avatar = nil
 		body:ClearAllChildren()
+		local fallback = body
+		if appearance and not spriteOnly then
+			fallback = PixelUi.frame(body, "Fallback", 0, 0, 96, 96)
+			avatar = PresetAvatar.mount(body, appearance, function()
+				fallback.Visible = false
+			end, PresetAvatar.BattleFraming)
+			avatar.pose("Idle", 0)
+		end
 		local bodyKey = if sprites then sprites.bodySpriteKey else nil
 		local bodyId = if bodyKey then (AssetManifest :: any)[bodyKey] else nil
 		if sprites and type(bodyId) == "string" and bodyId ~= PixelUi.UNSET_ASSET then
-			FighterSprite.create(body, "PlayerIdle", false, appearance, sprites)
+			FighterSprite.create(fallback, "PlayerIdle", false, appearance, sprites)
 			return
 		end
 		local skin = AppearanceArt.skinColor(appearance, swatchHex)
@@ -188,14 +203,14 @@ function CampaignUi.preview(parent: Instance, name: string, x: number, y: number
 			{ 41, 28, 14, 13, skin },
 		}
 		for index, part in parts do
-			PixelUi.box(body, `Part{index}`, part[1], part[2], part[3], part[4], part[5])
+			PixelUi.box(fallback, `Part{index}`, part[1], part[2], part[3], part[4], part[5])
 		end
-		PixelUi.frame(body, "Eye", 52, 34, 2, 2, Colors.Ink)
+		PixelUi.frame(fallback, "Eye", 52, 34, 2, 2, Colors.Ink)
 		local hex = if appearance then appearance.hairColorHex else nil
 		local ok, chosen = pcall(Color3.fromHex, hex or "")
 		local hairColor = if hex and ok then chosen else AppearanceArt.HAIR_COLOR
 		for index, shape in AppearanceArt.hairShapes(appearance) do
-			PixelUi.frame(body, `Hair{index}`, shape[1], shape[2], shape[3], shape[4], hairColor)
+			PixelUi.frame(fallback, `Hair{index}`, shape[1], shape[2], shape[3], shape[4], hairColor)
 		end
 	end
 	set(nil, nil, nil)

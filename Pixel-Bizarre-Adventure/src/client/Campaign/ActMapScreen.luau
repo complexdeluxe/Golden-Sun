@@ -15,6 +15,7 @@
 -- confirmation first. Confirming sends the Castle play option with the
 -- server's `:confirm` suffix, which is what commits the player to the attempt.
 
+local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
@@ -134,6 +135,23 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 	type Stop = { holder: Frame, ring: Frame, art: Frame, press: TextButton, pulse: Tween?, spin: Tween? }
 	local widgets: { [string]: Stop } = {}
+	local function clearTweens()
+		for _, widget in widgets do
+			if widget.spin then widget.spin:Cancel() end
+			if widget.pulse then widget.pulse:Cancel() end
+		end
+	end
+	local function setRing(widget: Stop, visible: boolean)
+		widget.ring.Visible = visible
+		local spin = widget.spin
+		if not spin then return end
+		if visible and not GuiService.ReducedMotionEnabled then
+			if spin.PlaybackState ~= Enum.PlaybackState.Playing then spin:Play() end
+		else
+			spin:Cancel()
+			widget.ring.Rotation = 0
+		end
+	end
 	local hoveredNode: string? = nil
 	local drawnKey = ""
 	local drawnPart = 0
@@ -269,6 +287,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		end
 		if key == drawnKey then return end
 		drawnKey = key
+		clearTweens()
 		stops:ClearAllChildren()
 		widgets = {}
 		drawTrail(view)
@@ -300,7 +319,6 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 			ring.Visible = false
 			local spin = TweenService:Create(ring, TweenInfo.new(3.2, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false), { Rotation = 360 })
-			spin:Play()
 			local art = WindowKit.frame(holder, "Art", size // 2, size // 2, size, size)
 			art.AnchorPoint = Vector2.new(0.5, 0.5)
 			local artScale = Instance.new("UIScale")
@@ -332,7 +350,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			widgets[node.id] = stop
 			press.MouseEnter:Connect(function()
 				hoveredNode = node.id
-				ring.Visible = true
+				setRing(stop, true)
 				tip.Text = `{stopName(node.id)}  ·  {string.upper(node.label)}`
 				tip.Size = UDim2.fromOffset(math.max(120, #tip.Text * 7), 14)
 				tip.Position = UDim2.fromOffset(math.clamp(at.X - tip.Size.X.Offset // 2, 2, MAP_W - tip.Size.X.Offset - 2), math.max(2, at.Y - size // 2 - 18))
@@ -342,7 +360,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				if hoveredNode == node.id then
 					hoveredNode = nil
 				end
-				ring.Visible = selectedNode == node.id
+				setRing(stop, selectedNode == node.id)
 				tip.Visible = false
 			end)
 			press.Activated:Connect(function()
@@ -382,9 +400,9 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local node = nodeById(view, selectedNode)
 		for id, widget in widgets do
 			local isSel = id == selectedNode
-			widget.ring.Visible = isSel or id == hoveredNode
+			setRing(widget, isSel or id == hoveredNode)
 			if widget.pulse then
-				if isSel then
+				if isSel and not GuiService.ReducedMotionEnabled then
 					widget.pulse:Play()
 				else
 					widget.pulse:Cancel()
@@ -586,6 +604,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 	function self.destroy(_self: Screen.Screen)
 		alive = false
+		clearTweens()
 		closePicker()
 		frame:Destroy()
 	end

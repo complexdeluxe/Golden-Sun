@@ -24,6 +24,7 @@ local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local FighterSprite = require(script.Parent.Parent.Battle.FighterSprite)
+local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 local BattleGround = require(script.Parent.Parent.Battle.BattleGround)
 local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local Audio = require(script.Parent.Parent.Audio.Audio)
@@ -57,7 +58,7 @@ TutorialScene.CONFIG = {
 -- Where the combat HUD draws its stage and fighters (CombatHudV2).
 TutorialScene.ARENA_H = 126
 TutorialScene.GROUND_Y = 108
-TutorialScene.FEET_Y = 118
+TutorialScene.FEET_Y = 116
 TutorialScene.PLAYER_X = 72
 TutorialScene.FOE_X = 160
 
@@ -213,12 +214,23 @@ function TutorialScene.new(displayOrder: number?): Scene
 	curtain.Size = UDim2.fromScale(1, 1)
 	curtain.BackgroundTransparency = 0
 	curtain.ZIndex = 21
-	local cardHeading = MenuKit.label(overlay, "CardHeading", 0, 146, PixelUi.HUD_WIDTH, 28, "", 24, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local card = PixelUi.frame(curtain, "YearCard", 0, 0, PixelUi.HUD_WIDTH, PixelUi.HUD_HEIGHT)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	local cardScale = Instance.new("UIScale")
+	cardScale.Parent = card
+	local overlayScale = overlay:FindFirstChildOfClass("UIScale") :: UIScale
+	local function syncCardScale()
+		cardScale.Scale = overlayScale.Scale
+	end
+	overlayScale:GetPropertyChangedSignal("Scale"):Connect(syncCardScale)
+	syncCardScale()
+	local cardHeading = MenuKit.label(card, "CardHeading", 0, 146, PixelUi.HUD_WIDTH, 28, "", 24, Colors.GoldHi, Enum.TextXAlignment.Center)
 	cardHeading.TextTransparency = 1
 	cardHeading.TextStrokeTransparency = 1
 	cardHeading.Visible = false
 	cardHeading.ZIndex = 25
-	local cardSub = MenuKit.label(overlay, "CardSub", 0, 178, PixelUi.HUD_WIDTH, 18, "", 12, Colors.Text, Enum.TextXAlignment.Center)
+	local cardSub = MenuKit.label(card, "CardSub", 0, 178, PixelUi.HUD_WIDTH, 18, "", 12, Colors.Text, Enum.TextXAlignment.Center)
 	cardSub.TextTransparency = 1
 	cardSub.TextStrokeTransparency = 1
 	cardSub.Visible = false
@@ -258,6 +270,7 @@ function TutorialScene.new(displayOrder: number?): Scene
 		facingLeft: boolean,
 		appearance: AppearanceTypes.Appearance?,
 		layers: AppearanceTypes.AppearanceSprites?,
+		avatar: PresetAvatar.View?,
 	}
 	local sprites: { [string]: SpriteEntry } = {}
 	local typing = false
@@ -429,13 +442,24 @@ function TutorialScene.new(displayOrder: number?): Scene
 		end
 		local holder = PixelUi.frame(actors, id, x, TutorialScene.FEET_Y - FighterSprite.FEET_ROW, FighterSprite.CANVAS, FighterSprite.CANVAS)
 		BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
-		FighterSprite.create(holder, spriteKey :: any, facingLeft, appearance, layers)
+		local sprite = FighterSprite.create(holder, spriteKey :: any, facingLeft, appearance, layers)
+		local avatar: PresetAvatar.View? = nil
+		if id == "player" and appearance then
+			local viewport = PixelUi.frame(holder, "PlayerR6", 0, 0, FighterSprite.CANVAS, FighterSprite.CANVAS)
+			viewport.Visible = false
+			avatar = PresetAvatar.mount(viewport, appearance, function()
+				viewport.Visible = true
+				sprite.Visible = false
+			end, PresetAvatar.BattleFraming)
+			avatar.pose("Idle", 0, facingLeft)
+		end
 		sprites[id] = {
 			holder = holder,
 			spriteKey = spriteKey,
 			facingLeft = facingLeft,
 			appearance = appearance,
 			layers = layers,
+			avatar = avatar,
 		}
 	end
 
@@ -456,23 +480,25 @@ function TutorialScene.new(displayOrder: number?): Scene
 			local shouldFaceLeft = x < startX
 			if shouldFaceLeft ~= entry.facingLeft then
 				entry.facingLeft = shouldFaceLeft
-				holder:ClearAllChildren()
-				BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
-				FighterSprite.create(holder, entry.spriteKey :: any, shouldFaceLeft, entry.appearance, entry.layers)
+				if not entry.avatar then
+					holder:ClearAllChildren()
+					BattleGround.shadow(holder, FighterSprite.FEET_ROW, false)
+					FighterSprite.create(holder, entry.spriteKey :: any, shouldFaceLeft, entry.appearance, entry.layers)
+				end
 			end
 		end
 		local baseY = TutorialScene.FEET_Y - FighterSprite.FEET_ROW
 		local started = os.clock()
+		local dt = 0
 		task.spawn(function()
 			while holder.Parent do
 				local t = math.min(1, (os.clock() - started) / seconds)
 				local eased = if steady then t else t * t
 				local bob = if t < 1 then -math.abs(math.round(math.sin(t * seconds * 14) * 2)) else 0
 				holder.Position = UDim2.fromOffset(math.round(startX + (x - startX) * eased), baseY + bob)
-				if t >= 1 then
-					break
-				end
-				RunService.RenderStepped:Wait()
+				if entry.avatar then entry.avatar.pose(if t < 1 then "Walk" else "Idle", dt, entry.facingLeft) end
+				if t >= 1 then break end
+				dt = RunService.RenderStepped:Wait()
 			end
 		end)
 	end

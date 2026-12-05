@@ -24,6 +24,7 @@ local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local Audio = require(script.Parent.Parent.Audio.Audio)
 local Looks = require(script.Parent.Parent.Title.Looks)
 local HubAvatar = require(script.Parent.HubAvatar)
+local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 
 -- One full day takes CYCLE seconds; each change of light fades over FADE.
 local CYCLE = 600
@@ -295,7 +296,7 @@ local function new(
 	-- Players ---------------------------------------------------------------
 	type Walker = {
 		holder: Frame, sprite: Frame?, x: number?, facingLeft: boolean, look: string?, stepDistance: number,
-		avatar: HubAvatar.Avatar?, avatarReady: boolean,
+		avatar: (HubAvatar.Avatar | PresetAvatar.View)?, preset: PresetAvatar.View?, rigLayer: Frame?, avatarReady: boolean,
 	}
 	local walkers: { [Player]: Walker } = {}
 	local function walkerFor(player: Player): Walker
@@ -306,13 +307,33 @@ local function new(
 		size.Scale = PLAYER_SCALE
 		size.Parent = holder
 		local walker: Walker = { holder = holder, facingLeft = false, stepDistance = 0, avatarReady = false }
-		walker.avatar = HubAvatar.mount(holder, player, function()
-			walker.avatarReady = true
-			if walker.sprite then walker.sprite:Destroy(); walker.sprite = nil end
-		end)
 		walkers[player] = walker
 		return walker
 	end
+	local function updateAppearance(walker: Walker, player: Player, appearance: Appearance.Appearance?)
+		if appearance and walker.preset then
+			walker.preset.set(appearance)
+			return
+		end
+		if not appearance and walker.avatar and not walker.preset then return end
+		if walker.rigLayer then walker.rigLayer:Destroy() end
+		local layer = PixelUi.frame(walker.holder, "Avatar", 0, 0, 96, 96)
+		layer.Visible = false
+		walker.rigLayer, walker.avatarReady, walker.preset = layer, false, nil
+		local function ready()
+			if layer.Parent == nil or walker.rigLayer ~= layer then return end
+			walker.avatarReady = true
+			layer.Visible = true
+			if walker.sprite then walker.sprite:Destroy(); walker.sprite = nil end
+		end
+		if appearance then
+			local preset = PresetAvatar.mount(layer, appearance, ready, PresetAvatar.BattleFraming)
+			walker.preset, walker.avatar = preset, preset
+		else
+			walker.avatar = HubAvatar.mount(layer, player, ready)
+		end
+	end
+
 	local function dropWalker(player: Player)
 		local walker = walkers[player]
 		if walker then walker.holder:Destroy() end
@@ -337,17 +358,24 @@ local function new(
 			local lastX = walker.x
 			local facingLeft = if lastX and math.abs(x - lastX) > 0.05 then x < lastX else walker.facingLeft
 			local sprite = walker.sprite
-			if not walker.avatarReady and (not sprite or look ~= walker.look or facingLeft ~= walker.facingLeft) then
-				if sprite then sprite:Destroy() end
+			local lookChanged = look ~= walker.look
+			if not walker.avatar or lookChanged or (not walker.avatarReady and (not sprite or facingLeft ~= walker.facingLeft)) then
 				local skin, hair, tint = string.match(look or "", "^([^/]+)/([^/]+)/(.*)$")
 				local appearance: Appearance.Appearance? = if skin and hair then {
 					skinToneId = skin :: Appearance.SkinToneId, hairStyleId = hair :: Appearance.HairStyleId,
 					hairColorHex = if tint ~= "" then tint else nil,
 				} else nil
-				local sprites = if appearance then Looks.spritesFor(appearance) else nil
-				sprite = FighterSprite.create(walker.holder, if appearance then nil else "PlayerIdle", facingLeft, appearance, sprites)
-				walker.sprite, walker.look, walker.facingLeft = sprite, look, facingLeft
+				if not walker.avatar or lookChanged then updateAppearance(walker, player, appearance) end
+				if not walker.avatarReady then
+					if sprite then sprite:Destroy() end
+					local sprites = if appearance then Looks.spritesFor(appearance) else nil
+					sprite = FighterSprite.create(walker.holder, if appearance then nil else "PlayerIdle", facingLeft, appearance, sprites)
+					walker.sprite = sprite
+				else
+					sprite = walker.sprite
+				end
 			end
+			walker.look, walker.facingLeft = look, facingLeft
 			walker.x = x
 			local velocity = hrp.AssemblyLinearVelocity
 			if walker.avatar then walker.avatar.update(deltaTime, velocity) end

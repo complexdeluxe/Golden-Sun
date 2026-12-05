@@ -11,7 +11,7 @@ local SWING = table.freeze({ 0, 0.32, 0.48, 0.32, 0, -0.32, -0.48, -0.32 })
 
 export type Framing = { read distance: number, read targetY: number, read elevation: number }
 export type Pose = "Idle" | "Walk" | "Guard" | "Strike" | "Hit"
-export type Avatar = { update: (number, Vector3) -> (), pose: (Pose, number) -> () }
+export type Avatar = { update: (number, Vector3) -> (), pose: (Pose, number, boolean?) -> () }
 type Joint = { motor: Motor6D, neutral: CFrame, direction: number, scale: number }
 
 local function mountRig(parent: Frame, build: () -> Model, ready: (Model) -> (), framing: Framing?): Avatar
@@ -103,8 +103,8 @@ local function mountRig(parent: Frame, build: () -> Model, ready: (Model) -> (),
 			if walking then angle = math.round(math.atan2(velocity.X, -velocity.Z) / ANGLE_STEP) % 8 end
 			advance(dt, walking)
 		end,
-		pose = function(pose, dt)
-			angle = 3
+		pose = function(pose, dt, facingLeft)
+			angle = if facingLeft then 5 else 3
 			if pose ~= currentPose then
 				currentPose = pose
 				lastFrame = -1

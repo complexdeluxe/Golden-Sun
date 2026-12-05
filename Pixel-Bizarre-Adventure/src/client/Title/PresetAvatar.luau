@@ -6,7 +6,13 @@ local HubAvatar = require(script.Parent.Parent.Campaign.HubAvatar)
 local Looks = require(script.Parent.Looks)
 
 type Block = { size: Vector3, at: Vector3, angle: number?, accent: Color3? }
-export type View = { set: (Appearance.Appearance) -> (), pose: (HubAvatar.Pose, number) -> () }
+export type View = {
+	set: (Appearance.Appearance) -> (),
+	pose: (HubAvatar.Pose, number, boolean?) -> (),
+	update: (number, Vector3) -> (),
+}
+-- Classic R6 projects to rows 32–88 on a 96px canvas at the fixed battle angle.
+local BattleFraming: HubAvatar.Framing = table.freeze({ distance = 44.743, targetY = 0.598, elevation = 0 })
 local hair: { [string]: { Block } } = {
 	buzz = { { size = Vector3.new(1.1, 0.17, 1.1), at = Vector3.new(0, 0.45, 0) } },
 	pompadour = {
@@ -81,7 +87,8 @@ local function mount(parent: Frame, initial: Appearance.Appearance, ready: () ->
 			if changed and rig then apply(rig, look) end
 		end,
 		pose = viewport.pose,
+		update = viewport.update,
 	}
 end
 
-return table.freeze({ mount = mount })
+return table.freeze({ mount = mount, BattleFraming = BattleFraming })

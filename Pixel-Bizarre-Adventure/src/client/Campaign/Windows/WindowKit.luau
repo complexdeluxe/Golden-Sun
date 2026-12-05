@@ -16,6 +16,7 @@ local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local PixelUi = require(script.Parent.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local FighterSprite = require(script.Parent.Parent.Parent.Battle.FighterSprite)
+local CampaignUi = require(script.Parent.Parent.CampaignUi)
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 
 local Colors = MenuKit.Colors
@@ -473,7 +474,9 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 	scale.Scale = 2
 	scale.Parent = holder
 	local art = PixelUi.frame(holder, "Art", 0, 0, 96, 96)
+	local playerPreview: CampaignUi.Preview? = nil
 	local function clear()
+		playerPreview = nil
 		art:ClearAllChildren()
 	end
 	return {
@@ -509,8 +512,13 @@ function WindowKit.portrait(parent: Instance, name: string, x: number, y: number
 			end
 		end,
 		setPlayer = function(appearance: AppearanceTypes.Appearance?, sprites: AppearanceTypes.AppearanceSprites?)
-			clear()
-			FighterSprite.create(art, "PlayerIdle", false, appearance, sprites)
+			local preview = playerPreview
+			if not preview then
+				clear()
+				preview = CampaignUi.preview(art, "Player", 0, 0)
+				playerPreview = preview
+			end
+			preview.set(appearance, nil, sprites)
 		end,
 		setSprite = function(spriteKey: string?)
 			clear()

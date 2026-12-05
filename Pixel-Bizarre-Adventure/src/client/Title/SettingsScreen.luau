@@ -23,7 +23,7 @@ export type Page = { root: Frame, destroy: () -> () }
 local SettingsScreen = {}
 
 local QTE_HINT: { [string]: string } = {
-	Manual = "Manual = contracting ring (tighter, snappier timing window)",
+	Manual = "Manual = press when the contracting ring reaches the target",
 	AutoGood = "Auto = every timing check lands a Good",
 	UntimedCue = "Cue = press when the cue shows, no timing",
 }
@@ -171,7 +171,7 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 	rowTitle(videoPage, "VideoColorblind", 132, "HIGH-CONTRAST QTE RING", "Dashed white ring over gold timing target")
 	addToggle(videoPage, "VideoColorblind", 131, "colorblindRing")
 	MenuKit.divider(videoPage, 14, 174, 410)
-	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "PIXEL SCALING: CRISP NEAREST-NEIGHBOR ENABLED.\nFULL-VIEWPORT SCALING ACTIVE FOR HUB, EXPEDITIONS & BATTLE.", MenuKit.TINY, Colors.Muted)
+	MenuKit.label(videoPage, "PixelNote", 16, 184, 406, 36, "BATTLE PIXEL ART SCALES IN WHOLE STEPS WHEN THE WINDOW HAS ROOM.", MenuKit.TINY, Colors.Muted)
 
 	-- TAB 4: CONTROLS --------------------------------------------------------
 	local controlsPage = tabPages.Controls
@@ -180,8 +180,6 @@ function SettingsScreen.new(canvas: Frame, callbacks: Callbacks): Page
 		{ key = "W A S D / ARROWS", action = "Walk around Morioh Hub & navigate menus" },
 		{ key = "CLICK BUILDING", action = "Open Station (Bazaar, Blacksmith, Clinic, Parlor, Hall)" },
 		{ key = "CLICK FIGHTER", action = "Inspect Fighter stats, skills & status durations" },
-		{ key = "1X / 2X / 4X", action = "Cycle battle animation & turn speed" },
-		{ key = "F4 (DEV)", action = "Toggle Developer Admin Panel (Level, Unlock, Yen, Bloodlines)" },
 		{ key = "ESC", action = "Close active popup / return to Hub" },
 	}
 	for i, b in bindings do
