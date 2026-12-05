@@ -175,17 +175,20 @@ local function start(playerGui: Instance)
 		if tab == "Build" then
 			local stand = Catalog.StandsById[s.stand or ""]
 			local technique = Catalog.Techniques[s.technique]
-			note(("Stand preview: %s\nTechnique reference: %s"):format(if stand then stand.name else "None", technique or "None"))
+			note(("Active Stand: %s\nActive Technique: %s"):format(if stand then stand.name else "None", technique or "None"))
 			heading("Race • " .. Catalog.Races[s.race].label)
 			for _, race in Catalog.RaceOrder do action(race, Catalog.Races[race].label, "race", race, s.race == race) end
-			heading("Stand preview")
-			note("Pick a sprite for the Moves tab. Combat kits are a separate system.")
-			action("ClearStand", "No Stand preview", "stand", "", not stand)
-			for _, entry in Catalog.Stands do action(entry.id, entry.name, "stand", entry.id, s.stand == entry.id) end
-			heading("Technique reference")
-			action("ClearTechnique", "No technique reference", "technique", "", not technique)
+			heading("Stand")
+			note("Pick a Stand to equip its combat kit & sprite immediately.")
+			action("ClearStand", "No Stand", "stand", "", not stand)
+			for _, entry in Catalog.Stands do
+				local tag = if entry.sheetKey then (if string.find(entry.sheetKey, "Idle") then " [Idle]" else " [Anim]") else " [Moves]"
+				action(entry.id, entry.name .. tag, "stand", entry.id, s.stand == entry.id)
+			end
+			heading("Technique")
+			action("ClearTechnique", "No technique", "technique", "", not technique)
 			for _, key in Catalog.TechniqueOrder do action(key, Catalog.Techniques[key], "technique", key, s.technique == key) end
-			note("Technique selection is a test note.")
+			note("Selecting Hamon when no Stand is equipped grants Hamon moves.")
 			heading("Appearance")
 			local appearance = s.appearance or {}
 			for _, skin in Starter.Catalog.skinTones do action(skin.id, skin.label, "skin", skin.id, appearance.skinToneId == skin.id) end

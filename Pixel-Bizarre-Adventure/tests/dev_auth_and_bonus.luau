@@ -4,6 +4,7 @@ local DevAuth = require("../src/shared/Core/DevAuth")
 local DevWorkbench = require("../src/shared/Core/DevWorkbench")
 local CampaignProfile = require("../src/shared/Core/CampaignProfile")
 local CampaignSession = require("../src/shared/Core/CampaignSession")
+local LoadoutValidator = require("../src/shared/Core/LoadoutValidator")
 local Progression = require("../src/shared/Core/CampaignProgression")
 local Remote = require("../src/shared/Contracts/RemoteContract")
 local Hub = require("../src/shared/Contracts/HubTypes")
@@ -146,5 +147,18 @@ assert(decodedCampaign.equippedLoadout ~= nil and decodedCampaign.equippedLoadou
 	"DevWorkbench must preserve equippedLoadout")
 local readAfter = DevWorkbench.read(updatedRow :: { [string]: unknown })
 assert(readAfter ~= nil and readAfter.physical == 5)
+
+-- 4. Selecting Star Platinum in DevWorkbench equips its Stand + moves immediately
+local spRow, spErr = DevWorkbench.apply(updatedRow :: { [string]: unknown }, "stand", "star_platinum", "guid-2", function() return 0.5 end)
+assert(spRow ~= nil and spErr == nil)
+local spCampaign = assert(CampaignProfile.decode((spRow :: { [string]: unknown }).campaign))
+assert(spCampaign.starterStand == "star_platinum", "DevWorkbench stand apply must update campaign.starterStand")
+assert(spCampaign.equippedLoadout == nil, "DevWorkbench stand apply must clear old equippedLoadout")
+local spLoadout = LoadoutValidator.effective(spCampaign.equippedLoadout, "Part3_Stand", 5, spCampaign.starterStand, nil)
+assert(spLoadout.slotMoveIds[1] == "star_platinum_basic"
+	and spLoadout.slotMoveIds[2] == "star_platinum_skill"
+	and spLoadout.slotMoveIds[3] == "star_platinum_heavy"
+	and spLoadout.finisherMoveId == "star_platinum_finisher",
+	"LoadoutValidator.effective must auto-equip Star Platinum's 4 moves")
 
 print("DevAuth, ClaimBonusYen, devAdmin, and DevWorkbench passed!")

@@ -14,6 +14,7 @@ local Progression = require("./CampaignProgression")
 local Stats = require("./CharacterStats")
 local Companions = require("../Data/CompanionCatalog")
 local Encounters = require("../Data/ActOneEncounters")
+local BuildCatalog = require("../Data/BuildCatalogData")
 local LoadoutValidator = require("./LoadoutValidator")
 
 export type Profile = {
@@ -31,7 +32,7 @@ export type Profile = {
 	-- Stat points spent (CharacterStats).
 	stats: Stats.Spent,
 	equippedLoadout: Loadout.Saved?,
-	starterStand: "silver_chariot"?,
+	starterStand: string?,
 	devLevelOverride: number?,
 }
 export type Destination = "Hub" | "ActMap"
@@ -155,7 +156,7 @@ function Profile.decode(value: unknown): Profile?
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
 		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
-		starterStand = if raw.starterStand == "silver_chariot" then "silver_chariot" else nil,
+		starterStand = if type(raw.starterStand) == "string" and BuildCatalog.StandsById[raw.starterStand] then raw.starterStand else nil,
 		devLevelOverride = devLv,
 	}
 end

@@ -101,8 +101,7 @@ export type QteInput = "Left" | "Center" | "Right"
 export type QteSubmissionInput = QteInput | "Confirm"
 export type TacticMode = "Aggressive" | "Defensive" | "Support"
 export type PrimarySlot = "Primary" | "BonusPrimary"
-export type SandboxMoveId = "BasicStrike" | "HeavyStrike" | "HighRiskHeavy" | "Defend" | "HamonInterrupt" | "Finisher"
-	| "hamon_ripple_strike" | "hamon_zoom_punch" | "chariot_rapier_jab" | "chariot_reaper_pierce" | "chariot_lightspeed_jabs" | "chariot_nothing_is_faster"
+export type SandboxMoveId = string
 export type BeltItemId =
 	"MineralWater" | "CapreseSalad" | "MedKit" | "CoffeeGum" | "BloodVial"
 	| "UVFlash" | "SmellingSalts" | "SmokePellet" | "PassioneEspresso" | "SpikedWhetstone"

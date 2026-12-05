@@ -1,13 +1,9 @@
 --!strict
--- Plays a horizontal fighter sheet from AssetManifest on a 96 x 96 canvas.
+-- Plays a horizontal or 2D-grid fighter sheet from AssetManifest on a 96 x 96 canvas.
 --
--- Each sheet is one row of 96 x 96 frames, grounded on row 88 like the static
--- idles. Each sheet selects its own clip layout. The current nine- and
--- ten-frame sheets share the first seven cells and differ on Heavy and Finisher.
---
--- A sheet is used when the server's spriteKey is a sheet key, or when it is a
--- static idle whose character has a sheet (SHEET_FOR_STATIC). Everything else
--- keeps the static image or the placeholder silhouette in FighterSprite.
+-- Each cell is 96 x 96 grounded on row 88. Stand-only sheets uploaded as 2D grids
+-- (multiple clip rows of up to 10 frames) index col/row via GRID_SHEETS.
+-- Static enemy battle idles mapped in SHEET_FOR_STATIC keep using their legacy sheets.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
@@ -18,6 +14,7 @@ export type Sheet = {
 	key: AssetManifest.AssetKey,
 	assetId: string,
 	frames: number,
+	cols: number?,
 	clips: { [Clip]: { number } },
 }
 
@@ -30,24 +27,24 @@ export type Player = {
 local FRAME = 96
 local UNSET = "rbxassetid://0"
 
--- Frame counts from the manifest notes (960 x 96 is 10 frames, 864 x 96 is 9).
+-- Legacy 1D horizontal enemy/mixed sheets (960 x 96).
 local FRAME_COUNTS: { [string]: number } = {
 	HierophantGreenSheet = 10,
 	MagiciansRedSheet = 10,
-	SilverChariotSheet = 9,
 	StarPlatinumSheet = 10,
 	TheWorldSheet = 10,
 	EmperorSheet = 10,
 	AnubisSheet = 10,
 }
 
--- Static battle idles whose character also has a sheet.
+-- Static battle idles whose character has a sheet.
 local SHEET_FOR_STATIC: { [string]: string } = {
 	KakyoinIdle = "HierophantGreenSheet",
 	AvdolIdle = "MagiciansRedSheet",
+	BlackSabbathIdle = "BlackSabbathStandSheet",
 }
 
--- 1-based frame numbers per state.
+-- 1-based frame numbers per state for legacy 1D sheets.
 local TEN_FRAME_CLIPS: { [Clip]: { number } } = {
 	idle = { 1, 2 },
 	guard = { 3 },
@@ -57,12 +54,48 @@ local TEN_FRAME_CLIPS: { [Clip]: { number } } = {
 	heavy = { 8, 9 },
 	finisher = { 10 },
 }
-local NINE_FRAME_CLIPS = table.clone(TEN_FRAME_CLIPS)
-NINE_FRAME_CLIPS.heavy = { 8 }
-NINE_FRAME_CLIPS.finisher = { 9 }
 
-local CLIPS_FOR_KEY: { [string]: { [Clip]: { number } } } = {
-	SilverChariotSheet = NINE_FRAME_CLIPS,
+local CLIPS_FOR_KEY: { [string]: { [Clip]: { number } } } = {}
+
+-- 2D-grid Stand-only sprite sheets packed per clip row.
+local GRID_SHEETS: { [string]: { cols: number, frames: number, clips: { [Clip]: { number } } } } = {
+	SilverChariotSheet = { cols = 4, frames = 16, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 5, 6, 7 }, skill = { 9, 10 }, heavy = { 9, 10 }, finisher = { 13, 14, 15, 16 } } },
+	EchoesStandSheet = { cols = 5, frames = 10, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 1 }, skill = { 6, 7, 8, 9, 10 }, heavy = { 6, 7, 8, 9, 10 }, finisher = { 6, 7, 8, 9, 10 } } },
+	BlackSabbathStandSheet = { cols = 4, frames = 12, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 5, 6, 7, 8 }, skill = { 9, 10, 11, 12 }, heavy = { 9, 10, 11, 12 }, finisher = { 9, 10, 11, 12 } } },
+	HierophantGreenStandSheet = { cols = 6, frames = 30, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 7, 8, 9, 10, 11, 12 }, skill = { 13, 14, 15, 16, 17 }, heavy = { 13, 14, 15, 16, 17 }, finisher = { 25, 26, 27, 28, 29 } } },
+	TheFoolStandSheet = { cols = 3, frames = 6, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 4, 5, 6 }, skill = { 4, 5, 6 }, heavy = { 4, 5, 6 }, finisher = { 4, 5, 6 } } },
+	StarPlatinumStandSheet = { cols = 8, frames = 48, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 9, 10, 11, 12, 13, 14 }, skill = { 17, 18, 19, 20, 21, 22 }, heavy = { 25, 26, 27, 28, 29 }, finisher = { 41, 42, 43, 44, 45, 46, 47 } } },
+	TheWorldStandSheet = { cols = 9, frames = 54, clips = { idle = { 1, 2, 3, 4 }, guard = { 1 }, hit = { 1 }, basic = { 10, 11, 12, 13, 14, 15 }, skill = { 19, 20, 21, 22, 23, 24, 25, 26 }, heavy = { 28, 29, 30, 31, 32, 33 }, finisher = { 46, 47, 48, 49, 50, 51, 52, 53, 54 } } },
+	ShadowTheWorldStandSheet = { cols = 6, frames = 36, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 7, 8, 9, 10, 11, 12 }, skill = { 13, 14, 15, 16 }, heavy = { 19, 20, 21, 22, 23, 24 }, finisher = { 31, 32, 33, 34 } } },
+	CreamStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24 }, heavy = { 31, 32, 33, 34, 35 }, finisher = { 51, 52, 53, 54, 55, 56, 57 } } },
+	CrazyDiamondStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25, 26 }, heavy = { 31, 32, 33, 34, 35, 36, 37 }, finisher = { 51, 52, 53, 54, 55, 56, 57 } } },
+	TheHandStandSheet = { cols = 5, frames = 10, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 6, 7, 8, 9, 10 }, skill = { 6, 7, 8, 9, 10 }, heavy = { 6, 7, 8, 9, 10 }, finisher = { 6, 7, 8, 9, 10 } } },
+	HeavensDoorStandSheet = { cols = 5, frames = 10, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 6, 7, 8, 9, 10 }, skill = { 6, 7, 8, 9, 10 }, heavy = { 6, 7, 8, 9, 10 }, finisher = { 6, 7, 8, 9, 10 } } },
+	RedHotChiliPepperStandSheet = { cols = 5, frames = 20, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 6, 7, 8 }, skill = { 11, 12, 13 }, heavy = { 11, 12, 13 }, finisher = { 16, 17, 18, 19, 20 } } },
+	KillerQueenStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16, 17 }, skill = { 21, 22, 23, 24, 25, 26, 27 }, heavy = { 31, 32, 33, 34, 35, 36, 37, 38 }, finisher = { 51, 52, 53, 54, 55, 56, 57, 58 } } },
+	HighwayStarStandSheet = { cols = 4, frames = 12, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 5, 6, 7 }, skill = { 9, 10, 11, 12 }, heavy = { 9, 10, 11, 12 }, finisher = { 9, 10, 11, 12 } } },
+	GoldExperienceStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25, 26, 27 }, heavy = { 31, 32, 33, 34, 35, 36 }, finisher = { 51, 52, 53, 54, 55, 56, 57, 58, 59, 60 } } },
+	StickyFingersStandSheet = { cols = 5, frames = 15, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 6, 7, 8, 9 }, skill = { 11, 12, 13, 14, 15 }, heavy = { 11, 12, 13, 14, 15 }, finisher = { 11, 12, 13, 14, 15 } } },
+	SpiceGirlStandSheet = { cols = 10, frames = 50, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25 }, heavy = { 21, 22, 23, 24, 25 }, finisher = { 41, 42, 43, 44 } } },
+	KingCrimsonStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25, 26 }, heavy = { 31, 32, 33, 34, 35, 36 }, finisher = { 51, 52, 53, 54, 55, 56, 57, 58, 59 } } },
+	GoldExperienceRequiemStandSheet = { cols = 1, frames = 1, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 1 }, skill = { 1 }, heavy = { 1 }, finisher = { 1 } } },
+	MoodyBluesStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23 }, heavy = { 31, 32, 33, 34, 35 }, finisher = { 51 } } },
+	TheGratefulDeadStandSheet = { cols = 10, frames = 30, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 1 }, skill = { 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 }, heavy = { 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 }, finisher = { 21, 22, 23, 24, 25, 26, 27, 28 } } },
+	GreenDayStandSheet = { cols = 10, frames = 50, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25 }, heavy = { 21, 22, 23, 24, 25 }, finisher = { 41, 42, 43, 44, 45, 46, 47, 48 } } },
+	D4cStandSheet = { cols = 9, frames = 54, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 10, 11, 12, 13, 14 }, skill = { 19, 20, 21, 22, 23 }, heavy = { 28, 29, 30, 31, 32, 33 }, finisher = { 46, 47, 48, 49 } } },
+	DiverDownStandSheet = { cols = 5, frames = 20, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 6, 7, 8 }, skill = { 11, 12 }, heavy = { 11, 12 }, finisher = { 16, 17, 18, 19, 20 } } },
+	KillerQueenP8StandSheet = { cols = 7, frames = 28, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 8, 9, 10, 11, 12, 13 }, skill = { 15, 16, 17, 18, 19, 20, 21 }, heavy = { 15, 16, 17, 18, 19, 20, 21 }, finisher = { 22, 23, 24, 25, 26, 27, 28 } } },
+	KingCrimsonRequiemStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25, 26 }, heavy = { 31, 32, 33, 34, 35, 36 }, finisher = { 51, 52, 53, 54, 55, 56, 57, 58, 59 } } },
+	KissStandSheet = { cols = 4, frames = 16, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 5, 6, 7 }, skill = { 9, 10 }, heavy = { 9, 10 }, finisher = { 13, 14, 15, 16 } } },
+	ScaryMonstersStandSheet = { cols = 7, frames = 28, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 8, 9, 10 }, skill = { 15, 16 }, heavy = { 15, 16 }, finisher = { 22, 23, 24, 25, 26, 27, 28 } } },
+	SoftAndWetStandSheet = { cols = 8, frames = 40, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 9, 10, 11, 12, 13, 14 }, skill = { 17, 18, 19, 20, 21 }, heavy = { 17, 18, 19, 20, 21 }, finisher = { 33, 34, 35, 36, 37, 38, 39, 40 } } },
+	StarPlatinumTheWorldStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24 }, heavy = { 31, 32, 33, 34, 35 }, finisher = { 51, 52, 53, 54, 55, 56, 57 } } },
+	StoneFreeStandSheet = { cols = 7, frames = 14, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 1 }, skill = { 8, 9, 10, 11, 12, 13, 14 }, heavy = { 8, 9, 10, 11, 12, 13, 14 }, finisher = { 8, 9, 10, 11, 12, 13, 14 } } },
+	TheWorldAuStandSheet = { cols = 10, frames = 60, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13 }, skill = { 21, 22, 23, 24, 25 }, heavy = { 31, 32, 33, 34, 35, 36, 37, 38, 39, 40 }, finisher = { 51, 52, 53, 54, 55 } } },
+	TuskAct4StandSheet = { cols = 10, frames = 50, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15 }, skill = { 21, 22, 23, 24, 25, 26, 27 }, heavy = { 21, 22, 23, 24, 25, 26, 27 }, finisher = { 41, 42, 43, 44, 45 } } },
+	WeatherReportStandSheet = { cols = 10, frames = 50, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25 }, heavy = { 21, 22, 23, 24, 25 }, finisher = { 41, 42, 43, 44, 45, 46, 47 } } },
+	WhitesnakeStandSheet = { cols = 7, frames = 28, clips = { idle = { 1 }, guard = { 1 }, hit = { 1 }, basic = { 8, 9, 10, 11 }, skill = { 15, 16, 17, 18, 19, 20, 21 }, heavy = { 15, 16, 17, 18, 19, 20, 21 }, finisher = { 22, 23, 24 } } },
+	WonderOfUStandSheet = { cols = 10, frames = 60, clips = { idle = { 1, 2, 3, 4, 5, 6, 7 }, guard = { 1 }, hit = { 1 }, basic = { 11, 12, 13, 14, 15, 16 }, skill = { 21, 22, 23, 24, 25, 26, 27, 28, 29 }, heavy = { 31, 32, 33, 34, 35, 36, 37, 38 }, finisher = { 51, 52, 53, 54, 55, 56, 57, 58, 59 } } },
 }
 
 -- Seconds per frame, and how long the last frame of a one-shot is held
@@ -86,6 +119,15 @@ SpriteSheet.FRAME = FRAME
 function SpriteSheet.forKey(spriteKey: string?): Sheet?
 	if spriteKey == nil then
 		return nil
+	end
+	local gridKey = if GRID_SHEETS[spriteKey] then spriteKey elseif SHEET_FOR_STATIC[spriteKey] and GRID_SHEETS[SHEET_FOR_STATIC[spriteKey]] then SHEET_FOR_STATIC[spriteKey] else nil
+	if gridKey then
+		local id = (AssetManifest :: any)[gridKey]
+		if type(id) ~= "string" or id == UNSET then
+			return nil
+		end
+		local g = GRID_SHEETS[gridKey]
+		return { key = gridKey :: any, assetId = id, frames = g.frames, cols = g.cols, clips = g.clips }
 	end
 	local key = if FRAME_COUNTS[spriteKey] then spriteKey else SHEET_FOR_STATIC[spriteKey]
 	if key == nil then
@@ -116,7 +158,19 @@ function SpriteSheet.framesFor(sheet: Sheet, clip: Clip): { number }
 end
 
 -- Shows `frame` (1-based) on the image. Mirrors by flipping the rect.
-function SpriteSheet.showFrame(image: ImageLabel, frame: number, facingLeft: boolean)
+function SpriteSheet.showFrame(image: ImageLabel, frame: number, facingLeft: boolean, cols: number?)
+	if cols and cols > 0 then
+		local col = (frame - 1) % cols
+		local row = math.floor((frame - 1) / cols)
+		if facingLeft then
+			image.ImageRectOffset = Vector2.new((col + 1) * FRAME, row * FRAME)
+			image.ImageRectSize = Vector2.new(-FRAME, FRAME)
+		else
+			image.ImageRectOffset = Vector2.new(col * FRAME, row * FRAME)
+			image.ImageRectSize = Vector2.new(FRAME, FRAME)
+		end
+		return
+	end
 	if facingLeft then
 		image.ImageRectOffset = Vector2.new(frame * FRAME, 0)
 		image.ImageRectSize = Vector2.new(-FRAME, FRAME)
@@ -136,7 +190,7 @@ function SpriteSheet.player(image: ImageLabel, sheet: Sheet, facingLeft: boolean
 
 	local function show(value: number)
 		frame = value
-		SpriteSheet.showFrame(image, value, facingLeft)
+		SpriteSheet.showFrame(image, value, facingLeft, sheet.cols)
 	end
 
 	local function running(mine: number): boolean

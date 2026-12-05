@@ -13,7 +13,7 @@ export type View = {
 	available: { MoveDisplay },
 	slotLimit: number,
 	starterStandReady: boolean?,
-	equippedStand: "silver_chariot"?,
+	equippedStand: string?,
 }
 
 return table.freeze({})

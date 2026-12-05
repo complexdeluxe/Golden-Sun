@@ -1,6 +1,7 @@
 --!strict
 
 local Hub = require("../Contracts/HubTypes")
+local Assets = require("../Contracts/AssetManifest")
 local Combat = require("../Contracts/CombatTypes")
 local Remote = require("../Contracts/RemoteContract")
 local Save = require("../Contracts/SaveTypes")
@@ -15,6 +16,7 @@ local Campaign = require("../Data/CampaignPartsData")
 local Companions = require("../Data/CompanionCatalog")
 local Battle = require("./BlackSabbathBattle")
 local Lineage = require("./SuccessionProfile")
+local BuildCatalog = require("../Data/BuildCatalogData")
 local LoadoutValidator = require("./LoadoutValidator")
 
 export type Store = {
@@ -24,7 +26,16 @@ export type Store = {
 }
 
 type Lease = { sessionId: string, expiresAt: number }
-type Record = { profile: Profile.Profile, tutorial: Save.Profile, lease: Lease?, writeRevision: number, tacticalBreadth: boolean }
+type Record = {
+	profile: Profile.Profile,
+	tutorial: Save.Profile,
+	lease: Lease?,
+	writeRevision: number,
+	tacticalBreadth: boolean,
+	devTechnique: string?,
+	devPhysical: number,
+	devFocus: number,
+}
 type State = {
 	sessionId: string,
 	revision: number,
@@ -60,9 +71,16 @@ local function decode(value: unknown): Record?
 		lease = { sessionId = id, expiresAt = expiresAt }
 	end
 	local _, lineage = Lineage.decodeRow(raw)
+	local devBuild = if type(raw.devBuild) == "table" then raw.devBuild :: { [string]: unknown } else nil
+	local devTech = if devBuild and type(devBuild.technique) == "string" and devBuild.technique ~= "" then devBuild.technique else nil
+	local devPhys = if devBuild and type(devBuild.physical) == "number" then math.clamp(math.floor(devBuild.physical), 0, 20) else 0
+	local devFoc = if devBuild and type(devBuild.focus) == "number" then math.clamp(math.floor(devBuild.focus), 0, 20) else 0
 	return {
 		profile = profile, tutorial = tutorial, lease = lease, writeRevision = writeRevision,
 		tacticalBreadth = lineage ~= nil and (lineage.ranks.tactical_breadth or 0) > 0,
+		devTechnique = devTech,
+		devPhysical = devPhys,
+		devFocus = devFoc,
 	}
 end
 
@@ -202,14 +220,15 @@ local function partyView(record: Record): Hub.PartyView
 	}
 end
 
-local function physicalBonus(profile: Profile.Profile): number
-	return if profile.gear.Weapon == "training-wraps" then 2 else 0
+local function physicalBonus(record: Record): number
+	return (if record.profile.gear.Weapon == "training-wraps" then 2 else 0) + record.devPhysical
 end
-local function focusBonus(profile: Profile.Profile): number
-	return if profile.gear.Head == "brimmed-cap" then 2 else 0
+local function focusBonus(record: Record): number
+	return (if record.profile.gear.Head == "brimmed-cap" then 2 else 0) + record.devFocus
 end
 
-local function statsView(profile: Profile.Profile, origin: Save.Origin?): Hub.StatsView
+local function statsView(record: Record, origin: Save.Origin?): Hub.StatsView
+	local profile = record.profile
 	local level = Profile.level(profile)
 	local unspent = Stats.unspent(level, profile.stats)
 	local bonus = Stats.bonus(profile.stats)
@@ -217,7 +236,7 @@ local function statsView(profile: Profile.Profile, origin: Save.Origin?): Hub.St
 	return {
 		level = level, pointsPerLevel = Stats.PointsPerLevel, cap = Stats.Cap, unspent = unspent,
 		spent = table.clone(profile.stats), bonus = bonus,
-		fight = Stats.fight(level, act, physicalBonus(profile), focusBonus(profile), bonus),
+		fight = Stats.fight(level, act, physicalBonus(record), focusBonus(record), bonus),
 		spendLegality = if unspent > 0 then { canUse = true } else { canUse = false, disabledReason = "No points left. Each level gives 3." },
 		resetLegality = if Stats.total(profile.stats) > 0 then { canUse = true } else { canUse = false, disabledReason = "No points spent yet." },
 	}
@@ -228,10 +247,12 @@ local function partner(record: Record): Battle.ActCompanion?
 	local members = Profile.partyMembers(record.profile, record.tutorial)
 	local entry = if members[1] then Companions.ById[members[1]] else nil
 	if not entry then return nil end
-	return {
-		label = entry.label, spriteKey = entry.spriteKey or "CompanionIdle",
+	local spriteKey: Assets.AssetKey = if entry.spriteKey then entry.spriteKey else "CompanionIdle"
+	local companion: Battle.ActCompanion = {
+		label = entry.label, spriteKey = spriteKey,
 		hpScale = entry.hpScale, powerScale = entry.powerScale, speed = entry.speed,
 	}
+	return companion
 end
 
 local function scene(state: State): Hub.Scene
@@ -263,9 +284,9 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		parts = partsView(record.profile, record.tutorial.origin, state.fullRoute),
 		focusPart = focusPart(record.profile, record.tutorial.origin),
 		party = partyView(record),
-		stats = statsView(record.profile, origin),
+		stats = statsView(record, origin),
 		loadout = if origin then LoadoutValidator.view(record.profile.equippedLoadout, origin, slotLimit(record, origin),
-			record.profile.starterStand) else nil,
+			record.profile.starterStand, record.devTechnique) else nil,
 	}
 end
 
@@ -355,7 +376,10 @@ local function new(
 		if record.writeRevision ~= state.record.writeRevision
 			or record.tutorial.tutorialCompleted ~= state.record.tutorial.tutorialCompleted
 			or record.tutorial.origin ~= state.record.tutorial.origin
-			or record.tacticalBreadth ~= state.record.tacticalBreadth then
+			or record.tacticalBreadth ~= state.record.tacticalBreadth
+			or record.devTechnique ~= state.record.devTechnique
+			or record.devPhysical ~= state.record.devPhysical
+			or record.devFocus ~= state.record.devFocus then
 			state.revision += 1
 		end
 		state.record = record
@@ -614,10 +638,13 @@ local function new(
 					act = if bridge then currentScene.map.act else nil, lifeId = if life then life.id else nil,
 					kitId = if bridge then (if origin == "Part1_Hamon" then "hamon" else "stand_origin") else nil,
 				}
-				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin), profile.starterStand)
+				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin),
+					profile.starterStand, state.record.devTechnique)
+				local standEntry = if profile.starterStand then BuildCatalog.StandsById[profile.starterStand] else nil
+				local standSheetKey = if standEntry then standEntry.sheetKey else nil
 				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
-					physicalBonus(profile), focusBonus(profile), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
-					LoadoutValidator.battleMoves(loadout), if profile.starterStand then "SilverChariotSheet" else nil, diffMult)
+					physicalBonus(state.record), focusBonus(state.record), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
+					LoadoutValidator.battleMoves(loadout), standSheetKey, diffMult)
 				state.fight = fight
 			end
 			updated = table.clone(profile)
@@ -645,7 +672,7 @@ local function new(
 			end
 			local loadout = LoadoutValidator.shape(request.loadout)
 			if not loadout then return reject("InvalidRequest", "Choose distinct moves and exactly one basic attack.", state) end
-			if not LoadoutValidator.allowed(loadout, origin, slotLimit(state.record, origin), state.record.profile.starterStand) then
+			if not LoadoutValidator.allowed(loadout, origin, slotLimit(state.record, origin), state.record.profile.starterStand, state.record.devTechnique) then
 				return reject("IllegalAction", "This build cannot equip the selected moves.", state)
 			end
 			updated = table.clone(state.record.profile)

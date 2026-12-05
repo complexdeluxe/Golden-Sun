@@ -133,6 +133,64 @@ export type AssetKey =
 	| "StationBlacksmith"
 	| "StationCatacombs"
 
+	| "EchoesStandSheet"
+	| "BlackSabbathStandSheet"
+	| "HierophantGreenStandSheet"
+	| "TheFoolStandSheet"
+	| "StarPlatinumStandSheet"
+	| "TheWorldStandSheet"
+	| "ShadowTheWorldStandSheet"
+	| "CreamStandSheet"
+	| "CrazyDiamondStandSheet"
+	| "TheHandStandSheet"
+	| "HeavensDoorStandSheet"
+	| "RedHotChiliPepperStandSheet"
+	| "KillerQueenStandSheet"
+	| "HighwayStarStandSheet"
+	| "GoldExperienceStandSheet"
+	| "StickyFingersStandSheet"
+	| "SpiceGirlStandSheet"
+	| "KingCrimsonStandSheet"
+	| "GoldExperienceRequiemStandSheet"
+	| "MoodyBluesStandSheet"
+	| "TheGratefulDeadStandSheet"
+	| "GreenDayStandSheet"
+	| "AnubisStandIdle"
+	| "JusticeStandIdle"
+	| "HorusStandIdle"
+	| "DarkBlueMoonStandIdle"
+	| "SethanStandIdle"
+	| "HarvestStandIdle"
+	| "EnigmaStandIdle"
+	| "SixPistolsStandIdle"
+	| "MetallicaStandIdle"
+	| "ChariotRequiemStandIdle"
+	| "MagiciansRedStandIdle"
+	| "HermitPurpleStandIdle"
+	| "TheWorldOverHeavenStandIdle"
+	| "AerosmithStandIdle"
+	| "PurpleHazeStandIdle"
+	| "D4cStandSheet"
+	| "DiverDownStandSheet"
+	| "KillerQueenP8StandSheet"
+	| "KingCrimsonRequiemStandSheet"
+	| "KissStandSheet"
+	| "ScaryMonstersStandSheet"
+	| "SoftAndWetStandSheet"
+	| "StarPlatinumTheWorldStandSheet"
+	| "StoneFreeStandSheet"
+	| "TheWorldAuStandSheet"
+	| "TuskAct4StandSheet"
+	| "WeatherReportStandSheet"
+	| "WhitesnakeStandSheet"
+	| "WonderOfUStandSheet"
+
+
+
+
+
+
+
 -- Asset 0 is an unset placeholder. Render a local fallback for it.
 local assets: { [AssetKey]: AssetId } = {
 	TutorialStage = "rbxassetid://125950299050411", -- [STAGE 320x180] Raining Carriage Crash backdrop
@@ -254,7 +312,7 @@ local assets: { [AssetKey]: AssetId } = {
 	HierophantGreenSheet = "rbxassetid://95098649469348", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmeraldSplashEffect = "rbxassetid://0", -- [VFX 32x32] Standalone projectile cell, centered on a transparent canvas.
 	MagiciansRedSheet = "rbxassetid://106283174462346", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
-	SilverChariotSheet = "rbxassetid://123698784998359", -- [STAND_SHEET 864x96] Grounded 9-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
+	SilverChariotSheet = "rbxassetid://82360207194233", -- [STAND_SHEET Stand-Only 2D grid] Silver Chariot Stand-only sheet
 	StarPlatinumSheet = "rbxassetid://126116770985426", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	TheWorldSheet = "rbxassetid://73191403027477", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
 	EmperorSheet = "rbxassetid://104152246077452", -- [STAND_SHEET 960x96] Grounded 10-frame 96x96 horizontal sheet (idle/guard/hit/basic/skill/heavy/finisher)
@@ -263,6 +321,60 @@ local assets: { [AssetKey]: AssetId } = {
 	StationExpeditionBoard = "rbxthumb://type=Asset&id=78525820061978&w=420&h=420", -- [STATION] Expedition Board backdrop (decal 78525820061978)
 	StationBlacksmith = "rbxthumb://type=Asset&id=102985889516505&w=420&h=420", -- [STATION] Blacksmith Forge backdrop (decal 102985889516505)
 	StationCatacombs = "rbxthumb://type=Asset&id=137124691594120&w=420&h=420", -- [STATION] Catacombs Subway backdrop (decal 137124691594120)
+	EchoesStandSheet = "rbxassetid://99590953683791", -- [STAND_SHEET 480x192 (5x2)] Launch Stand-only (echoes)
+	BlackSabbathStandSheet = "rbxassetid://73925774963079", -- [STAND_SHEET 384x288 (4x3)] Launch Stand-only (black_sabbath)
+	HierophantGreenStandSheet = "rbxassetid://133464739544968", -- [STAND_SHEET 576x480 (6x5)] Launch Stand-only (hierophant_green)
+	TheFoolStandSheet = "rbxassetid://124492277608447", -- [STAND_SHEET 288x192 (3x2)] Launch Stand-only (the_fool)
+	StarPlatinumStandSheet = "rbxassetid://102491595470169", -- [STAND_SHEET 768x576 (8x6)] Launch Stand-only (star_platinum)
+	TheWorldStandSheet = "rbxassetid://121893293788999", -- [STAND_SHEET 864x576 (9x6)] Launch Stand-only (the_world)
+	ShadowTheWorldStandSheet = "rbxassetid://117401995402453", -- [STAND_SHEET 576x576 (6x6)] Launch Stand-only (shadow_the_world)
+	CreamStandSheet = "rbxassetid://100984239384480", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (cream)
+	CrazyDiamondStandSheet = "rbxassetid://132134372615627", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (crazy_diamond)
+	TheHandStandSheet = "rbxassetid://73115568311802", -- [STAND_SHEET 480x192 (5x2)] Launch Stand-only (the_hand)
+	HeavensDoorStandSheet = "rbxassetid://135243029386487", -- [STAND_SHEET 480x192 (5x2)] Launch Stand-only (heavens_door)
+	RedHotChiliPepperStandSheet = "rbxassetid://139291394907047", -- [STAND_SHEET 480x384 (5x4)] Launch Stand-only (red_hot_chili_pepper)
+	KillerQueenStandSheet = "rbxassetid://114078128166379", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (killer_queen)
+	HighwayStarStandSheet = "rbxassetid://111416147991136", -- [STAND_SHEET 384x288 (4x3)] Launch Stand-only (highway_star)
+	GoldExperienceStandSheet = "rbxassetid://124224510355467", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (gold_experience)
+	StickyFingersStandSheet = "rbxassetid://112773511858873", -- [STAND_SHEET 480x288 (5x3)] Launch Stand-only (sticky_fingers)
+	SpiceGirlStandSheet = "rbxassetid://93155683855345", -- [STAND_SHEET 960x480 (10x5)] Launch Stand-only (spice_girl)
+	KingCrimsonStandSheet = "rbxassetid://138901333856788", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (king_crimson)
+	GoldExperienceRequiemStandSheet = "rbxassetid://97845236120554", -- [STAND_SHEET 96x96 (1x1)] Launch Stand-only (gold_experience_requiem)
+	MoodyBluesStandSheet = "rbxassetid://76735900358864", -- [STAND_SHEET 960x576 (10x6)] Launch Stand-only (moody_blues)
+	TheGratefulDeadStandSheet = "rbxassetid://112936097426042", -- [STAND_SHEET 960x288 (10x3)] Launch Stand-only (the_grateful_dead)
+	GreenDayStandSheet = "rbxassetid://118617749126969", -- [STAND_SHEET 960x480 (10x5)] Launch Stand-only (green_day)
+	AnubisStandIdle = "rbxassetid://135746308557488", -- [STAND_IDLE 96x96] Launch Stand-only (anubis)
+	JusticeStandIdle = "rbxassetid://93612305361450", -- [STAND_IDLE 96x96] Launch Stand-only (justice)
+	HorusStandIdle = "rbxassetid://115366680572113", -- [STAND_IDLE 96x96] Launch Stand-only (horus)
+	DarkBlueMoonStandIdle = "rbxassetid://138104328379936", -- [STAND_IDLE 96x96] Launch Stand-only (dark_blue_moon)
+	SethanStandIdle = "rbxassetid://107856611942513", -- [STAND_IDLE 96x96] Launch Stand-only (sethan)
+	HarvestStandIdle = "rbxassetid://101700999446085", -- [STAND_IDLE 96x96] Launch Stand-only (harvest)
+	EnigmaStandIdle = "rbxassetid://110720236241618", -- [STAND_IDLE 96x96] Launch Stand-only (enigma)
+	SixPistolsStandIdle = "rbxassetid://136124013797491", -- [STAND_IDLE 96x96] Launch Stand-only (six_pistols)
+	MetallicaStandIdle = "rbxassetid://139010757208072", -- [STAND_IDLE 96x96] Launch Stand-only (metallica)
+	ChariotRequiemStandIdle = "rbxassetid://129759333276819", -- [STAND_IDLE 96x96] Launch Stand-only (chariot_requiem)
+	MagiciansRedStandIdle = "rbxassetid://74824887381338", -- [STAND_IDLE 96x96] Launch Stand-only (magicians_red)
+	HermitPurpleStandIdle = "rbxassetid://94851225358919", -- [STAND_IDLE 96x96] Launch Stand-only (hermit_purple)
+	TheWorldOverHeavenStandIdle = "rbxassetid://110813018758588", -- [STAND_IDLE 96x96] Launch Stand-only (the_world_over_heaven)
+	AerosmithStandIdle = "rbxassetid://129262439073952", -- [STAND_IDLE 96x96] Launch Stand-only (aerosmith)
+	PurpleHazeStandIdle = "rbxassetid://113793752857501", -- [STAND_IDLE 96x96] Launch Stand-only (purple_haze)
+	D4cStandSheet = "rbxassetid://87856196156351", -- [STAND_SHEET 864x576 (9x6)] Bonus Stand-only (d4c)
+	DiverDownStandSheet = "rbxassetid://137616322188994", -- [STAND_SHEET 480x384 (5x4)] Bonus Stand-only (diver_down)
+	KillerQueenP8StandSheet = "rbxassetid://117949814407045", -- [STAND_SHEET 672x384 (7x4)] Bonus Stand-only (killer_queen_p8)
+	KingCrimsonRequiemStandSheet = "rbxassetid://80121109493737", -- [STAND_SHEET 960x576 (10x6)] Bonus Stand-only (king_crimson_requiem)
+	KissStandSheet = "rbxassetid://72718896070954", -- [STAND_SHEET 384x384 (4x4)] Bonus Stand-only (kiss)
+	ScaryMonstersStandSheet = "rbxassetid://75270553832204", -- [STAND_SHEET 672x384 (7x4)] Bonus Stand-only (scary_monsters)
+	SoftAndWetStandSheet = "rbxassetid://83479000870996", -- [STAND_SHEET 768x480 (8x5)] Bonus Stand-only (soft_and_wet)
+	StarPlatinumTheWorldStandSheet = "rbxassetid://86751029965837", -- [STAND_SHEET 960x576 (10x6)] Bonus Stand-only (star_platinum_the_world)
+	StoneFreeStandSheet = "rbxassetid://119365579478266", -- [STAND_SHEET 672x192 (7x2)] Bonus Stand-only (stone_free)
+	TheWorldAuStandSheet = "rbxassetid://112265191358769", -- [STAND_SHEET 960x576 (10x6)] Bonus Stand-only (the_world_au)
+	TuskAct4StandSheet = "rbxassetid://129051024466909", -- [STAND_SHEET 960x480 (10x5)] Bonus Stand-only (tusk_act_4)
+	WeatherReportStandSheet = "rbxassetid://129138456379841", -- [STAND_SHEET 960x480 (10x5)] Bonus Stand-only (weather_report)
+	WhitesnakeStandSheet = "rbxassetid://123213753842429", -- [STAND_SHEET 672x384 (7x4)] Bonus Stand-only (whitesnake)
+	WonderOfUStandSheet = "rbxassetid://87755679232618", -- [STAND_SHEET 960x576 (10x6)] Bonus Stand-only (wonder_of_u)
+
+
+
 }
 
 return table.freeze(assets)

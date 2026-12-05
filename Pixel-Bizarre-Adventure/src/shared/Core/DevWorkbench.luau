@@ -33,7 +33,7 @@ local function read(raw: Row): Row?
 		echoes = lineage.echoes, unlockedHeirlooms = lineage.unlockedHeirlooms,
 		marks = if lineage.mastery[kit] then lineage.mastery[kit].marks else 0,
 		yen = phase.campaign.yen, shards = phase.phase4.salvageShards, materials = phase.phase4.materials, holyWater = phase.phase4.holyWater,
-		gear = gear, stand = build.stand, technique = build.technique, physical = build.physical or 0, focus = build.focus or 0,
+		gear = gear, stand = build.stand or phase.campaign.starterStand, technique = build.technique, physical = build.physical or 0, focus = build.focus or 0,
 	}
 end
 
@@ -128,7 +128,14 @@ local function apply(raw: Row, key: string, value: unknown, uuid: string, random
 		if type(value) ~= "string" or (value ~= "" and not (if key == "stand" then Catalog.StandsById[value] else (Catalog.Techniques :: { [string]: string })[value])) then
 			return nil, "Choose an entry in the catalog."
 		end
-		build[key] = if value == "" then nil else value
+		local chosen = if value == "" then nil else value
+		build[key] = chosen
+		if key == "stand" then
+			campaign.starterStand = chosen
+			campaign.equippedLoadout = nil
+		elseif campaign.starterStand == nil then
+			campaign.equippedLoadout = nil
+		end
 	elseif key == "grant" then
 		if value ~= "Common" and value ~= "Rare" and value ~= "Epic" and value ~= "Legendary" then return nil, "Choose a gear rarity." end
 		local item = Economy.generateGearDrop(economy.act, value, "Weapon", "dev-stand-test", false, random, function() return uuid end)
@@ -148,8 +155,14 @@ local function apply(raw: Row, key: string, value: unknown, uuid: string, random
 		return nil, "Unknown test control."
 	end
 	local storedCampaign = Lineage.fields(raw.campaign)
-	local nextCampaign = table.clone(storedCampaign or {})
+	local nextCampaign: Row = if storedCampaign then table.clone(storedCampaign) else {}
 	for name, field in (campaign :: any) do nextCampaign[name] = field end
+	if key == "stand" then
+		nextCampaign.starterStand = campaign.starterStand
+		nextCampaign.equippedLoadout = nil
+	elseif key == "technique" and campaign.starterStand == nil then
+		nextCampaign.equippedLoadout = nil
+	end
 	updated.campaign = nextCampaign
 	updated.campaignWriteRevision = phase.campaignRevision + 1
 	updated.phase4 = economy
