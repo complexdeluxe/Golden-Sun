@@ -56,6 +56,12 @@ local PALETTES: { [string]: Palette } = {
 		legs = Color3.fromHex("#2d3b33"),
 		hair = Color3.fromHex("#d9c35a"),
 	},
+	DannyIdle = {
+		skin = Color3.fromHex("#f0e0c6"),
+		top = Color3.fromHex("#a2602c"),
+		legs = Color3.fromHex("#d63636"),
+		hair = Color3.fromHex("#6a3a1a"),
+	},
 	BlackSabbathIdle = {
 		skin = Color3.fromHex("#2a2438"),
 		top = Color3.fromHex("#14111f"),

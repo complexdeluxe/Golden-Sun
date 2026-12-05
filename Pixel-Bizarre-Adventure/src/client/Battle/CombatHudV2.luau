@@ -40,6 +40,7 @@ local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local CombatTypes = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
+local BuildCatalog = require(ReplicatedStorage.Shared.Data.BuildCatalogData)
 local MoveCatalog = require(ReplicatedStorage.Shared.Data.MoveCatalogData)
 local PresetAvatar = require(script.Parent.Parent.Title.PresetAvatar)
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
@@ -1145,9 +1146,17 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		aura.ZIndex = 0
 		aura.Visible = false
 		local isPlayer = actor.spriteKey == "PlayerIdle"
-		local look = if isPlayer then callbacks.playerAppearance else nil
+		local spriteKey: any = actor.spriteKey
+		if (actor.id == "danny" or string.lower(actor.displayName) == "danny") and spriteKey == "CompanionIdle" then
+			spriteKey = "DannyIdle"
+		end
+		local look: any = if isPlayer then callbacks.playerAppearance else (actor :: any).appearance
 		local layers = if isPlayer then callbacks.playerSprites else nil
-		local standKey = actor.standSpriteKey or (if actor.spriteKey then COMPANION_STAND_KEYS[actor.spriteKey] else nil)
+		local actorStandId: string? = (actor :: any).standId
+		local standMeta = if actorStandId then BuildCatalog.StandsById[actorStandId] else nil
+		local standKey = actor.standSpriteKey
+			or (if standMeta then standMeta.sheetKey else nil)
+			or (if spriteKey then COMPANION_STAND_KEYS[spriteKey] else nil)
 		local stand = if standKey then FighterSprite.create(holder, standKey, facingLeft) else nil
 		local standDirection = if facingLeft then -1 else 1
 		local standHome = UDim2.fromOffset(-26 * standDirection, -10)
@@ -1157,12 +1166,12 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			stand.ZIndex = 1
 			stand.Visible = actor.hp > 0
 		end
-		local sprite = FighterSprite.create(holder, actor.spriteKey, facingLeft, look, layers, actor.silhouette)
+		local sprite = FighterSprite.create(holder, spriteKey, facingLeft, look, layers, actor.silhouette)
 		sprite.ZIndex = 2
 		local avatarLayer: Frame? = nil
 		local avatar: PresetAvatar.View? = nil
-		if isPlayer and look then
-			local layer = PixelUi.frame(holder, "PlayerR6", 0, 0, FighterSprite.CANVAS, FighterSprite.CANVAS)
+		if look and not actor.silhouette then
+			local layer = PixelUi.frame(holder, if isPlayer then "PlayerR6" else "FighterR6", 0, 0, FighterSprite.CANVAS, FighterSprite.CANVAS)
 			layer.ZIndex = 2
 			layer.Visible = false
 			avatarLayer = layer
@@ -1171,7 +1180,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				layer.Visible = sprite.Visible
 				sprite.Visible = false
 			end, PresetAvatar.BattleFraming)
-			avatar.pose("Idle", 0)
+			avatar.pose("Idle", 0, facingLeft)
 		end
 		local flash = PixelUi.frame(holder, "HitFlash", 34, 28, 28, 60, Colors.Hp)
 		flash.BackgroundTransparency = 1
@@ -1212,11 +1221,16 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			portScale.Scale = 0.62
 			portScale.Parent = portHolder
 			local isMe = snap ~= nil and live.id == snap.playerActorId
-			if isMe and callbacks.playerAppearance then
-				local pv = PresetAvatar.mount(portHolder, callbacks.playerAppearance, nil, PresetAvatar.BattleFraming)
-				pv.pose("Idle", 0)
+			local inspectLook: any = if isMe then callbacks.playerAppearance else (live :: any).appearance
+			if inspectLook and not live.silhouette then
+				local pv = PresetAvatar.mount(portHolder, inspectLook, nil, PresetAvatar.BattleFraming)
+				pv.pose("Idle", 0, live.team == "Enemy")
 			else
-				FighterSprite.create(portHolder, live.spriteKey :: any, live.team == "Enemy", nil, nil, live.silhouette)
+				local inspectKey: any = live.spriteKey
+				if (live.id == "danny" or string.lower(live.displayName) == "danny") and inspectKey == "CompanionIdle" then
+					inspectKey = "DannyIdle"
+				end
+				FighterSprite.create(portHolder, inspectKey, live.team == "Enemy", nil, nil, live.silhouette)
 			end
 			inspectUi.box.Visible = true
 		end)
@@ -1892,6 +1906,11 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local target = option.targets[1]
 		if target then
 			table.insert(parts, `HIT {target.hitIfExecutedPercent}%`)
+			local dMin = (target :: any).damageMin
+			local dMax = (target :: any).damageMax
+			if type(dMin) == "number" and type(dMax) == "number" then
+				table.insert(parts, if dMin == dMax then `DMG {dMin}` else `DMG {dMin}-{dMax}`)
+			end
 			if target.interruptIfExecutedPercent then
 				table.insert(parts, `INT {target.interruptIfExecutedPercent}%`)
 			end
@@ -2469,10 +2488,22 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 			return
 		end
 		local count = #prompt.checks
-		qteTitle.Text = if prompt.kind == "HighRiskThreeCheck" then "HIGH-RISK HEAVY  3 CHECKS" else "HEAVY STRIKE TIMING"
-		qteModeHint.Text = if manual
-			then "CLICK, TAP OR SPACE WHEN THE RINGS MEET"
-			else "UNTIMED CUE: NO CLOCK, MATCH EACH CUE"
+		local defense = (prompt :: any).defense
+		if defense ~= nil then
+			qteTitle.Text = if defense.blockOnly
+				then `INCOMING (BLOCK ONLY): {string.upper(defense.label or "ATTACK")}`
+				else `INCOMING: {string.upper(defense.label or "ATTACK")}`
+			qteTitle.TextColor3 = Colors.Heavy
+			qteModeHint.Text = if defense.blockOnly
+				then "CLICK, TAP OR SPACE WHEN RINGS MEET TO BLOCK"
+				else "GOLD = PERFECT DODGE  |  GREEN = BLOCK"
+		else
+			qteTitle.Text = if prompt.kind == "HighRiskThreeCheck" then "HIGH-RISK HEAVY  3 CHECKS" else "HEAVY STRIKE TIMING"
+			qteTitle.TextColor3 = Colors.Victory
+			qteModeHint.Text = if manual
+				then "CLICK, TAP OR SPACE WHEN THE RINGS MEET"
+				else "UNTIMED CUE: NO CLOCK, MATCH EACH CUE"
+		end
 		local hits = 0
 		for i, box in qteChecks do
 			box.outline.Visible = i <= count
@@ -2553,12 +2584,13 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		local overlap: number = check.overlapAtServerTime
 		local opens: number = check.opensAtServerTime
 		local closes: number = check.closesAtServerTime
+		local defense = (prompt :: any).defense
 		if t < starts then
 			-- Reset gap: earlier results stay on the check boxes.
 			ringTarget.Visible = false
 			ringApproach.Visible = false
-			ringHint.Text = if index == 1 then "GET READY" else "NEXT..."
-			ringHint.TextColor3 = Colors.TextDim
+			ringHint.Text = if defense ~= nil then "! INCOMING !" elseif index == 1 then "GET READY" else "NEXT..."
+			ringHint.TextColor3 = if defense ~= nil then Colors.Heavy else Colors.TextDim
 			return
 		end
 		ringTarget.Visible = true
@@ -2569,18 +2601,50 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		ringApproach.Size = UDim2.fromOffset(size, size)
 		-- Open from opensAt (inclusive) to closesAt (exclusive), like the server.
 		local inWindow = t >= opens and t < closes
-		ringTarget.BackgroundTransparency = if inWindow then 0.35 else 1
-		ringTarget.BackgroundColor3 = Colors.Active
-		ringTargetStroke.Color = if inWindow then Colors.Active else Colors.Text
-		if inWindow then
-			ringHint.Text = "NOW!"
-			ringHint.TextColor3 = Colors.Active
-		elseif t < opens then
-			ringHint.Text = "WAIT..."
-			ringHint.TextColor3 = Colors.Text
+		if defense ~= nil then
+			local win = if defense.dodgeWindows then defense.dodgeWindows[index] else nil
+			local dOpen = if win then win.opensAtServerTime else defense.dodgeOpensAtServerTime
+			local dClose = if win then win.closesAtServerTime else defense.dodgeClosesAtServerTime
+			local inDodge = not defense.blockOnly and dOpen ~= nil and dClose ~= nil and t >= dOpen and t < dClose
+			if inDodge then
+				ringTarget.BackgroundTransparency = 0.25
+				ringTarget.BackgroundColor3 = Night.GoldHi
+				ringTargetStroke.Color = Night.GoldHi
+				ringHint.Text = "DODGE!"
+				ringHint.TextColor3 = Night.GoldHi
+			elseif inWindow then
+				ringTarget.BackgroundTransparency = 0.35
+				ringTarget.BackgroundColor3 = Colors.Active
+				ringTargetStroke.Color = Colors.Active
+				ringHint.Text = "BLOCK!"
+				ringHint.TextColor3 = Colors.Active
+			elseif t < opens then
+				ringTarget.BackgroundTransparency = 1
+				ringTarget.BackgroundColor3 = Colors.Active
+				ringTargetStroke.Color = Colors.Text
+				ringHint.Text = "WAIT..."
+				ringHint.TextColor3 = Colors.Text
+			else
+				ringTarget.BackgroundTransparency = 1
+				ringTarget.BackgroundColor3 = Colors.Active
+				ringTargetStroke.Color = Colors.Text
+				ringHint.Text = "TOO LATE"
+				ringHint.TextColor3 = Night.Miss
+			end
 		else
-			ringHint.Text = "TOO LATE"
-			ringHint.TextColor3 = Night.Miss
+			ringTarget.BackgroundTransparency = if inWindow then 0.35 else 1
+			ringTarget.BackgroundColor3 = Colors.Active
+			ringTargetStroke.Color = if inWindow then Colors.Active else Colors.Text
+			if inWindow then
+				ringHint.Text = "NOW!"
+				ringHint.TextColor3 = Colors.Active
+			elseif t < opens then
+				ringHint.Text = "WAIT..."
+				ringHint.TextColor3 = Colors.Text
+			else
+				ringHint.Text = "TOO LATE"
+				ringHint.TextColor3 = Night.Miss
+			end
 		end
 	end))
 
@@ -2757,9 +2821,10 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				if avatar and view.avatarLayer and view.avatarLayer.Visible then
 					view.avatarAnimation += 1
 					local token = view.avatarAnimation
-					avatar.pose(if clip == "guard" then "Guard" elseif clip == "hit" then "Hit" else "Strike", 0)
+					local facing = view.standDirection < 0
+					avatar.pose(if clip == "guard" then "Guard" elseif clip == "hit" then "Hit" else "Strike", 0, facing)
 					task.delay(0.22, function()
-						if view.avatarAnimation == token and sprite.Parent then avatar.pose("Idle", 0) end
+						if view.avatarAnimation == token and sprite.Parent then avatar.pose("Idle", 0, facing) end
 					end)
 					return
 				end
@@ -2836,8 +2901,30 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 				animate(event.actorId, "guard", baseDelay)
 				schedule(baseDelay, function() Audio.sfx("Guard") end)
 			end
+			if (event.kind :: any) == "Telegraph" then
+				schedule(baseDelay, function()
+					if lastSnapshot and lastSnapshot.battleId == snapshot.battleId and lastSnapshot.outcome == "InProgress" then
+						ov.telegraphToken += 1
+						local tok = ov.telegraphToken
+						ov.telegraphBox.Visible = true
+						task.delay(0.55, function()
+							if ov.telegraphToken == tok then ov.telegraphBox.Visible = false end
+						end)
+					end
+				end)
+			end
 			if event.kind == "Damage" and event.targetId then
-				if event.targetId == snapshot.playerActorId and event.actorId ~= snapshot.playerActorId and snapshot.outcome == "InProgress" then
+				local defGrade = (event :: any).defenseGrade
+				if defGrade == "Dodge" then
+					offer(6, "PERFECT DODGE!", Night.GoldHi)
+					schedule(baseDelay, function() Audio.sfx("Dodge") end)
+				elseif defGrade == "Block" then
+					offer(5, "BLOCKED!", Colors.Active)
+					schedule(baseDelay, function() Audio.sfx("Guard") end)
+				elseif (event :: any).critical == true then
+					offer(5, "CRITICAL!", Night.GoldHi)
+				end
+				if defGrade == nil and snapshot.qtePrompt == nil and event.targetId == snapshot.playerActorId and event.actorId ~= snapshot.playerActorId and snapshot.outcome == "InProgress" then
 					local warnDelay = math.max(0, baseDelay - 0.45 / speedMultiplier())
 					schedule(warnDelay, function()
 						if not defendUi.active and lastSnapshot and lastSnapshot.battleId == snapshot.battleId and lastSnapshot.outcome == "InProgress" then
@@ -2972,7 +3059,7 @@ function CombatHudV2.new(screenGui: ScreenGui, callbacks: Callbacks): CombatHudV
 		if ov.rareBannerShownFor ~= snapshot.battleId and snapshot.outcome == "InProgress" then
 			local standFoe: string? = nil
 			for _, actor in snapshot.actors do
-				if actor.team == "Enemy" and actor.hp > 0 and (actor.standSpriteKey ~= nil or actor.enemyTier == "Miniboss" or actor.enemyTier == "Boss" or (snapshot :: any).isRareStandUser == true) then
+				if actor.team == "Enemy" and actor.hp > 0 and (actor.standSpriteKey ~= nil or (actor :: any).rare == true or actor.enemyTier == "Miniboss" or actor.enemyTier == "Boss" or (snapshot :: any).isRareStandUser == true) then
 					standFoe = string.upper(actor.displayName)
 					break
 				end

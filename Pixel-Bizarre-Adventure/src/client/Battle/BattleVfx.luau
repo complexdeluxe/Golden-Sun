@@ -107,15 +107,27 @@ local function spawnProjectile(
 end
 
 local function play(key: Combat.BattleVfxKey, parent: Frame, origin: Vector2, target: Vector2, hit: boolean, travelSeconds: number)
-	if key == "EmeraldSplash" then
+	local keyName: string = key :: any
+	if keyName == "EmeraldSplash" then
 		emeraldSplash(parent, origin, target, hit, travelSeconds)
 		return
 	end
-	local hamon = key == "HamonSpark" or key == "HamonZoomArc"
-	local barrage = key == "ChariotBarrage"
-	local count = if barrage then 5 elseif hamon then 3 else 2
-	local tint = if hamon then Color3.fromHex("#FFCE48") else Color3.fromHex("#A5CBFF")
-	local accent = if hamon then Color3.fromHex("#FFF6C4") else Color3.fromHex("#FFFFFF")
+	local lower = string.lower(keyName)
+	local hamon = keyName == "HamonSpark" or keyName == "HamonZoomArc" or string.find(lower, "hamon", 1, true) ~= nil
+	local flame = string.find(lower, "fire", 1, true) ~= nil or string.find(lower, "flame", 1, true) ~= nil or string.find(lower, "magician", 1, true) ~= nil
+	local shadow = string.find(lower, "shadow", 1, true) ~= nil or string.find(lower, "dark", 1, true) ~= nil or string.find(lower, "void", 1, true) ~= nil
+	local knife = string.find(lower, "knife", 1, true) ~= nil or string.find(lower, "knives", 1, true) ~= nil or string.find(lower, "slash", 1, true) ~= nil
+	local barrage = keyName == "ChariotBarrage" or knife or string.find(lower, "barrage", 1, true) ~= nil
+	local count = if barrage then 5 elseif flame or hamon then 3 else 2
+	local tint = if flame then Color3.fromHex("#FF7A1F")
+		elseif shadow then Color3.fromHex("#7A4FD6")
+		elseif hamon then Color3.fromHex("#FFCE48")
+		elseif knife then Color3.fromHex("#D8E2EE")
+		else Color3.fromHex("#A5CBFF")
+	local accent = if flame then Color3.fromHex("#FFE594")
+		elseif shadow then Color3.fromHex("#E3C8FF")
+		elseif hamon then Color3.fromHex("#FFF6C4")
+		else Color3.fromHex("#FFFFFF")
 	local direction = if target.X >= origin.X then 1 else -1
 	local finishBase = target + (if hit then Vector2.zero else Vector2.new(direction * 14, -12))
 	local stepTravel = math.max(0.14, travelSeconds)
@@ -124,11 +136,11 @@ local function play(key: Combat.BattleVfxKey, parent: Frame, origin: Vector2, ta
 		local dy = (i - (count + 1) / 2) * (if barrage then 5 else 4)
 		local o = origin + Vector2.new(direction * 6, dy - 6)
 		local f = finishBase + Vector2.new(0, dy - 4)
-		local w = if key == "HamonZoomArc" then 14 elseif barrage then 10 else 11
-		local h = if hamon then 4 else 3
+		local w = if keyName == "HamonZoomArc" or knife then 14 elseif flame then 10 elseif barrage then 10 else 11
+		local h = if flame then 6 elseif hamon then 4 elseif shadow then 5 elseif knife then 2 else 3
 		task.delay(stagger, function()
 			if not parent.Parent then return end
-			spawnProjectile(parent, key, o, f, tint, accent, w, h, stepTravel, hit and i == count)
+			spawnProjectile(parent, keyName, o, f, tint, accent, w, h, stepTravel, hit and i == count)
 		end)
 	end
 end
