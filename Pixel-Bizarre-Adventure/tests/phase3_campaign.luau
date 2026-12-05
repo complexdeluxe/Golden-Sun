@@ -214,26 +214,45 @@ local function navigate(controller: typeof(first), userId: number, current: Hub.
 	}))
 end
 
-local function battleAccepted(reply: Remote.ActBattleResponse)
+local function battleAccepted(reply: Remote.ActBattleResponse): (Map.ActBattleSnapshot, Hub.CampaignSnapshot?)
 	assert(reply.ok, if reply.ok then "" else reply.message)
 	return reply.snapshot, reply.campaignSnapshot
 end
 
-local function attack(controller: typeof(first), userId: number, current: Map.ActBattleSnapshot, move: "BasicStrike" | "HeavyStrike" | "Defend")
+local function defending(snapshot: Map.ActBattleSnapshot): boolean
+	local prompt = snapshot.qtePrompt
+	return prompt ~= nil and prompt.mode == "Manual" and prompt.defense ~= nil
+end
+
+-- Lets any enemy attack waiting on the defence ring land (a missed defence).
+local function letHitsLand(controller: typeof(first), userId: number, current: Map.ActBattleSnapshot,
+	receipt: Hub.CampaignSnapshot?): (Map.ActBattleSnapshot, Hub.CampaignSnapshot?)
+	while defending(current) do
+		local _, closesAt = controller.nextCheck(userId)
+		now = assert(closesAt) + 0.01
+		current, receipt = battleAccepted(assert(controller.expireChecks(userId, current.battleId)))
+	end
+	return current, receipt
+end
+
+local function attack(controller: typeof(first), userId: number, current: Map.ActBattleSnapshot, move: "BasicStrike" | "HeavyStrike" | "Defend"): (Map.ActBattleSnapshot, Hub.CampaignSnapshot?)
 	local actorId = assert(current.activeActorId)
 	for _, option in current.primaryOptions do
 		if option.moveId == move and option.legality.canUse then
-			return battleAccepted(controller.battle(userId, { kind = "Primary", request = {
+			local snapshot, receipt = battleAccepted(controller.battle(userId, { kind = "Primary", request = {
 				battleId = current.battleId, expectedRevision = current.revision, actorId = actorId,
 				slot = option.slot, moveId = move, targetId = option.targets[1].targetId,
 			} }))
+			if snapshot.qtePrompt ~= nil and not defending(snapshot) then return snapshot, receipt end
+			return letHitsLand(controller, userId, snapshot, receipt)
 		end
 	end
 	assert(current.endTurnLegality.canUse)
 	local skip: Remote.SandboxSecondaryRequest = {
 		battleId = current.battleId, expectedRevision = current.revision, actorId = actorId, kind = "EndTurn",
 	}
-	return battleAccepted(controller.battle(userId, { kind = "Secondary", request = skip }))
+	local snapshot, receipt = battleAccepted(controller.battle(userId, { kind = "Secondary", request = skip }))
+	return letHitsLand(controller, userId, snapshot, receipt)
 end
 
 local function finishWithBasics(controller: typeof(first), userId: number, current: Map.ActBattleSnapshot)
@@ -265,6 +284,14 @@ assert(fight.qtePrompt and fight.qtePrompt.mode == "Manual" and fight.qtePrompt.
 local deadlineId, closesAt = rival.nextCheck(1)
 assert(deadlineId == idF1 and closesAt)
 now = closesAt + 0.01
+fight = battleAccepted(assert(rival.expireChecks(1, idF1)))
+-- The thug's jab now waits on the player's defence ring; no Primary is accepted until it resolves.
+local defendPrompt = assert(fight.qtePrompt)
+assert(defendPrompt.mode == "Manual")
+local defense = assert(defendPrompt.defense)
+assert(defense.attackerId == fight.actors[2].id and defense.targetId == fight.playerActorId and fight.activeActorId == nil)
+local _, defendClosesAt = rival.nextCheck(1)
+now = assert(defendClosesAt) + 0.01
 fight = battleAccepted(assert(rival.expireChecks(1, idF1)))
 assert(fight.turn == 2 and fight.qtePrompt == nil and fight.enemyIntents[1].stage == "Windup")
 local water: Remote.SandboxSecondaryRequest = {

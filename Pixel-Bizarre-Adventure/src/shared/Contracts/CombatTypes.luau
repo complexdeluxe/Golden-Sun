@@ -134,6 +134,8 @@ export type SandboxIntent = EnemyIntent & {
 	stage: "Scheduled" | "Windup" | "Landing",
 	offensiveInterruptible: boolean,
 	uvCancelable: boolean,
+	-- Torment attacks that can only be blocked: a perfect press counts as a Block.
+	blockOnly: boolean?,
 }
 
 export type TargetOdds = {
@@ -142,6 +144,9 @@ export type TargetOdds = {
 	effectiveDodgePercent: number,
 	hitIfExecutedPercent: number,
 	interruptIfExecutedPercent: number?,
+	-- The damage this move can roll on this target, before crits.
+	damageMin: number?,
+	damageMax: number?,
 }
 
 export type PrimaryOption = {
@@ -229,6 +234,28 @@ export type UntimedQteCheck = {
 
 export type QteCheckResult = "Pending" | "Hit" | "Miss"
 
+export type DefenseGrade = "Dodge" | "Block" | "Miss"
+
+-- Present on a Manual prompt while an enemy attack waits on the player's
+-- defence. The attack is telegraphed from telegraphAtServerTime; the ring then
+-- approaches like an offensive ring. A press inside the dodge window avoids the
+-- hit, inside the ring's open/close window it is a Block, otherwise it lands.
+-- No Primary, Secondary or mode change is accepted until it resolves.
+export type DefensePrompt = {
+	attackerId: ActorId,
+	targetId: ActorId,
+	intentId: string,
+	label: string,
+	telegraphKind: "Attack" | "Heavy" | "Guard",
+	telegraphAtServerTime: number,
+	dodgeOpensAtServerTime: number,
+	dodgeClosesAtServerTime: number,
+	blockOnly: boolean,
+	-- Fraction of the hit still taken on a Block.
+	blockDamageFraction: number,
+	grade: DefenseGrade?,
+}
+
 -- The server returns one result per check in the same order as the checks array.
 export type QtePrompt =
 	{
@@ -238,6 +265,7 @@ export type QtePrompt =
 		checks: { ManualQteCheck },
 		checkResults: { QteCheckResult },
 		nextCheckIndex: QteCheckIndex?,
+		defense: DefensePrompt?,
 	}
 	| {
 		id: string,
@@ -254,7 +282,7 @@ export type BattleClipKey = "basic" | "skill" | "heavy" | "finisher" | "guard"
 export type SandboxLogEvent = {
 	turn: number,
 	kind: "Action" | "Damage" | "Guard" | "Defeated" | "Outcome" | "Dodged" | "FailedQTE_0of3"
-		| "Interrupt" | "UVCancel" | "Redirect" | "Assist" | "ItemUsed" | "Resolve" | "Status",
+		| "Interrupt" | "UVCancel" | "Redirect" | "Assist" | "ItemUsed" | "Resolve" | "Status" | "Telegraph",
 	actorId: ActorId?,
 	targetId: ActorId?,
 	moveId: string?,
@@ -264,6 +292,9 @@ export type SandboxLogEvent = {
 	clipKey: BattleClipKey?,
 	qteGrade: QteGrade?,
 	resolveDelta: number?,
+	-- Set on an enemy hit the player defended against with the ring.
+	defenseGrade: DefenseGrade?,
+	critical: boolean?,
 	message: string,
 }
 
