@@ -7,6 +7,7 @@ local DevAuth = require(ReplicatedStorage.Shared.Core.DevAuth)
 local Catalog = require(ReplicatedStorage.Shared.Data.BuildCatalogData)
 local Bloodline = require(ReplicatedStorage.Shared.Data.BloodlineTreeData)
 local Starter = require(ReplicatedStorage.Shared.Data.CampaignStarter)
+local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local Sprite = require(script.Parent.Parent.Battle.FighterSprite)
 
 local GOLD, INK, VIOLET, ROW = Color3.fromHex("#F4CA4C"), Color3.fromHex("#170D29"), Color3.fromHex("#844AD6"), Color3.fromHex("#342052")
@@ -109,6 +110,32 @@ local function start(playerGui: Instance)
 	local busy = false
 	local buttons: { [string]: TextButton } = {}
 	local render: () -> ()
+	local function sendCampaignAdmin(command: string, value: unknown?, confirmation: string?): boolean
+		if busy then return false end
+		local campaignFolder = ReplicatedStorage.Shared:FindFirstChild(Remote.Campaign.FolderName)
+		local rf = if campaignFolder then campaignFolder:FindFirstChild(Remote.Campaign.SubmitCampaignAction.name) else nil
+		if not rf or not rf:IsA("RemoteFunction") then
+			status.Text = "Campaign server unavailable."
+			return false
+		end
+		busy = true
+		local ok, reply = pcall(function()
+			return rf:InvokeServer({ kind = "DevAdmin", command = command, value = value })
+		end)
+		busy = false
+		if ok and type(reply) == "table" and (reply :: any).ok then
+			status.Text = confirmation or ("Applied • " .. command)
+			if selected then
+				if command == "SetBloodline" then (selected :: any).bloodlineId = value
+				elseif command == "SetGuild" then (selected :: any).guild = value end
+			end
+			render()
+			return true
+		else
+			status.Text = if ok and type(reply) == "table" then (reply :: any).message or "Admin action failed." else "Server unavailable."
+			return false
+		end
+	end
 	local function request(key: string, value: unknown?, confirmation: string?): boolean
 		if busy then return false end
 		busy = true
@@ -138,6 +165,14 @@ local function start(playerGui: Instance)
 		node.TextWrapped = true
 		node.BackgroundTransparency = 1
 		node.TextColor3 = MUTED
+	end
+	local function campaignAction(name: string, titleText: string, command: string, value: unknown?, isCurrent: boolean?)
+		local button = row("TextButton", name, if isCurrent then "✓ " .. titleText else titleText, 28)
+		if isCurrent then
+			button.BackgroundColor3 = VIOLET
+			button.TextColor3 = GOLD
+		end
+		button.Activated:Connect(function() sendCampaignAdmin(command, value, "Applied • " .. titleText) end)
 	end
 	local function action(name: string, titleText: string, key: string, value: unknown, isCurrent: boolean?)
 		local button = row("TextButton", name, if isCurrent then "✓ " .. titleText else titleText, 28)
@@ -179,7 +214,7 @@ local function start(playerGui: Instance)
 			heading("Race • " .. Catalog.Races[s.race].label)
 			for _, race in Catalog.RaceOrder do action(race, Catalog.Races[race].label, "race", race, s.race == race) end
 			heading("Bloodline / Clan")
-			action("ClanNone", "No Bloodline", "bloodline", "", not s.bloodlineId or s.bloodlineId == "")
+			campaignAction("ClanNone", "No Bloodline (common)", "SetBloodline", "common", (s.bloodlineId or "") == "common")
 			for _, clan in {
 				{ id = "joestar", label = "Joestar" },
 				{ id = "brando", label = "Brando" },
@@ -190,7 +225,7 @@ local function start(playerGui: Instance)
 				{ id = "kishibe", label = "Kishibe" },
 				{ id = "bucciarati", label = "Bucciarati" },
 			} do
-				action("Clan_" .. clan.id, clan.label, "bloodline", clan.id, s.bloodlineId == clan.id)
+				campaignAction("Clan_" .. clan.id, clan.label, "SetBloodline", clan.id, s.bloodlineId == clan.id)
 			end
 			heading("Guild / Gang")
 			for _, g in {
@@ -198,7 +233,7 @@ local function start(playerGui: Instance)
 				{ id = "PASSIONE", label = "Passione" },
 				{ id = "SPEEDWAGON", label = "Speedwagon" },
 			} do
-				action("Guild_" .. (if g.id == "" then "None" else g.id), g.label, "guild", g.id, (s.guild or "") == g.id)
+				campaignAction("Guild_" .. (if g.id == "" then "None" else g.id), g.label, "SetGuild", g.id, (s.guild or "") == g.id)
 			end
 			heading("Stand")
 			note("Pick a Stand to equip its combat kit & sprite immediately.")
@@ -229,7 +264,7 @@ local function start(playerGui: Instance)
 			heading("Age"); number("age", "Age", "18–74", s.age)
 			heading("Castle recoveries"); number("recoveries", "Castle recoveries", "0–5", s.recoveries)
 			note("Changing Acts rebuilds this test life's story clears.")
-			action("UnlockHall", "Unlock Hall & Act Milestones", "unlockHall", true)
+			campaignAction("UnlockHall", "Unlock Hall & Act Milestones", "UnlockHall", true)
 			heading("Echoes"); number("echoes", "Echoes", "Echoes", s.echoes)
 			heading("Heirlooms")
 			for _, heirloom in Bloodline.Heirlooms do

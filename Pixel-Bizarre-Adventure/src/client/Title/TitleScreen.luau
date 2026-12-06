@@ -780,6 +780,14 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 					finish(slot)
 				end
 			end,
+			onRoll = function(slotIdx: number, isEditing: boolean): (string?, number?, string?)
+				if isEditing then
+					local rolledId, errMsg = slots:rerollBloodline(slotIdx)
+					return rolledId, nil, errMsg
+				else
+					return slots:rollDraft(slotIdx)
+				end
+			end,
 			back = function()
 				openSlots()
 			end,

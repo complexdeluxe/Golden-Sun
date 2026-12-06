@@ -72,9 +72,13 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 
 	-- Progression & Typed Yen / Level Inputs
 	WindowKit.label(body, "ProgTitle", 12, 8, 336, 14, "PROGRESSION & RESOURCES", MenuKit.SMALL, Colors.Gold)
-	local unlockAll = WindowKit.button(body, "UnlockAll", 12, 24, 336, 24, "UNLOCK ALL PARTS & NODES", "Primary", MenuKit.TINY)
+	local unlockAll = WindowKit.button(body, "UnlockAll", 12, 24, 165, 24, "UNLOCK PARTS", "Primary", MenuKit.TINY)
 	unlockAll.button.Activated:Connect(function()
 		sendAdmin("UnlockAll", nil, "Unlocked all Parts & Nodes")
+	end)
+	local unlockHall = WindowKit.button(body, "UnlockHall", 183, 24, 165, 24, "UNLOCK HALL & ECHOES", "Gold", MenuKit.TINY)
+	unlockHall.button.Activated:Connect(function()
+		sendAdmin("UnlockHall", true, "Unlocked Hall & Act Milestones")
 	end)
 
 	local function makeInput(name: string, x: number, y: number, w: number, placeholder: string): TextBox
@@ -133,19 +137,30 @@ function AdminPanel.mount(root: Frame, actions: Screen.Actions)
 		end)
 	end
 
+	-- Quick Clan / Guild test triggers
+	WindowKit.label(body, "ClanTitle", 12, 180, 336, 12, "QUICK CLAN / GUILD", MenuKit.TINY, Colors.Gold)
+	local bJoe = WindowKit.button(body, "Joe", 12, 194, 78, 20, "JOESTAR", "Normal", MenuKit.TINY)
+	local bBra = WindowKit.button(body, "Bra", 96, 194, 78, 20, "BRANDO", "Normal", MenuKit.TINY)
+	local bGld = WindowKit.button(body, "Pas", 180, 194, 82, 20, "PASSIONE", "Normal", MenuKit.TINY)
+	local bClr = WindowKit.button(body, "Clr", 268, 194, 80, 20, "NO GUILD", "Normal", MenuKit.TINY)
+	bJoe.button.Activated:Connect(function() sendAdmin("SetBloodline", "joestar", "Bloodline -> Joestar") end)
+	bBra.button.Activated:Connect(function() sendAdmin("SetBloodline", "brando", "Bloodline -> Brando") end)
+	bGld.button.Activated:Connect(function() sendAdmin("SetGuild", "PASSIONE", "Guild -> PASSIONE") end)
+	bClr.button.Activated:Connect(function() sendAdmin("SetGuild", "", "Cleared Guild") end)
+
 	-- Navigation + 2-click Save Wipe
-	local goHub = WindowKit.button(body, "GoHub", 12, 186, 108, 26, "TO HUB", "Normal", MenuKit.TINY)
+	local goHub = WindowKit.button(body, "GoHub", 12, 218, 108, 22, "TO HUB", "Normal", MenuKit.TINY)
 	goHub.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "Hub" })
 		setOpen(false)
 	end)
-	local goMap = WindowKit.button(body, "GoMap", 126, 186, 108, 26, "ACT MAP", "Normal", MenuKit.TINY)
+	local goMap = WindowKit.button(body, "GoMap", 126, 218, 108, 22, "ACT MAP", "Normal", MenuKit.TINY)
 	goMap.button.Activated:Connect(function()
 		actions.submit({ kind = "Navigate", destination = "ActMap" })
 		setOpen(false)
 	end)
 	local wipeArmedAt = -math.huge
-	local wipeBtn = WindowKit.button(body, "WipeSave", 240, 186, 108, 26, "WIPE SAVE", "Danger", MenuKit.TINY)
+	local wipeBtn = WindowKit.button(body, "WipeSave", 240, 218, 108, 22, "WIPE SAVE", "Danger", MenuKit.TINY)
 	wipeBtn.button.Activated:Connect(function()
 		local now = os.clock()
 		if now - wipeArmedAt > 3 then

@@ -9,6 +9,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CampaignActBattle = require(ReplicatedStorage.Shared.Core.CampaignActBattle)
+local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
 local PixelUi = require(script.Parent.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local WindowKit = require(script.Parent.WindowKit)
@@ -109,42 +110,81 @@ local function openPossibleItems(layer: Frame, nodeLabel: string, items: { Possi
 	local tipDesc = WindowKit.paragraph(tipBox, "Desc", 8, 22, 376, 26, "Rarity border: Gray Common · Green Uncommon · Blue Rare · Purple Epic · Gold Legendary.", MenuKit.TINY, Colors.Text)
 	tipDesc.ZIndex = 69
 
-	local cols = 6
-	local cell = 52
-	local gap = 10
-	local startX = 14
-	local startY = 8
-	for i = 1, 18 do
-		local col = (i - 1) % cols
-		local row = (i - 1) // cols
-		local item = items[i]
-		local rColor = if item then (WindowKit.Rarity[item.rarity] or Colors.Border) else Color3.fromRGB(46, 38, 66)
-		local slot = WindowKit.inset(grid, `Slot{i}`, startX + col * (cell + gap), startY + row * (cell + 4), cell, cell - 4, Color3.fromRGB(24, 18, 40), rColor)
-		slot.ZIndex = 68
-		local stroke = slot:FindFirstChildOfClass("UIStroke")
-		if stroke then stroke.Thickness = if item then 2 else 1 end
-		if item then
-			WindowKit.label(slot, "Badge", 0, 4, cell, 20, item.badge, 16, rColor, Enum.TextXAlignment.Center).ZIndex = 69
-			WindowKit.label(slot, "Rate", 2, 24, cell - 4, 10, `{item.ratePct}%`, 8, Colors.Text, Enum.TextXAlignment.Center).ZIndex = 69
-			WindowKit.label(slot, "SlotTag", 2, 35, cell - 4, 10, item.slot, 7, Colors.Muted, Enum.TextXAlignment.Center).ZIndex = 69
-			local btn = PixelUi.button(slot, "Hit", 0, 0, cell, cell - 4, "")
-			btn.ZIndex = 70
-			btn.MouseEnter:Connect(function()
-				tipName.Text = `{string.upper(item.name)}  ({string.upper(item.rarity)})`
-				tipName.TextColor3 = rColor
-				tipRate.Text = `DROP RATE: {item.ratePct}%`
-				tipDesc.Text = item.desc
-			end)
-			btn.Activated:Connect(function()
-				tipName.Text = `{string.upper(item.name)}  ({string.upper(item.rarity)})`
-				tipName.TextColor3 = rColor
-				tipRate.Text = `DROP RATE: {item.ratePct}%`
-				tipDesc.Text = item.desc
-			end)
-		else
-			WindowKit.label(slot, "Empty", 0, 12, cell, 20, "?", 14, Color3.fromRGB(58, 48, 82), Enum.TextXAlignment.Center).ZIndex = 69
+	local function renderCells(activeItems: { PossibleItem })
+		for _, child in grid:GetChildren() do
+			child:Destroy()
+		end
+		local cols = 6
+		local cell = 52
+		local gap = 10
+		local startX = 14
+		local startY = 8
+		for i = 1, 18 do
+			local col = (i - 1) % cols
+			local row = (i - 1) // cols
+			local item = activeItems[i]
+			local rColor = if item then (WindowKit.Rarity[item.rarity] or Colors.Border) else Color3.fromRGB(46, 38, 66)
+			local slot = WindowKit.inset(grid, `Slot{i}`, startX + col * (cell + gap), startY + row * (cell + 4), cell, cell - 4, Color3.fromRGB(24, 18, 40), rColor)
+			slot.ZIndex = 68
+			local stroke = slot:FindFirstChildOfClass("UIStroke")
+			if stroke then stroke.Thickness = if item then 2 else 1 end
+			if item then
+				WindowKit.label(slot, "Badge", 0, 4, cell, 20, item.badge, 16, rColor, Enum.TextXAlignment.Center).ZIndex = 69
+				WindowKit.label(slot, "Rate", 2, 24, cell - 4, 10, `{item.ratePct}%`, 8, Colors.Text, Enum.TextXAlignment.Center).ZIndex = 69
+				WindowKit.label(slot, "SlotTag", 2, 35, cell - 4, 10, item.slot, 7, Colors.Muted, Enum.TextXAlignment.Center).ZIndex = 69
+				local btn = PixelUi.button(slot, "Hit", 0, 0, cell, cell - 4, "")
+				btn.ZIndex = 70
+				btn.MouseEnter:Connect(function()
+					tipName.Text = `{string.upper(item.name)}  ({string.upper(item.rarity)})`
+					tipName.TextColor3 = rColor
+					tipRate.Text = `DROP RATE: {item.ratePct}%`
+					tipDesc.Text = item.desc
+				end)
+				btn.Activated:Connect(function()
+					tipName.Text = `{string.upper(item.name)}  ({string.upper(item.rarity)})`
+					tipName.TextColor3 = rColor
+					tipRate.Text = `DROP RATE: {item.ratePct}%`
+					tipDesc.Text = item.desc
+				end)
+			else
+				WindowKit.label(slot, "Empty", 0, 12, cell, 20, "?", 14, Color3.fromRGB(58, 48, 82), Enum.TextXAlignment.Center).ZIndex = 69
+			end
 		end
 	end
+	renderCells(items)
+	return function(updatedItems: { PossibleItem })
+		if modal.Parent then
+			renderCells(updatedItems)
+		end
+	end
+end
+
+local function fetchServerDrops(nodeId: string, tormentLevel: number): { PossibleItem }?
+	local shared = ReplicatedStorage:FindFirstChild("Shared")
+	local folder = if shared then shared:FindFirstChild(Remote.Campaign.FolderName) else nil
+	local rf = if folder then folder:FindFirstChild(Remote.Campaign.GetPossibleDrops.name) else nil
+	if not rf or not rf:IsA("RemoteFunction") then
+		return nil
+	end
+	local ok, res = pcall(function()
+		return rf:InvokeServer({ nodeId = nodeId, tormentLevel = tormentLevel })
+	end)
+	if not ok or type(res) ~= "table" or not (res :: Remote.PossibleDropsResponse).ok then
+		return nil
+	end
+	local mapped: { PossibleItem } = {}
+	for _, entry in (res :: Remote.PossibleDropsResponse).drops do
+		table.insert(mapped, {
+			id = entry.item.itemId,
+			name = entry.item.label,
+			rarity = "Rare",
+			slot = "DROP",
+			ratePct = math.round(entry.chancePct * 10) / 10,
+			desc = entry.item.description,
+			badge = string.upper(string.sub(entry.item.label, 1, 1)),
+		})
+	end
+	return if #mapped > 0 then mapped else nil
 end
 
 function DifficultyModal.open(layer: Frame, options: Options): Handle
@@ -265,7 +305,13 @@ function DifficultyModal.open(layer: Frame, options: Options): Handle
 		lootBtn.button.Activated:Connect(function()
 			local torment = if c.torment and unlocked > 0 then level else nil
 			local pool = buildLootPool(options.nodeId, options.part, options.foeName, c.diff, torment)
-			openPossibleItems(layer, options.nodeLabel, pool, c.diff)
+			local updateModal = openPossibleItems(layer, options.nodeLabel, pool, c.diff)
+			task.spawn(function()
+				local serverPool = fetchServerDrops(options.nodeId, torment or 0)
+				if serverPool and alive then
+					updateModal(serverPool)
+				end
+			end)
 		end)
 
 		if c.torment then

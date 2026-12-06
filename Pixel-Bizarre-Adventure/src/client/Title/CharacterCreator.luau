@@ -50,6 +50,7 @@ local ORIGIN_TEXT: { [SlotStore.Origin]: string } = { Part1_Hamon = "PART 1 HAMO
 
 export type Callbacks = {
 	create: (index: number, character: SlotStore.Character) -> (),
+	onRoll: ((index: number, isEditing: boolean) -> (string?, number?, string?))?,
 	back: () -> (),
 	toast: (message: string) -> (),
 }
@@ -403,6 +404,35 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(roll.button.Activated, function()
+		if checking then return end
+		if callbacks.onRoll then
+			local rolledId, serverRemaining, errMsg = callbacks.onRoll(slotIndex, editing)
+			if errMsg then
+				callbacks.toast(errMsg)
+				return
+			end
+			if rolledId then
+				bloodlineId = rolledId
+				if serverRemaining ~= nil then
+					rollsLeft = serverRemaining
+				elseif rollsLeft > 0 then
+					rollsLeft -= 1
+				end
+				slotRollsCache[slotIndex] = { rollsLeft = rollsLeft, bloodlineId = bloodlineId }
+				hintText = ""
+				local pixels = scroller.AbsoluteCanvasSize.Y / math.max(1, y)
+				local window = scroller.AbsoluteWindowSize.Y
+				local bottom = math.max(0, scroller.AbsoluteCanvasSize.Y - window)
+				local row = rows[rolledId]
+				if row then
+					scroller.CanvasPosition = Vector2.new(0, math.clamp(row.y * pixels - window / 2, 0, bottom))
+				else
+					scroller.CanvasPosition = Vector2.new(0, bottom)
+				end
+				refresh()
+				return
+			end
+		end
 		if rollsLeft <= 0 and not isDev then
 			callbacks.toast("No rolls left for this character.")
 			return

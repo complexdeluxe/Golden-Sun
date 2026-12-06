@@ -21,6 +21,7 @@ local LoadoutTypes = require(ReplicatedStorage.Shared.Contracts.LoadoutTypes)
 local CampaignParts = require(ReplicatedStorage.Shared.Data.CampaignPartsData)
 local Encounter = require(ReplicatedStorage.Shared.Data.BlackSabbathEncounter)
 local MoveCatalog = require(ReplicatedStorage.Shared.Data.MoveCatalogData)
+local BuildCatalog = require(ReplicatedStorage.Shared.Data.BuildCatalogData)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local OriginSelect = require(script.Parent.Parent.Parent.Battle.OriginSelect)
 local Screen = require(script.Parent.Parent.Screen)
@@ -863,6 +864,24 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 			end
 		end
 		if not any then note("No powers yet. Bloodline upgrades, heirlooms and stat points show up here.") end
+		local ownedStands = if current.loadout then current.loadout.ownedStands else nil
+		local equippedStand = if current.loadout then current.loadout.equippedStand else nil
+		if ownedStands and #ownedStands > 0 then
+			section("OWNED STANDS")
+			for _, standId in ownedStands do
+				local entry = BuildCatalog.StandsById[standId]
+				local labelText = if entry then string.upper(entry.name) else string.upper(standId)
+				local isEq = standId == equippedStand
+				local btn = WindowKit.button(buildScroll, `Stand_{standId}`, 10, y, 324, 20,
+					if isEq then `✓ {labelText} (EQUIPPED)` else `EQUIP {labelText}`,
+					if isEq then "Gold" else "Normal", MenuKit.TINY)
+				btn.setEnabled(not busy and not isEq)
+				btn.button.Activated:Connect(function()
+					submit({ kind = "EquipStand", standId = standId })
+				end)
+				y += 24
+			end
+		end
 		setBuildHeight(y + 8)
 	end
 

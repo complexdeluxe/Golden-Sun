@@ -7,6 +7,7 @@
 --
 -- The server owns the slot directory in builds with character saves enabled.
 
+local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local AppearanceTypes = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
@@ -54,6 +55,8 @@ export type Store = {
 	select: (self: Store, slot: Slot) -> (boolean, string?),
 	save: (self: Store, index: number, character: Character) -> (boolean, string?),
 	update: (self: Store, index: number, character: Character) -> (boolean, string?),
+	rollDraft: (self: Store, index: number) -> (string?, number?, string?),
+	rerollBloodline: (self: Store, index: number) -> (string?, string?),
 	-- Stub for the Robux purchase. Returns false and a message until it exists.
 	unlock: (self: Store, index: number) -> (boolean, string?),
 	-- Empties a slot's character. Returns false when there was nothing to wipe.
@@ -121,9 +124,43 @@ function SlotStore.new(): Store
 			local reply = request({ kind = "Create", index = index, identity = character })
 			if not reply or not reply.ok then return false, if reply then reply.message else "Character save unavailable." end
 			slot.characterId = reply.characterId
+			if type(reply.bloodlineId) == "string" and reply.bloodlineId ~= "" then
+				character = table.clone(character)
+				character.bloodlineId = reply.bloodlineId
+			end
 		end
 		slot.character = table.clone(character)
 		return true, nil
+	end
+
+	function store.rollDraft(_self: Store, index: number): (string?, number?, string?)
+		if not serverBacked then return nil, nil, nil end
+		local reply = request({ kind = "RollBloodline", index = index })
+		if not reply or not reply.ok then
+			return nil, nil, if reply then reply.message else "Roll unavailable."
+		end
+		return reply.bloodlineId, reply.rollsRemaining, nil
+	end
+
+	function store.rerollBloodline(_self: Store, index: number): (string?, string?)
+		local slot = slots[index]
+		if not slot or not slot.character or not slot.characterId then
+			return nil, "Choose an occupied slot first."
+		end
+		if not serverBacked then return nil, nil end
+		local reply = request({
+			kind = "RerollSlotBloodline",
+			index = index,
+			characterId = slot.characterId,
+			requestId = HttpService:GenerateGUID(false),
+		})
+		if not reply or not reply.ok then
+			return nil, if reply then reply.message else "Reroll unavailable."
+		end
+		if type(reply.bloodlineId) == "string" then
+			slot.character.bloodlineId = reply.bloodlineId
+		end
+		return reply.bloodlineId, nil
 	end
 
 	function store.update(_self: Store, index: number, character: Character): (boolean, string?)
@@ -138,16 +175,17 @@ function SlotStore.new(): Store
 		merged.level = slot.character.level
 		merged.primary = slot.character.primary
 		merged.race = slot.character.race
-		if serverBacked then
-			local reply = request({ kind = "Update", index = index, characterId = slot.characterId, identity = merged })
+		if serverBacked and slot.characterId then
+			local reply = request({
+				kind = "UpdateSlot",
+				index = index,
+				characterId = slot.characterId,
+				firstName = merged.firstName,
+				appearance = merged.appearance,
+			})
 			if reply and reply.ok then
 				slot.character = merged
 				return true, nil
-			end
-			-- If server Update isn't wired yet, keep local customization for this session while messaging clearly.
-			if reply and reply.message == "Unknown action." then
-				slot.character = merged
-				return true, "Updated for this session."
 			end
 			return false, if reply then reply.message else "Character save unavailable."
 		end

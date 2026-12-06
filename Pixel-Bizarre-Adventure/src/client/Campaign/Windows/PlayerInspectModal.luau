@@ -52,17 +52,19 @@ local function sendPartyInvite(target: Player): (boolean, string?)
 	return false, nil
 end
 
-local function fetchRemoteInspect(userId: number): { [string]: any }?
+local function fetchRemoteInspect(userId: number): Remote.InspectBuild?
 	local shared = ReplicatedStorage:FindFirstChild("Shared")
-	local rf = if shared then shared:FindFirstChild("PlayerInspect", true) else nil
+	local folder = (if shared then shared:FindFirstChild(Remote.Campaign.FolderName) else nil)
+		or ReplicatedStorage:FindFirstChild(Remote.Campaign.FolderName)
+	local rf = if folder then folder:FindFirstChild(Remote.Campaign.InspectPlayer.name) else nil
 	if not rf or not rf:IsA("RemoteFunction") then
 		return nil
 	end
 	local ok, res = pcall(function()
-		return rf:InvokeServer(userId)
+		return rf:InvokeServer({ targetUserId = userId })
 	end)
-	if ok and type(res) == "table" then
-		return res :: { [string]: any }
+	if ok and type(res) == "table" and (res :: Remote.InspectResponse).ok and (res :: Remote.InspectResponse).build then
+		return (res :: Remote.InspectResponse).build
 	end
 	return nil
 end
@@ -212,15 +214,38 @@ function PlayerInspectModal.open(parent: Instance, options: Options): Handle
 			local remoteData = fetchRemoteInspect(player.UserId)
 			if not alive then return end
 			if remoteData then
+				if remoteData.name then
+					nameLbl.Text = string.upper(remoteData.name)
+				end
+				local standDisp = if remoteData.stand and Catalog.StandsById[remoteData.stand]
+					then Catalog.StandsById[remoteData.stand].name
+					else (remoteData.stand or "NONE")
+				local techDisp = if remoteData.technique and Catalog.Techniques[remoteData.technique]
+					then Catalog.Techniques[remoteData.technique]
+					else (remoteData.technique or "NONE")
+				local lineObj = if remoteData.bloodline then Bloodlines.byId(remoteData.bloodline) else nil
+				local lineDisp = if lineObj then lineObj.name else (remoteData.bloodline or "NONE")
+				if not remoteData.bloodlineVerified and lineDisp ~= "NONE" then
+					lineDisp = lineDisp .. " (LEGACY)"
+				end
+				local gearParts: { string } = {}
+				for _, g in remoteData.equippedGear or {} do
+					table.insert(gearParts, `{string.upper(g.slot)}: {g.label}`)
+				end
 				applyView({
-					level = if type(remoteData.level) == "number" then remoteData.level else baseLv,
-					guild = if type(remoteData.guild) == "string" then remoteData.guild else guildName,
-					bloodline = if type(remoteData.bloodline) == "string" then remoteData.bloodline else "NONE",
-					race = if type(remoteData.race) == "string" then remoteData.race else "HUMAN",
-					stand = if type(remoteData.stand) == "string" then remoteData.stand else "NONE",
-					technique = if type(remoteData.technique) == "string" then remoteData.technique else "NONE",
-					stats = if type(remoteData.stats) == "table" then remoteData.stats else nil,
-					gearSummary = if type(remoteData.gearSummary) == "string" then remoteData.gearSummary else "GEAR: NONE EQUIPPED",
+					level = remoteData.level,
+					guild = remoteData.guild or guildName,
+					bloodline = lineDisp,
+					race = remoteData.race,
+					stand = standDisp,
+					technique = techDisp,
+					stats = if remoteData.stats and remoteData.stats.fight then {
+						hp = remoteData.stats.fight.maxHp,
+						pow = remoteData.stats.fight.power,
+						def = remoteData.stats.fight.defense,
+						spd = remoteData.stats.fight.speed,
+					} else nil,
+					gearSummary = if #gearParts > 0 then `GEAR: {table.concat(gearParts, " · ")}` else "GEAR: NONE EQUIPPED",
 				})
 			else
 				applyView({
