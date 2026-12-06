@@ -170,11 +170,14 @@ function CampaignUi.preview(parent: Instance, name: string, x: number, y: number
 	local root = PixelUi.frame(parent, name, x, y, 96, 96)
 	local body = PixelUi.frame(root, "Body", 0, 0, 96, 96)
 	local avatar: PresetAvatar.View? = nil
+	local lastModel: string? = nil
 	local function set(appearance: Appearance?, swatchHex: string?, sprites: AppearanceTypes.AppearanceSprites?)
-		if avatar and appearance then
+		local nextModel = if appearance then (appearance :: any).model else nil
+		if avatar and appearance and nextModel == lastModel then
 			avatar.set(appearance)
 			return
 		end
+		lastModel = nextModel
 		avatar = nil
 		body:ClearAllChildren()
 		local fallback = body

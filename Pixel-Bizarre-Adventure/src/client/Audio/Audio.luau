@@ -9,9 +9,7 @@
 -- burst of the same cue never piles up. A cue played again within
 -- SFX_COOLDOWN is skipped.
 --
--- No approved clips are uploaded yet, so every cue below is still the unset
--- asset and nothing plays. Each cue lists its intended use; see the art and
--- audio handoff for the missing clip list.
+-- Creator Store free/licensed audio tracks and SFX are wired below (and skip safely if unset).
 
 local SoundService = game:GetService("SoundService")
 
@@ -25,19 +23,19 @@ local SFX_VOLUME = 0.6
 
 -- Intended use for each cue is in the comment beside it.
 local MUSIC: { [MusicCue]: string } = {
-	Hub = UNSET, -- Hub, Act Map, stations, Hall and Activities (loop)
-	Battle = UNSET, -- Tutorial and Act fights (loop)
-	Boss = UNSET, -- Castle fights (loop)
+	Hub = "rbxassetid://9044949493", -- Hub, Act Map, stations, Hall and Activities (loop)
+	Battle = "rbxassetid://108313683646320", -- Tutorial and Act fights (loop)
+	Boss = "rbxassetid://71096548712027", -- Castle fights (loop)
 }
 
 local SFX: { [SfxCue]: string } = {
-	Hit = UNSET, -- a fighter takes damage
-	HeavyHit = UNSET, -- a heavy or finisher lands
-	Guard = UNSET, -- a fighter guards
-	Dodge = UNSET, -- an attack is dodged
-	QteMiss = UNSET, -- a timing check missed
-	Victory = UNSET, -- fight won (one shot over the music)
-	Defeat = UNSET, -- fight lost
+	Hit = "rbxassetid://114826990377864", -- a fighter takes damage
+	HeavyHit = "rbxassetid://76662794569106", -- a heavy or finisher lands
+	Guard = "rbxassetid://76232975295298", -- a fighter guards
+	Dodge = "rbxassetid://74528226820775", -- an attack is dodged
+	QteMiss = "rbxassetid://113851393729949", -- a timing check missed
+	Victory = "rbxassetid://1845287239", -- fight won (one shot over the music)
+	Defeat = "rbxassetid://1837769261", -- fight lost
 }
 
 local Audio = {}

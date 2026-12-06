@@ -13,6 +13,7 @@ export type AssetKey =
 	| "BlackSabbathStage"
 	| "BlackSabbathIdle"
 	| "CompanionIdle"
+	| "DannyIdle"
 	| "MineralWaterIcon"
 	| "CapreseSaladIcon"
 	| "MedKitIcon"
@@ -202,6 +203,7 @@ local assets: { [AssetKey]: AssetId } = {
 	BlackSabbathStage = "rbxassetid://102434676539926", -- [STAGE 320x180] Midnight alley backdrop (until Polpo's Courtyard)
 	BlackSabbathIdle = "rbxassetid://129209179032147", -- [STAND 96x96] Black Sabbath battle idle
 	CompanionIdle = "rbxassetid://73342318441872", -- [CHARACTER 96x96] Part 1 D1 Boss & Companion: Robert E. O. Speedwagon battle idle (Row 88)
+	DannyIdle = "rbxassetid://122682783891271", -- [CHARACTER 96x96] Part 1 Tutorial Companion: Danny battle idle (Row 88)
 	MineralWaterIcon = "rbxassetid://86790749217874", -- [ICON 32x32] CampaignStarter tonio-water
 	CapreseSaladIcon = "rbxassetid://122403441625128", -- [ICON 32x32] Tonio's Caprese Salad
 	MedKitIcon = "rbxassetid://72655041178911", -- [ICON 32x32] CampaignStarter med-kit
