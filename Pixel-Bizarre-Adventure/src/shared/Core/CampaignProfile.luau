@@ -34,6 +34,7 @@ export type Profile = {
 	stats: Stats.Spent,
 	equippedLoadout: Loadout.Saved?,
 	starterStand: string?,
+	ownedStands: { [string]: boolean }?,
 	learnedTechnique: string?,
 	lastDrops: { string }?,
 	trafficClaimedAt: number?,
@@ -167,20 +168,30 @@ function Profile.decode(value: unknown): Profile?
 		end
 		lastDrops = items
 	end
+	local ownedStands: { [string]: boolean } = {}
+	if type(raw.ownedStands) == "table" then
+		for id, owned in raw.ownedStands :: { [string]: unknown } do
+			if owned == true and BuildCatalog.StandsById[id] then ownedStands[id] = true end
+		end
+	end
+	local equippedStand = if type(raw.starterStand) == "string" and BuildCatalog.StandsById[raw.starterStand] then raw.starterStand else nil
+	if equippedStand then ownedStands[equippedStand] = true end
 	local devLv = if type(raw.devLevelOverride) == "number" and raw.devLevelOverride >= 1
 		then math.clamp(math.floor(raw.devLevelOverride), 1, 100) else nil
 	if raw.tormentUnlocked ~= nil and not integer(raw.tormentUnlocked, 0, ActBattle.MaxTorment) then return nil end
-	return {
+	local decoded: Profile = {
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
 		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
-		starterStand = if type(raw.starterStand) == "string" and BuildCatalog.StandsById[raw.starterStand] then raw.starterStand else nil,
+		starterStand = equippedStand, ownedStands = ownedStands,
 		devLevelOverride = devLv, lastDrops = lastDrops,
 		learnedTechnique = if raw.learnedTechnique == "Hamon" then "Hamon" else nil,
 		worldBossClaimId = if type(raw.worldBossClaimId) == "string" and #raw.worldBossClaimId <= 64 then raw.worldBossClaimId else nil,
 		trafficClaimedAt = if integer(raw.trafficClaimedAt, 0, 2 ^ 53 - 1) then raw.trafficClaimedAt :: number else nil,
 		tormentUnlocked = if raw.tormentUnlocked ~= nil then raw.tormentUnlocked :: number else nil,
 	}
+	decoded.stats = Stats.withinBudget(Profile.level(decoded), decoded.stats)
+	return decoded
 end
 
 function Profile.default(): Profile

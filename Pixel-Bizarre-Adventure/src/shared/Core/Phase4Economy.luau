@@ -5,6 +5,7 @@
 local Data = require("../Data/Phase4EconomyData")
 local Starter = require("../Data/CampaignStarter")
 local Inventory = require("../Contracts/InventoryTypes")
+local Map = require("../Contracts/MapTypes")
 local Item = require("../Contracts/ItemInstanceTypes")
 
 export type NodeKind = "Flag" | "Dungeon" | "Castle"
@@ -73,19 +74,32 @@ function Phase4Economy.dropDisplay(id: string): Inventory.ItemDisplay?
 	return if id ~= "stand-arrow" and id ~= "stand-disc" then dropItems[id] else nil
 end
 
-function Phase4Economy.rollCampaignDrops(part: number, nodeKind: NodeKind, first: boolean, torment: boolean,
-	firstStand: boolean, roll: () -> number): { string }
+function Phase4Economy.possibleDrops(part: number, nodeKind: NodeKind, first: boolean,
+	torment: number | boolean, firstStand: boolean): { Map.DropPreview }
 	local boss = nodeKind ~= "Flag"
-	local drops = { if boss then "med-kit" else "tonio-water" }
-	local multiplier = if torment then 1.6 else 1
-	if part >= 3 and ((part == 3 and first and firstStand) or clampRoll(roll) < (if boss then 0.14 else 0.08) * multiplier) then
-		table.insert(drops, "stand-arrow:" .. part)
+	local tier = if type(torment) == "number" then math.clamp(torment, 0, 10) else if torment then 1 else 0
+	local multiplier = 1 + (if tier > 0 then 0.6 + (tier - 1) * 0.15 else 0)
+	local drops: { Map.DropPreview } = {}
+	local function add(id: string, pct: number)
+		local item = Phase4Economy.dropDisplay(id)
+		if item then table.insert(drops, { item = item, chancePct = math.min(100, pct) }) end
 	end
-	if part >= 3 and boss and clampRoll(roll) < (if nodeKind == "Castle" then 0.30 else 0.16) * multiplier then
-		table.insert(drops, "stand-disc:" .. part)
+	add(if boss then "med-kit" else "tonio-water", 100)
+	if part >= 3 then
+		add("stand-arrow:" .. part, if part == 3 and first and firstStand then 100 else (if boss then 14 else 8) * multiplier)
+		if boss then add("stand-disc:" .. part, (if nodeKind == "Castle" then 30 else 16) * multiplier) end
 	end
-	if clampRoll(roll) < (if boss then 0.20 else 0.07) * multiplier then
-		table.insert(drops, "hamon-catalyst")
+	add("hamon-catalyst", (if boss then 20 else 7) * multiplier)
+	return drops
+end
+
+function Phase4Economy.rollCampaignDrops(part: number, nodeKind: NodeKind, first: boolean, torment: number | boolean,
+	firstStand: boolean, roll: () -> number): { string }
+	local drops: { string } = {}
+	for _, preview in Phase4Economy.possibleDrops(part, nodeKind, first, torment, firstStand) do
+		if preview.chancePct >= 100 or clampRoll(roll) * 100 < preview.chancePct then
+			table.insert(drops, preview.item.itemId)
+		end
 	end
 	return drops
 end

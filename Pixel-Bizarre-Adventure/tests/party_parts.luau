@@ -136,7 +136,7 @@ local results, firstFight = win(STAND, view)
 local names: { [string]: boolean } = {}
 for _, actor in firstFight.actors do names[actor.displayName] = true end
 assert(names["Dio Brando"], "Dio fights in slot 1")
-assert(not names["Okuyasu Nijimura"], "slot 2 waits for three-ally fights")
+assert(names["Okuyasu Nijimura"] and assert(view.party).fightingMembers == 2, "both companion slots fight")
 assert(results.focusPart == 3)
 
 -- Stat points: three per level.

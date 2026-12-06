@@ -14,6 +14,7 @@ export type View = {
 	slotLimit: number,
 	starterStandReady: boolean?,
 	equippedStand: string?,
+	ownedStands: { string }?,
 }
 
 return table.freeze({})

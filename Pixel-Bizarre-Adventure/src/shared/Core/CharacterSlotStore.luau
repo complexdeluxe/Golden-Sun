@@ -2,13 +2,17 @@
 
 local Tutorial = require("./TutorialProgress")
 local Campaign = require("./CampaignProfile")
+local Bloodlines = require("./BloodlineRoll")
+local Builds = require("../Data/BuildCatalogData")
+local Phase4 = require("./Phase4Profile")
 
 type Row = { [string]: unknown }
 type ProfileStore = {
 	load: (number) -> (unknown, boolean),
 	update: (number, (unknown) -> Row?) -> (unknown, boolean),
 }
-type Directory = { version: number, slots: { [string]: string }, legacyId: string?, drafts: { [string]: Row } }
+type RollOffer = { bloodlineId: string, count: number }
+type Directory = { version: number, slots: { [string]: string }, legacyId: string?, drafts: { [string]: Row }, rolls: { [string]: RollOffer } }
 export type Slot = { index: number, locked: boolean, characterId: string?, identity: Row? }
 export type Failure = "SaveUnavailable" | "InvalidProfile" | "LockedSlot" | "OccupiedSlot" | "CharacterChanged"
 
@@ -33,7 +37,19 @@ local function directory(row: Row): Directory?
 			if seen[id] and type(value) == "table" then drafts[id] = table.clone(value :: Row) end
 		end
 	end
-	return { version = 1, slots = slots, legacyId = if type(fields.legacyId) == "string" then fields.legacyId else nil, drafts = drafts }
+		local rolls: { [string]: RollOffer } = {}
+	if type(fields.rolls) == "table" then
+		for key, entry in fields.rolls :: Row do
+			if not string.match(key, "^[1-3]$") or type(entry) ~= "table" then continue end
+			local offer = entry :: Row
+			local id, count = Bloodlines.known(offer.bloodlineId), offer.count
+			if id and type(count) == "number" and count >= 1 and count <= 4 and count % 1 == 0 then
+				rolls[key] = { bloodlineId = id, count = count }
+			end
+		end
+	end
+	return { version = 1, slots = slots, legacyId = if type(fields.legacyId) == "string" then fields.legacyId else nil,
+		drafts = drafts, rolls = rolls }
 end
 
 local function snapshot(saved: Directory, row: Row, loadCharacter: ((string) -> unknown)?): { Slot }
@@ -46,20 +62,27 @@ local function snapshot(saved: Directory, row: Row, loadCharacter: ((string) -> 
 			local character = if type(raw) == "table" then raw :: Row else nil
 			local cached = if character then character.characterIdentity else nil
 			local draft = saved.drafts[id]
-			identity = if draft then table.clone(draft)
-				elseif type(cached) == "table" and type((cached :: Row).firstName) == "string" then table.clone(cached :: Row)
+			identity = if type(cached) == "table" and type((cached :: Row).firstName) == "string" then table.clone(cached :: Row)
+				elseif draft then table.clone(draft)
 				else { firstName = "Adventurer", age = 18, gender = "Male", bloodlineId = "", race = "Human", level = 1,
 					appearance = { skinToneId = "Tan", hairStyleId = "bald" } }
+			identity.primary = if identity.origin == "Part1_Hamon" then "Hamon" else "Unbound"
 			if character then
 				local profile = Campaign.decode(character.campaign)
 				if profile then
 					identity.level = Campaign.level(profile)
+					local stand = if profile.starterStand then Builds.StandsById[profile.starterStand] else nil
+					identity.primary = if stand then stand.name else profile.learnedTechnique or (if (character.origin or identity.origin) == "Part1_Hamon" then "Hamon" else "Unbound")
+					local economy = Phase4.decode(character)
+					if economy then identity.race = economy.phase4.race end
 					if profile.appearance then
 						local look = table.clone(profile.appearance)
 						if look.model == nil and identity.model == "RobloxAvatar" then look.model = "RobloxAvatar" end
 						identity.appearance, identity.model = look, look.model or "CustomR6"
 					end
 				end
+				local owned = Bloodlines.known(character.bloodline)
+				if owned then identity.bloodlineId = owned end
 				if character.origin ~= nil then identity.origin = character.origin end
 			end
 		end
@@ -119,7 +142,10 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 			end
 			local nextRow = table.clone(row)
 			saved.slots[key] = id
-			saved.drafts[id] = if identity then table.clone(identity) else nil
+			local draft = if identity then table.clone(identity) else nil
+			local roll = saved.rolls[key]
+			if draft and roll then draft.bloodlineId, draft.rolledBloodline = roll.bloodlineId, roll.bloodlineId end
+			saved.drafts[id], saved.rolls[key] = draft, nil
 			nextRow.characterDirectory = saved
 			return nextRow
 		end)
@@ -166,11 +192,70 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 		return available and committed ~= nil
 	end
 
-	return table.freeze({ list = list, create = create, profileKey = profileKey, resolve = resolve, wipe = wipe })
+		local function rollDraft(userId: number, index: number, candidate: string): RollOffer?
+		if index < 1 or index > OPEN_SLOTS or index % 1 ~= 0 or not Bloodlines.known(candidate) or not list(userId) then return nil end
+		local key = tostring(index)
+		local value, available = store.update(userId, function(old)
+			if type(old) ~= "table" then return nil end
+			local row = old :: Row
+			local saved = directory(row)
+			if not saved or saved.slots[key] then return nil end
+			local previous = saved.rolls[key]
+			local count = if previous then previous.count else 0
+			if count >= 1 + Bloodlines.maxRerolls then return nil end
+			saved.rolls[key] = { bloodlineId = candidate, count = count + 1 }
+			local nextRow = table.clone(row)
+			nextRow.characterDirectory = saved
+			return nextRow
+		end)
+		local saved = if available and type(value) == "table" then directory(value :: Row) else nil
+		return if saved then saved.rolls[key] else nil
+	end
+
+	return table.freeze({ list = list, create = create, profileKey = profileKey, resolve = resolve, wipe = wipe, rollDraft = rollDraft })
 end
 
 local function enabled(studio: boolean, studioSlots: boolean, disabled: boolean, skipTitle: boolean): boolean
 	return not disabled and not skipTitle and (not studio or studioSlots)
 end
 
-return table.freeze({ new = new, enabled = enabled })
+-- Apply only identity fields to the character row. Existing campaign data is preserved.
+local function customize(value: unknown, draft: Row?, firstName: string?, look: unknown, reroll: string?, now: number, requestId: string?): Row?
+	local raw: Row = if type(value) == "table" then table.clone(value :: Row) else { version = 1, tutorialCompleted = false }
+	local lease = raw.campaignLease
+	if type(lease) == "table" then
+		local expiresAt = (lease :: Row).expiresAt
+		if type(expiresAt) == "number" and expiresAt > now then return nil end
+	end
+	local existing = raw.characterIdentity
+	local identity: Row = if type(existing) == "table" then table.clone(existing :: Row) elseif draft then table.clone(draft) else {}
+	if firstName then identity.firstName = firstName end
+	if look ~= nil then
+		local appearance = Campaign.appearance(look)
+		if not appearance then return nil end
+		identity.appearance, identity.model = appearance, appearance.model
+		local current = raw.campaign
+		if type(current) == "table" and (current :: Row).appearance ~= nil then
+			local profile = table.clone(current :: Row)
+			profile.appearance = appearance
+			raw.campaign = profile
+		end
+	end
+	if reroll then
+		local savedReceipts = raw.bloodlineRollReceipts
+		local receipts: Row = if type(savedReceipts) == "table" then table.clone(savedReceipts :: Row) else {}
+		if requestId and receipts[requestId] then return raw end
+		local count = if type(raw.bloodlineRerolls) == "number" then raw.bloodlineRerolls else 0
+		local valid = Bloodlines.known(reroll)
+		if not valid or count >= Bloodlines.maxRerolls then return nil end
+		raw.bloodlineRerolls, raw.bloodline = count + 1, valid
+		identity.bloodlineId = valid
+		if requestId then receipts[requestId] = valid; raw.bloodlineRollReceipts = receipts end
+	end
+	raw.characterIdentity = identity
+	local revision = raw.campaignWriteRevision
+	raw.campaignWriteRevision = (if type(revision) == "number" then revision else 0) + 1
+	return raw
+end
+
+return table.freeze({ new = new, enabled = enabled, customize = customize })

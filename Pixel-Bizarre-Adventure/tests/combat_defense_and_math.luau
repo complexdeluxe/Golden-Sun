@@ -83,7 +83,7 @@ check("enemy attacks pause on a telegraphed server-side defence ring", function(
 	assert(defense.blockOnly == false and defense.blockDamageFraction == 0.5)
 	local telegraph = assert(lastEvent(snapshot, "Telegraph"))
 	assert(telegraph.actorId == "a" and telegraph.targetId == "player")
-	assert(Battle.nextDeadline(state) == ring.closesAtServerTime)
+	assert(Battle.nextDeadline(state) == ring.closesAtServerTime + 0.15)
 	assert(prompt.nextCheckIndex == 1)
 end)
 
@@ -140,7 +140,7 @@ check("a press in the outer window blocks half the hit", function()
 	local missSnap = toDefense(full)
 	local missBefore = hpOf(missSnap, "player")
 	local _, _, missRing = defensePrompt(missSnap)
-	now = missRing.closesAtServerTime + 0.01
+	now = missRing.closesAtServerTime + 0.16
 	assert(Battle.expireChecks(full))
 	local missed = Battle.snapshot(full)
 	local fullDamage = missBefore - hpOf(missed, "player")

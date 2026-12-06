@@ -1,12 +1,10 @@
 --!strict
--- Randomized grunt squads (R6 looks + playable Stands) and Rare Enemy Stand
+-- Randomized grunt squads (2D sprites + playable Stands) and Rare Enemy Stand
 -- User encounters on Flag fights.
 
 local ActBattle = require("../src/shared/Core/CampaignActBattle")
 local Battle = require("../src/shared/Core/BlackSabbathBattle")
 local BuildCatalog = require("../src/shared/Data/BuildCatalogData")
-local Starter = require("../src/shared/Data/CampaignStarter")
-local Appearance = require("../src/shared/Contracts/CharacterAppearanceTypes")
 
 local function check(name: string, run: () -> ())
 	run()
@@ -23,39 +21,28 @@ end
 
 local function clock(): number return 0 end
 
-local function hairIds(): { string }
-	local ids: { string } = {}
-	for _, style in Starter.Catalog.hairStyles do table.insert(ids, style.id) end
-	return ids
-end
 
-check("grunt squads get random R6 looks and playable Stands from Part 3 on", function()
+check("grunt squads use 2D sprites and playable Stands from Part 3 on", function()
 	local squad = ActBattle.gruntSquad(rng(7), { storyPart = 3, act = 2, count = 4, idPrefix = "g", labels = { "Prison Guard" } })
 	assert(#squad == 4)
 	local ids: { [string]: boolean } = {}
-	local looks: { [string]: boolean } = {}
-	for _, grunt in squad do
+		for _, grunt in squad do
 		assert(not ids[grunt.id]); ids[grunt.id] = true
-		local look = assert(grunt.appearance)
-		assert(table.find(Appearance.SkinTones, look.skinToneId :: any) and table.find(hairIds(), look.hairStyleId))
-		looks[look.skinToneId .. look.hairStyleId .. (look.hairColorHex or "")] = true
+		assert(grunt.appearance == nil and grunt.spriteKey == "JailThugIdle")
 		local stand = assert(BuildCatalog.StandsById[assert(grunt.standId)])
 		assert(stand.sheetKey ~= nil and (stand :: any).playable ~= false and grunt.standSpriteKey == stand.sheetKey)
 		assert(string.find(grunt.label, "Prison Guard (", 1, true) and string.find(grunt.jabLabel, stand.name, 1, true))
 	end
-	local distinct = 0
-	for _ in looks do distinct += 1 end
-	assert(distinct >= 2, "looks should vary")
 	for _, stand in ActBattle.gruntStands(3) do assert(stand.sheetKey and (stand :: any).playable ~= false) end
 
 	local hamon = ActBattle.gruntSquad(rng(3), { storyPart = 1, act = 1, count = 2, idPrefix = "h" })
-	for _, grunt in hamon do assert(grunt.appearance and grunt.standId == nil and grunt.label == "Thug") end
+	for _, grunt in hamon do assert(grunt.spriteKey and grunt.appearance == nil and grunt.standId == nil and grunt.label == "Thug") end
 end)
 
 check("rare Stand Users: always when guaranteed, rarely otherwise", function()
 	local guaranteed, intro = ActBattle.rollRareEncounter(function() return 0.5 end, 3, 1, true)
 	local rare = assert(guaranteed)
-	assert(rare.rare and rare.enemyTier == "Miniboss" and intro and #intro > 0 and rare.appearance)
+	assert(rare.rare and rare.enemyTier == "Miniboss" and intro and #intro > 0 and rare.spriteKey and rare.appearance == nil)
 	local missed = ActBattle.rollRareEncounter(function() return 0.5 end, 3, 1, false)
 	assert(missed == nil)
 	local lucky = ActBattle.rollRareEncounter(function() return 0.01 end, 3, 1, false)
@@ -95,7 +82,7 @@ check("the rare wave enters with its intro and a block-only heavy", function()
 		if event.kind == "Status" and string.find(event.message, "RARE STAND USER!", 1, true) then intro = true end
 	end
 	assert(intro, "the rare wave announces itself")
-	assert(snapshot.snapshot.actors[2].rare == true and snapshot.snapshot.actors[2].appearance ~= nil)
+	assert(snapshot.snapshot.actors[2].rare == true and snapshot.snapshot.actors[2].spriteKey ~= nil and snapshot.snapshot.actors[2].appearance == nil)
 	-- Its heavy windup carries blockOnly onto the intent.
 	local sawBlockOnly = false
 	for _ = 1, 6 do
@@ -119,7 +106,7 @@ check("later Flags draw randomized grunts beside the named foe", function()
 	local wave = fight.waves[1]
 	local grunts = 0
 	for i = 2, #wave do
-		if wave[i].appearance then grunts += 1 end
+		if wave[i].spriteKey and wave[i].appearance == nil then grunts += 1 end
 	end
 	assert(grunts >= 1, "expected randomized grunts")
 end)

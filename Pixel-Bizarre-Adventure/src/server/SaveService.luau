@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local Attributes = require("@game/ReplicatedStorage/Shared/Contracts/PlayerAttributes")
 local Profile = require("@game/ReplicatedStorage/Shared/Core/CampaignProfile")
+local Bloodlines = require("@game/ReplicatedStorage/Shared/Core/BloodlineRoll")
 local Slots = require("@game/ReplicatedStorage/Shared/Core/CharacterSlotStore")
 local Progress = require("@game/ReplicatedStorage/Shared/Core/TutorialProgress")
 local Session = require("@game/ReplicatedStorage/Shared/Core/TutorialSession")
@@ -89,7 +90,7 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 		local raw, available = loadKey(key)
 		if not available or player.Parent ~= Players then return false end
 		local profile = if type(raw) == "table" then Profile.decode((raw :: { [string]: unknown }).campaign) else nil
-		if not identity and type(raw) == "table" then
+		if type(raw) == "table" then
 			local cached = (raw :: { [string]: unknown }).characterIdentity
 			if type(cached) == "table" then identity = cached :: { [string]: unknown } end
 		end
@@ -120,7 +121,10 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 		local identity = if useSlots and selected[userId] then selected[userId].identity else nil
 		return updateKey(key, function(raw)
 			local nextRow = transform(raw)
-			if nextRow and identity and type(identity.firstName) == "string" then nextRow.characterIdentity = identity end
+			if nextRow and identity then
+				if nextRow.characterIdentity == nil then nextRow.characterIdentity = identity end
+				if nextRow.bloodline == nil then nextRow.bloodline = Bloodlines.known(identity.rolledBloodline) end
+			end
 			return nextRow
 		end)
 	end
@@ -155,6 +159,18 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	return {
 		tutorial = tutorial, campaign = campaign,
 		slots = if useSlots then slots else nil, selectCharacter = selectCharacter,
+		customize = function(player: Player, index: number, characterId: string, name: string?, look: unknown, reroll: string?, requestId: string?): (boolean, string?)
+			local key, _, draft = slots.resolve(player.UserId, index, characterId)
+			if not key or player.Parent ~= Players then return false, nil end
+			local raw, available = updateKey(key, function(old)
+				return Slots.customize(old, draft, name, look, reroll, os.time(), requestId)
+			end)
+			if not available or type(raw) ~= "table" then return false, nil end
+			local saved = raw :: { [string]: unknown }
+			local receipts = saved.bloodlineRollReceipts
+			local rolled = if requestId and type(receipts) == "table" then (receipts :: { [string]: unknown })[requestId] else nil
+			return true, Bloodlines.known(rolled)
+		end,
 		hasCharacter = function(player: Player)
 			local entry = selected[player.UserId]
 			return entry ~= nil and entry.player == player

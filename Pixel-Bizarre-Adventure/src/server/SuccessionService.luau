@@ -102,4 +102,10 @@ local function bind(session: typeof(Session.new((nil :: any), (nil :: any))), ca
 	end)
 end
 
-return table.freeze({ bind = bind })
+local function unlockHall(session: typeof(Session.new((nil :: any), (nil :: any))), userId: number): boolean
+	local opened = session.GetLineageSnapshot(userId)
+	if not opened.ok then return false end
+	return session.unlockHallForTest(userId, opened.snapshot.lifeId).ok
+end
+
+return table.freeze({ bind = bind, unlockHall = unlockHall })

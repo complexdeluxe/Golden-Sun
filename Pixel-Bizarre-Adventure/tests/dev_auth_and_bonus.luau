@@ -107,19 +107,19 @@ assert(golden.source == "GoldenTrain" and golden.requiredClicks == 1)
 snap = okSnap(click(golden.id))
 assert(snap.character.yen == startYen + 170)
 
--- Expedition (85) succeeds
-snap = okSnap(session.submit(USER, {
+-- Client-awarded expedition Yen is retired.
+local spoofed = session.submit(USER, {
 	sessionId = snap.sessionId,
 	expectedRevision = snap.revision,
 	kind = "ClaimBonusYen",
 	source = "Expedition",
 	amount = 85,
-}))
-assert(snap.character.yen == startYen + 255)
+})
+assert(not spoofed.ok and spoofed.code == "InvalidRequest" and snap.character.yen == startYen + 170)
 
 -- devAdmin commands
 snap = okSnap(session.devAdmin(USER, "AddYen", 500))
-assert(snap.character.yen == startYen + 755)
+assert(snap.character.yen == startYen + 670)
 snap = okSnap(session.devAdmin(USER, "SetYen", 12345))
 assert(snap.character.yen == 12345)
 snap = okSnap(session.devAdmin(USER, "SetLevel", 25))

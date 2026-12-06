@@ -49,11 +49,23 @@ function Stats.total(spent: Spent): number
 end
 
 function Stats.earned(level: number): number
-	return math.max(0, level - 1) * Stats.PointsPerLevel
+	return (math.clamp(math.floor(level), 1, 100) - 1) * Stats.PointsPerLevel
 end
 
 function Stats.unspent(level: number, spent: Spent): number
-	return math.max(0, Stats.earned(level) - Stats.total(spent))
+	local total = Stats.total(spent)
+	return math.max(0, math.min(Stats.earned(level), Stats.Cap * #Stats.Order) - total)
+end
+
+function Stats.withinBudget(level: number, spent: Spent): Spent
+	local remaining = Stats.earned(level)
+	if Stats.total(spent) <= remaining then return spent end
+	local normalized = Stats.empty()
+	for _, id in Stats.Order do
+		normalized[id] = math.min(remaining, spent[id] or 0)
+		remaining -= normalized[id]
+	end
+	return normalized
 end
 
 function Stats.bonus(spent: Spent): Bonus

@@ -3,6 +3,7 @@
 -- Server Select directory.
 
 local CombatTypes = require("./CombatTypes")
+local Appearance = require("./CharacterAppearanceTypes")
 
 export type QteMode = CombatTypes.QteMode
 
@@ -29,6 +30,11 @@ export type Settings = {
 }
 
 export type SaveSettingsResponse = { ok: true, settings: Settings } | { ok: false, message: string, settings: Settings }
+
+export type CharacterSlotCustomization =
+	{ kind: "RollBloodline", index: number }
+	| { kind: "UpdateSlot", index: number, characterId: string, firstName: string?, appearance: Appearance.Appearance? }
+	| { kind: "RerollSlotBloodline", index: number, characterId: string, requestId: string }
 
 export type CheckNameResponse = { ok: true, name: string } | { ok: false, message: string }
 

@@ -73,17 +73,12 @@ local function validAction(payload: Payload): boolean
 		return type(payload.runId) == "string" and #payload.runId <= 64
 			and ((node == nil and option == nil) or (Progression.nodeId(node) and type(option) == "string" and #option <= 80))
 	end
+	if kind == "EquipStand" then return type(payload.standId) == "string" and #payload.standId <= 64 end
 	if kind == "UseObtainment" then return type(payload.itemId) == "string" and #payload.itemId <= 64 end
 	if kind == "ClickTraffic" then return type(payload.offerId) == "string" and #payload.offerId <= 64 end
 	if kind == "ClaimWorldBoss" then return type(payload.bossId) == "string" and #payload.bossId <= 64 end
 	if kind == "PurchaseOffer" then return type(payload.offerId) == "string" and type(payload.quantity) == "number" end
 	if kind == "RecruitCompanion" then return type(payload.offerId) == "string" end
-	if kind == "ClaimBonusYen" then
-		local src = payload.source
-		local amt = payload.amount
-		return (src == "GoldenCar" or src == "GoldenTrain" or src == "Expedition")
-			and type(amt) == "number" and amt >= 1 and amt <= 150 and amt % 1 == 0
-	end
 	if kind == "SetGearSlot" or kind == "SetBeltSlot" then
 		if payload.entryId ~= nil and type(payload.entryId) ~= "string" then return false end
 		if kind == "SetBeltSlot" then return type(payload.index) == "number" end
@@ -95,14 +90,15 @@ end
 
 local RELEASE_MODE = game:GetService("ServerScriptService"):GetAttribute("RELEASE_MODE") == true
 
-local function bind(store: Session.Store, bridge: Progression.Bridge)
+local function bind(store: Session.Store, bridge: Progression.Bridge, unlockHall: (number) -> boolean)
 	local function now(): number return workspace:GetServerTimeNow() end
 	local rng = Random.new()
 	local function makeId(): string return HttpService:GenerateGUID(false) end
 	local function random(): number return rng:NextNumber() end
 	local boss = PartyService.newWorldBoss(makeId, 4200, random)
 	local party = PartyService.new(os.clock, makeId, function(userId) return Players:GetPlayerByUserId(userId) ~= nil end)
-	local session = Session.new(store, os.time, makeId, now, random, bridge, RELEASE_MODE, boss)
+	local session = Session.new(store, os.time, makeId, now, random, bridge, RELEASE_MODE, boss,
+		game:GetService("ServerScriptService"):GetAttribute("PBA_DUNGEON_RUNS") == true)
 	local inFlight: { [number]: boolean } = {}
 	local pendingClose: { [number]: boolean } = {}
 	local shuttingDown = false
@@ -161,6 +157,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		if player.Parent ~= Players then return end
 		local level = session.level(player.UserId)
 		if level then player:SetAttribute(Attributes.Level, level) end
+		player:SetAttribute(Attributes.Guild, session.guild(player.UserId))
 		hubWorld.sync(player)
 	end
 	HubMusicService.bind(folder)
@@ -243,6 +240,30 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 		fn.Parent = parent
 	end
 
+	local inspect = Instance.new("RemoteFunction")
+	inspect.Name = routes.InspectPlayer.name
+	inspect.OnServerInvoke = function(player: Player, raw: unknown): Remote.InspectResponse
+		if player.Parent ~= Players or type(raw) ~= "table" then return { ok = false } end
+		local target = (raw :: Payload).targetUserId
+		if type(target) ~= "number" or target % 1 ~= 0 or math.abs(target) >= 2 ^ 53 then return { ok = false } end
+		local other = Players:GetPlayerByUserId(target)
+		if not other then return { ok = false } end
+		local build = session.inspect(target)
+		if build and not build.name then build.name = other.DisplayName end
+		return { ok = build ~= nil, build = build }
+	end
+	inspect.Parent = folder
+	local drops = Instance.new("RemoteFunction")
+	drops.Name = routes.GetPossibleDrops.name
+	drops.OnServerInvoke = function(player: Player, raw: unknown): Remote.PossibleDropsResponse
+		if player.Parent ~= Players or type(raw) ~= "table" then return { ok = false, drops = {} } end
+		local payload = raw :: Payload
+		local tier = if payload.tormentLevel == nil then 0 else payload.tormentLevel
+		if not Progression.nodeId(payload.nodeId) or type(tier) ~= "number" then return { ok = false, drops = {} } end
+		return session.possibleDrops(player.UserId, payload.nodeId :: any, tier)
+	end
+	drops.Parent = folder
+
 	addFunction(folder, routes.GetCampaignSnapshot.name, function(userId, payload)
 		if next(payload) then return errorResponse("InvalidRequest", "GetCampaignSnapshot takes an empty request.") end
 		return session.get(userId)
@@ -252,7 +273,21 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 			if not DevAuth.isAllowed(userId, RunService:IsStudio()) or type(payload.command) ~= "string" then
 				return errorResponse("InvalidRequest", "Admin action not permitted.")
 			end
-			return session.devAdmin(userId, payload.command, payload.value)
+			if payload.command == "UnlockHall" then
+				if not unlockHall(userId) then return errorResponse("SaveUnavailable", "Could not unlock the test Hall.") end
+				return session.get(userId)
+			end
+			local value = payload.value
+			if payload.command == "SetGuild" and type(value) == "string" then
+				if value == "" then value = nil
+				elseif #value <= 32 then
+					local ok, filtered = pcall(function()
+						return game:GetService("TextService"):FilterStringAsync(value :: string, userId):GetNonChatStringForBroadcastAsync()
+					end)
+					if not ok or filtered ~= value then return errorResponse("InvalidRequest", "Use an allowed Guild name.") end
+				end
+			end
+			return session.devAdmin(userId, payload.command, value)
 		end
 		if not validAction(payload) then return errorResponse("InvalidRequest", "Invalid campaign action or session revision.") end
 		if payload.kind == "PrepareFlagRun" and payload.lobbyId ~= nil then

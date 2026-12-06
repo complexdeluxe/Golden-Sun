@@ -323,6 +323,20 @@ local function new(store: Store, options: Options)
 		return false
 	end
 
+	local function unlockHallForTest(userId: number, lifeId: string): HookResponse
+		return event(userId, lifeId, function(state)
+			local life = state.life
+			if life.ledgerSettled then return false, "AlreadySettled", "This life already settled." end
+			if life.awardedMilestones.dev_hall then return false, nil, nil end
+			life.awardedMilestones = table.clone(life.awardedMilestones)
+			for act in Data.ActEchoes do life.awardedMilestones[Profile.actKey(act)] = true end
+			life.awardedMilestones.dev_hall = true
+			life.act5Vested = true
+			state.echoes = math.min(Profile.MaxValue, state.echoes + 100)
+			return true, nil, nil
+		end)
+	end
+
 	local function recordActClear(userId: number, lifeId: string, act: number, mode: ("FirstClear" | "Replay")?): HookResponse
 		if not Profile.integer(act, 1, #Data.ActEchoes) then return invalidEvent() end
 		return event(userId, lifeId, function(state)
@@ -466,7 +480,7 @@ local function new(store: Store, options: Options)
 
 	return table.freeze({
 		GetLineageSnapshot = GetLineageSnapshot, SubmitLineageAction = SubmitLineageAction,
-		recordActClear = recordActClear, recordEndgameChallenge = recordEndgameChallenge, recordCastleWipe = recordCastleWipe,
+		unlockHallForTest = unlockHallForTest, recordActClear = recordActClear, recordEndgameChallenge = recordEndgameChallenge, recordCastleWipe = recordCastleWipe,
 		advanceAge = advanceAge, awardMasteryMark = awardMasteryMark, unlockHeirloom = unlockHeirloom,
 		beginNextLife = beginNextLife, renew = renew, close = close,
 	})

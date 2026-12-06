@@ -158,7 +158,9 @@ export type TargetOdds = {
 	damageMax: number?,
 }
 
+export type MoveTargeting = "Single" | "AllEnemies" | "AllAllies"
 export type PrimaryOption = {
+	targeting: MoveTargeting?,
 	isBasic: boolean?,
 	moveId: SandboxMoveId,
 	label: string,

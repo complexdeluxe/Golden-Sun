@@ -31,7 +31,9 @@ local options: Succession.Options = {
 }
 local lineage = Succession.new(saves.campaign, options)
 local activity = Activity.new(saves.campaign, options)
-local campaignAccess = CampaignService.bind(saves.campaign, Bridge.new(lineage, activity))
+local campaignAccess = CampaignService.bind(saves.campaign, Bridge.new(lineage, activity), function(userId)
+	return SuccessionService.unlockHall(lineage, userId)
+end)
 LiveDevService.bind(saves.campaign, campaignAccess)
 checkHub = campaignAccess.isSafeHub
 BattleService.bind(saves.tutorial, campaignAccess.recordOnboarding)

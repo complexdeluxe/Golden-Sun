@@ -37,6 +37,7 @@ local function apply(raw: Row, previous: Lineage.Saved, current: Lineage.Saved):
 		nextCampaign.stats = starter.stats
 		nextCampaign.equippedLoadout = nil
 		nextCampaign.starterStand = nil
+		nextCampaign.ownedStands = nil
 		nextCampaign.f1 = nil -- Clear the legacy F1 fallback with the rest of the run.
 		nextCampaign.yen = starter.yen + quote.yen
 		progression = { clears = {}, lifeId = current.life.id, starterPurseRank = rank }

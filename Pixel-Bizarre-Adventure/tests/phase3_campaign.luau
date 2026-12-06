@@ -150,7 +150,7 @@ assert(restored.character.origin == "Part1_Hamon" and restored.character.yen == 
 assert(restored.scene.inventory.gear[1].entryId == "training-wraps")
 assert(restored.scene.inventory.belt[1].entryId == "tonio-water")
 
-rows[2] = { version = 1, tutorialCompleted = true, origin = "Part3_Stand" }
+rows[2] = { version = 1, tutorialCompleted = true, origin = "Part3_Stand", bloodline = "joestar" }
 local migrating = accepted(first.get(2))
 assert(migrating.scene.kind == "Creator" and migrating.character.origin == "Part3_Stand")
 local tanCap: Appearance.Appearance = { skinToneId = "Tan", hairStyleId = "cap", hairColorHex = "#f2c94c" }
@@ -349,10 +349,9 @@ local function retreat(current: typeof(tokyoBattle))
 		kind = "Retreat", battleId = current.battleId, expectedRevision = current.revision, actorId = current.playerActorId,
 	} }))
 end
-roll = 0.99
-tokyoBattle = retreat(tokyoBattle)
-assert(tokyoBattle.outcome == "InProgress" and not tokyoBattle.retreatLegality.canUse)
+assert(not tokyoBattle.retreatLegality.canUse)
 tokyoBattle = attack(rival, 2, tokyoBattle, "Defend")
+assert(tokyoBattle.retreatLegality.canUse)
 roll = 0.5
 local escape, escapeReceipt = retreat(tokyoBattle)
 assert(escape.outcome == "Retreated" and escapeReceipt and escapeReceipt.scene.kind == "ActResults")

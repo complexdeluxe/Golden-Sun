@@ -120,7 +120,7 @@ local function pressAll(fight: ActBattle.Fight, snapshot: Combat.SandboxSnapshot
 			now = at
 			last = ok(Battle.submitCheck(state, { battleId = state.id, challengeId = prompt.id, checkIndex = index, input = "Confirm" }))
 		else
-			now = ring.closesAtServerTime + 0.01
+			now = ring.closesAtServerTime + 0.16
 			assert(Battle.expireChecks(state))
 			last = Battle.snapshot(state)
 		end

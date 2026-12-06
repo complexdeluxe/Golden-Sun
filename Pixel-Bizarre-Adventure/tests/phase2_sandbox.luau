@@ -179,7 +179,7 @@ do
 	now = second.approachStartsAtServerTime
 	local early = assert(success(submit(2, "Confirm")).qtePrompt)
 	assert(early.checkResults[2] == "Miss" and early.nextCheckIndex == 3)
-	now = prompt.checks[3].closesAtServerTime
+	now = prompt.checks[3].closesAtServerTime + 0.15
 	local late = submit(3, "Confirm")
 	assert(not late.ok and late.code == "ChallengeExpired")
 	assert(state.actors.player.view.resolve == 0 and state.qte == nil and state.active == "companion")
@@ -199,12 +199,12 @@ do
 	local state = fixture("Manual")
 	local prompt = assert(success(primary(state, "HighRiskHeavy")).qtePrompt)
 	assert(prompt.mode == "Manual")
-	now = prompt.checks[1].closesAtServerTime
+	now = prompt.checks[1].closesAtServerTime + 0.15
 	assert(Battle.expireChecks(state))
 	local nextPrompt = assert(Battle.snapshot(state).qtePrompt)
 	assert(nextPrompt.checkResults[1] == "Miss" and nextPrompt.nextCheckIndex == 2)
 	assert(state.active == "player")
-	now = prompt.checks[3].closesAtServerTime
+	now = prompt.checks[3].closesAtServerTime + 0.15
 	assert(Battle.expireChecks(state) and Battle.nextDeadline(state) == nil)
 	assert(state.log[#state.log].kind == "FailedQTE_0of3")
 	assert(state.active == "companion")

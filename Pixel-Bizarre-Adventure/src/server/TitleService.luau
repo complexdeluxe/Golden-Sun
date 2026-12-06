@@ -25,6 +25,7 @@ local Title = require("@game/ReplicatedStorage/Shared/Contracts/TitleTypes")
 local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract")
 local CharacterName = require("@game/ReplicatedStorage/Shared/Core/CharacterName")
 local Directory = require("@game/ReplicatedStorage/Shared/Core/ServerDirectory")
+local Bloodlines = require("@game/ReplicatedStorage/Shared/Core/BloodlineRoll")
 local CampaignProfile = require("@game/ReplicatedStorage/Shared/Core/CampaignProfile")
 local SaveService = require("./SaveService")
 
@@ -430,6 +431,11 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		if type(index) ~= "number" or index < 1 or index > 3 or index % 1 ~= 0 then
 			return { ok = false, message = "That slot is locked." }
 		end
+		if request.kind == "RollBloodline" then
+			local offer = slots.rollDraft(userId, index, Bloodlines.roll(math.random))
+			return if offer then { ok = true, bloodlineId = offer.bloodlineId, rollsRemaining = 1 + Bloodlines.maxRerolls - offer.count }
+				else { ok = false, message = "Slot unavailable or roll limit reached." }
+		end
 		if request.kind == "Create" and type(request.identity) == "table" then
 			local input = request.identity :: { [string]: unknown }
 			local submitted = input.appearance
@@ -439,24 +445,53 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 				look.model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6"
 			end
 			local appearance = CampaignProfile.appearance(look)
-			local age, gender, origin, bloodline = input.age, input.gender, input.origin, input.bloodlineId
+			local age, gender, origin = input.age, input.gender, input.origin
 			if not appearance or type(age) ~= "number" or age < 15 or age > 25 or age % 1 ~= 0
-				or (gender ~= "Male" and gender ~= "Female") or (origin ~= "Part1_Hamon" and origin ~= "Part3_Stand")
-				or type(bloodline) ~= "string" or #bloodline > 32 or not string.match(bloodline, "^[%w_%-]+$") then
+				or (gender ~= "Male" and gender ~= "Female") or (origin ~= "Part1_Hamon" and origin ~= "Part3_Stand") then
 				return { ok = false, message = "Check your character choices." }
 			end
 			local name = checkName(player, input.firstName)
 			if not name.ok then return name end
+			local bloodline = Bloodlines.roll(math.random)
 			local id, reason = slots.create(userId, index, {
 				firstName = name.name, appearance = appearance, age = age, gender = gender,
-				origin = origin, bloodlineId = bloodline, race = "Human", level = 1,
+				origin = origin, bloodlineId = bloodline, rolledBloodline = bloodline, race = "Human", level = 1,
 				model = appearance.model,
 			})
 			if not id then return { ok = false, message = if reason == "OccupiedSlot" then "Slot already filled. Reopen Character Select." else "Character save unavailable. Try again." } end
-			return { ok = true, characterId = id }
+			local _, _, saved = slots.resolve(userId, index, id)
+			return { ok = true, characterId = id, bloodlineId = if saved then saved.bloodlineId else nil }
 		end
 		local id = request.characterId
 		if type(id) ~= "string" or #id > 64 then return { ok = false, message = "Choose a character first." } end
+		if request.kind == "UpdateSlot" or request.kind == "RerollSlotBloodline" then
+			local name: string? = nil
+			local look = request.appearance
+			local reroll: string? = nil
+			local requestId: string? = nil
+			if request.kind == "RerollSlotBloodline" then
+				local token = request.requestId
+				if type(token) ~= "string" or #token > 64 or not string.match(token, "^[%w_%-]+$") then
+					return { ok = false, message = "Provide a reroll request ID." }
+				end
+				requestId = token
+				look, reroll = nil, Bloodlines.roll(math.random)
+			else
+				if request.firstName ~= nil then
+					local checked = checkName(player, request.firstName)
+					if not checked.ok then return checked end
+					name = checked.name
+				end
+				if (look ~= nil and not CampaignProfile.appearance(look)) or (name == nil and look == nil) then
+					return { ok = false, message = "Choose a name or valid appearance." }
+				end
+			end
+			local applied, rolled = saves.customize(player, index, id, name, look, reroll, requestId)
+			if not applied then
+				return { ok = false, message = "Slot unavailable or reroll limit reached." }
+			end
+			return { ok = true, bloodlineId = rolled, slots = slots.list(userId) }
+		end
 		if request.kind == "Select" and saves.selectCharacter(player, index, id) then return { ok = true } end
 		if request.kind == "Wipe" and slots.wipe(userId, index, id) then return { ok = true } end
 		return { ok = false, message = "That character is unavailable. Reopen Character Select." }

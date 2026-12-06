@@ -67,6 +67,10 @@ export type FlagRunView = {
 	nodeId: NodeId,
 	phase: "ChoosePath" | "Fighting" | "ChooseNext" | "Complete",
 	lobbyId: string?,
+	progress: number,
+	targetProgress: number,
+	supplyCaches: number,
+	bossActive: boolean?,
 	step: number,
 	hp: number?,
 	resolve: number,
@@ -75,6 +79,7 @@ export type FlagRunView = {
 export type TrafficSource = "GoldenCar" | "GoldenTrain" | "DiamondCar" | "DiamondTrain"
 export type TrafficOffer = { id: string, source: TrafficSource, expiresAt: number, clicks: number, requiredClicks: number }
 
+export type DropPreview = { item: Inventory.ItemDisplay, chancePct: number }
 export type ItemReward = {
 	item: Inventory.ItemDisplay,
 	quantity: number,

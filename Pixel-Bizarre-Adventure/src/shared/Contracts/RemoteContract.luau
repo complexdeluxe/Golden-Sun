@@ -113,6 +113,7 @@ export type CampaignActionRequest = {
 	| { read kind: "ChooseFlagPath", read runId: string, read path: Map.FlagPath, read supply: Map.SupplyChoice? }
 	| { read kind: "ContinueFlagRun", read runId: string, read nodeId: Map.NodeId?, read playOptionId: Map.PlayOptionId? }
 	| { read kind: "UseObtainment", read itemId: string }
+	| { read kind: "EquipStand", read standId: string }
 	| { read kind: "ClickTraffic", read offerId: string }
 	| { read kind: "ClaimWorldBoss", read bossId: string }
 	| { read kind: "RecruitCompanion", read offerId: string }
@@ -130,6 +131,14 @@ export type CampaignResponse =
 	| { ok: false, code: CampaignErrorCode, message: string, snapshot: Hub.CampaignSnapshot? }
 
 export type CampaignSnapshotChanged = Hub.CampaignSnapshot
+export type InspectBuild = {
+	name: string?, bloodline: string?, bloodlineVerified: boolean, guild: string?, race: string, level: number,
+	stand: string?, technique: string?, stats: Hub.StatsView, equippedGear: { { slot: Inventory.GearSlot, entryId: string, label: string, stats: { string } } },
+}
+export type InspectRequest = { targetUserId: number }
+export type InspectResponse = { ok: boolean, build: InspectBuild? }
+export type PossibleDropsRequest = { nodeId: Map.NodeId, tormentLevel: number? }
+export type PossibleDropsResponse = { ok: boolean, drops: { Map.DropPreview }, message: string? }
 
 export type PartyRequest =
 	{ kind: "Get" | "Leave" | "Launch" }
@@ -229,6 +238,8 @@ return table.freeze({
 	Campaign = table.freeze({
 		FolderName = "CampaignRemotes",
 		GetCampaignSnapshot = remoteFunction("GetCampaignSnapshot"),
+		InspectPlayer = remoteFunction("InspectPlayer"),
+		GetPossibleDrops = remoteFunction("GetPossibleDrops"),
 		SubmitCampaignAction = remoteFunction("SubmitCampaignAction"),
 		CampaignSnapshotChanged = remoteEvent("CampaignSnapshotChanged"),
 		OpenHubStation = remoteEvent("OpenHubStation"),

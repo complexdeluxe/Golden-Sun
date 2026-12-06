@@ -12,7 +12,6 @@ local Progression = require("./CampaignProgression")
 local Economy = require("./Phase4Economy")
 local Assets = require("../Contracts/AssetManifest")
 local BuildCatalog = require("../Data/BuildCatalogData")
-local Appearance = require("../Contracts/CharacterAppearanceTypes")
 
 export type Attempt = { battleId: string, nodeId: Map.NodeId, mode: Map.RunMode, act: number?, lifeId: string?, kitId: string? }
 type ResultOutcome = "Clear" | "Defeat" | "Retreat"
@@ -30,6 +29,7 @@ export type Fight = {
 	startingStock: { [Combat.BeltItemId]: number },
 	waves: { { Battle.ActOpponent } },
 	waveIndex: number,
+	weightedBossWave: number?,
 	isCastle: boolean,
 	retreated: boolean,
 	contributed: boolean,
@@ -291,22 +291,22 @@ export type GruntOptions = {
 	diffScale: number?,
 }
 
--- A randomized grunt squad: random R6 looks (skin, hair, hair colour) and,
--- from Part 3 on, a random playable Stand each. Used for intermediate Flag
--- fights; Flag runs can call it directly.
+local fallbackEnemySprite: Assets.AssetKey = "OgreBrawlerIdle"
+local gruntSprite: { Assets.AssetKey } = {
+	"OgreBrawlerIdle", "OgreLookoutIdle", "JailThugIdle", "OgreKnifemanIdle", "HarborDuelistIdle",
+}
+
+local function spriteForPart(part: number): Assets.AssetKey
+	return gruntSprite[part] or fallbackEnemySprite
+end
+
+-- A randomized 2D squad. Part 3 and later can also roll a separate Stand sprite.
 function ActBattle.gruntSquad(random: () -> number, options: GruntOptions): { Battle.ActOpponent }
 	local scale = options.diffScale or 1
 	local act = options.act
 	local stands = if options.storyPart >= 3 then ActBattle.gruntStands(options.storyPart) else {}
-	local hairStyles = Starter.Catalog.hairStyles
-	local colors = Starter.HairColors
 	local squad: { Battle.ActOpponent } = {}
 	for i = 1, options.count do
-		local look: Combat.FighterLook = {
-			skinToneId = pick(random, Appearance.SkinTones),
-			hairStyleId = pick(random, hairStyles).id,
-			hairColorHex = pick(random, colors).hex,
-		}
 		local stand = if #stands > 0 then pick(random, stands) else nil
 		local labels = options.labels
 		local base = if labels and #labels > 0 then labels[(i - 1) % #labels + 1] elseif stand then "Stand User" else "Thug"
@@ -319,7 +319,7 @@ function ActBattle.gruntSquad(random: () -> number, options: GruntOptions): { Ba
 			jabPower = math.max(1, math.round((if options.light then 3 else math.max(5, 6 + 2 * act)) * scale)),
 			heavyPower = math.max(1, math.round((if options.light then 5 else math.max(9, 11 + 3 * act)) * scale)),
 			enemyTier = "Normal" :: Combat.EnemyTier,
-			appearance = look,
+			spriteKey = spriteForPart(options.storyPart),
 			standId = if stand then stand.id else nil,
 			standSpriteKey = if stand then stand.sheetKey else nil,
 		})
@@ -345,10 +345,7 @@ function ActBattle.rollRareEncounter(random: () -> number, storyPart: number, ac
 		hp = math.max(1, math.round((30 + 12 * act) * scale)),
 		jabPower = math.max(1, math.round((5 + 2 * act) * scale)),
 		heavyPower = math.max(1, math.round((10 + 3 * act) * scale)),
-		appearance = {
-			skinToneId = pick(random, Appearance.SkinTones), hairStyleId = pick(random, Starter.Catalog.hairStyles).id,
-			hairColorHex = pick(random, Starter.HairColors).hex,
-		},
+		spriteKey = spriteForPart(storyPart),
 	}
 	return opponent, entry.intro
 end
@@ -357,7 +354,8 @@ function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
-	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?, tormentLevel: number?
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?, tormentLevel: number?,
+	options: { companions: { Battle.ActCompanion }?, path: Map.FlagPath?, flagBoss: boolean?, joestar: boolean? }?
 ): Fight
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
@@ -393,7 +391,13 @@ function ActBattle.new(
 	if legacy then
 		local firstId = id :: Map.ActOneNodeId
 		for waveIdx, opp in route.waves[firstId] do
-			local group = { opp }
+			local main = table.clone(opp)
+			if diffScale ~= 1 then
+				main.hp = math.max(1, math.round((main.hp or 46) * diffScale))
+				main.jabPower = math.max(1, math.round((main.jabPower or 8) * diffScale))
+				main.heavyPower = math.max(1, math.round((main.heavyPower or 15) * diffScale))
+			end
+			local group = { main }
 			if id ~= "D1" or waveIdx == 1 then
 				addSquad(group, SQUAD_ADDS[`{storyPart}:{id}`], 10, true)
 			end
@@ -459,7 +463,7 @@ function ActBattle.new(
 		end
 	end
 	local waveIntros: { [number]: string } = {}
-	if node.kind == "Flag" then
+	if node.kind == "Flag" and not (options and options.path) then
 		local guaranteed = act == 1 and (id == "F1" or id == "F2") and attempt.mode == "FirstClear"
 		local rareUser, intro = ActBattle.rollRareEncounter(random, storyPart, act, guaranteed, diffScale)
 		if rareUser then
@@ -467,19 +471,56 @@ function ActBattle.new(
 			waveIntros[#waves] = intro
 		end
 	end
-	-- The Act 1 recruit is the D1 finale opponent, so he can't fight beside you there.
-	local companion = if partner and not (legacy and id == "D1" and partner.label == route.recruit.label) then partner else nil
+	local path = if options then options.path else nil
+	local weightedBossWave: number? = nil
+	if path then
+		local clash = ActBattle.gruntSquad(random, { storyPart = storyPart, act = act,
+			count = if path == "HarderFight" then 3 else 2, idPrefix = "flag_clash", diffScale = (difficultyMult or 1) * torment.statScale })
+		local intro: string? = nil
+		if path == "RareEvent" then
+			local rare, label = ActBattle.rollRareEncounter(random, storyPart, act, true, (difficultyMult or 1) * torment.statScale)
+			if rare then clash, intro = { rare }, label end
+		end
+		if not (options and options.flagBoss) then
+			waves, waveIntros = { clash }, {}
+			waveIntros[1] = intro
+		else
+			table.insert(waves, 1, clash)
+			local intros: { [number]: string } = {}
+			for index, text in waveIntros do intros[index + 1] = text end
+			intros[1] = intro
+			waveIntros = intros
+			weightedBossWave = #waves
+			local last = waves[#waves]
+			local boss = table.clone(last[1])
+			boss.enemyTier = "Boss"
+			last[1] = boss
+		end
+	end
+	for _, group in waves do
+		for index, authored in group do
+			if authored.spriteKey and not authored.appearance then continue end
+			local enemy = table.clone(authored)
+			enemy.spriteKey, enemy.appearance = enemy.spriteKey or spriteForPart(storyPart), nil
+			group[index] = enemy
+		end
+	end
+	local companions: { Battle.ActCompanion } = {}
+	for _, entry in (if options and options.companions then options.companions elseif partner then { partner } else {}) do
+		if not (legacy and id == "D1" and entry.label == route.recruit.label) then table.insert(companions, entry) end
+	end
 	local battle = Battle.newActEncounter(attempt.battleId, {
 		level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
-		physicalBonus = physicalBonus, focus = focus, companion = companion,
+		physicalBonus = physicalBonus, focus = focus, companions = companions,
 		act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
 		playerMoves = playerMoves, standSpriteKey = standSpriteKey,
 		enemyRules = if raid then raid.rules elseif torment.level > 0 then torment.rules else nil,
 		defenseWindowScale = if raid then raid.defenseWindowScale elseif torment.level > 0 then torment.defenseWindowScale else nil,
 	}, random, clock)
+	battle.joestarRetreat = node.kind == "Flag" and options ~= nil and options.joestar == true
 	return {
 		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false,
-		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle",
+		waves = waves, waveIndex = 1, weightedBossWave = weightedBossWave, isCastle = node.kind == "Castle",
 		stageTag = stageTag, stageAssetKey = stageAssetKey, waveIntros = waveIntros, tormentLevel = torment.level,
 		battle = battle,
 	}
