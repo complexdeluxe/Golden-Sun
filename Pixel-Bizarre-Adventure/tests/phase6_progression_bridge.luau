@@ -88,7 +88,10 @@ local function fight(userId: number, view: Hub.CampaignSnapshot, lose: boolean):
 	local battleId = started.snapshot.scene.encounter.battleId
 	local initial = session.battle(userId, { kind = "Get", request = { battleId = battleId } })
 	assert(initial.ok)
-	local battle = initial.snapshot
+	-- AutoGood keeps the defence rings out of this headless run.
+	local auto = session.battle(userId, { kind = "Mode", request = { battleId = battleId, expectedRevision = initial.snapshot.revision, qteMode = "AutoGood" } })
+	assert(auto.ok)
+	local battle = auto.snapshot
 	local seenSecondPhase = false
 	for _ = 1, 240 do
 		if battle.outcome ~= "InProgress" then break end

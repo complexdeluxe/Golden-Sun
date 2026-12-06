@@ -11,6 +11,8 @@ local Encounters = require("../Data/ActOneEncounters")
 local Progression = require("./CampaignProgression")
 local Economy = require("./Phase4Economy")
 local Assets = require("../Contracts/AssetManifest")
+local BuildCatalog = require("../Data/BuildCatalogData")
+local Appearance = require("../Contracts/CharacterAppearanceTypes")
 
 export type Attempt = { battleId: string, nodeId: Map.NodeId, mode: Map.RunMode, act: number?, lifeId: string?, kitId: string? }
 type ResultOutcome = "Clear" | "Defeat" | "Retreat"
@@ -33,6 +35,9 @@ export type Fight = {
 	contributed: boolean,
 	stageTag: Map.StageTag,
 	stageAssetKey: Assets.AssetKey?,
+	-- Banner text for each wave that has one (a Rare Stand User's entrance).
+	waveIntros: { [number]: string }?,
+	tormentLevel: number?,
 }
 export type Command =
 	{ kind: "Get", request: Remote.GetActBattleSnapshotRequest }
@@ -190,16 +195,181 @@ local SQUAD_ADDS: { [string]: { string } } = {
 	["5:D3"] = { "Soul-Swap Shade" },
 }
 
+-- Difficulty rework. Normal Flags fight at the old Hard numbers; the extra
+-- challenge after a clear comes from Torment levels shared across every map.
+ActBattle.NormalFlagBaseline = 1.2
+ActBattle.MaxTorment = 10
+
+export type Torment = {
+	level: number,
+	-- Enemy HP and damage multiplier on top of the node's difficulty.
+	statScale: number,
+	-- Defence ring windows shrink toward 45%.
+	defenseWindowScale: number,
+	rules: Battle.EnemyRules,
+	-- Multiplier on rare drop chances, and extra percentage points for Bizarre drops.
+	dropChanceScale: number,
+	bizarreBonusPp: number,
+}
+
+-- Torment 0 is the plain Normal fight. Each level adds 25% enemy stats and
+-- tightens the defence ring; from 1 every heavy is block-only and jabs
+-- increasingly are, so perfect-dodging everything stops working; from 4 heavy
+-- windups can't be interrupted.
+function ActBattle.torment(level: number?): Torment
+	local tier = math.clamp(math.floor(level or 0), 0, ActBattle.MaxTorment)
+	return {
+		level = tier,
+		statScale = 1 + 0.25 * tier,
+		defenseWindowScale = math.max(0.45, 1 - 0.06 * tier),
+		rules = if tier == 0 then {} else {
+			blockOnlyHeavies = true,
+			blockOnlyJabChance = math.min(0.5, 0.08 * tier),
+			uninterruptibleHeavies = tier >= 4,
+		},
+		dropChanceScale = 1 + 0.15 * tier,
+		bizarreBonusPp = 0.5 * tier,
+	}
+end
+
+-- Scales a drop chance (0-100) for a Torment level; Bizarre drops also gain flat points.
+function ActBattle.tormentDropChance(basePercent: number, level: number?, bizarre: boolean?): number
+	local torment = ActBattle.torment(level)
+	return math.min(100, basePercent * torment.dropChanceScale + (if bizarre then torment.bizarreBonusPp else 0))
+end
+
+-- Raid bosses keep Easy / Medium / Hard; boss heavies ask for more rings on harder settings.
+export type RaidDifficulty = "Easy" | "Medium" | "Hard"
+function ActBattle.raid(difficulty: RaidDifficulty): { statScale: number, rules: Battle.EnemyRules, defenseWindowScale: number }
+	if difficulty == "Hard" then
+		return { statScale = 1.45, defenseWindowScale = 0.8, rules = { bossHeavyChecks = 3, blockOnlyHeavies = true } }
+	elseif difficulty == "Medium" then
+		return { statScale = 1.2, defenseWindowScale = 0.9, rules = { bossHeavyChecks = 2 } }
+	end
+	return { statScale = 1, defenseWindowScale = 1, rules = { bossHeavyChecks = 1 } }
+end
+
+-- Maps the play option's difficulty multiplier (1 / 1.2 / 1.45) to a Raid setting.
+function ActBattle.raidDifficulty(difficultyMult: number?): RaidDifficulty
+	local mult = difficultyMult or 1
+	return if mult >= 1.4 then "Hard" elseif mult >= 1.15 then "Medium" else "Easy"
+end
+
+-- Rare Stand Users: always on an origin's first two Act 1 Flags (first clear),
+-- otherwise this chance per Flag fight.
+ActBattle.RareEncounterChance = 0.08
+
+local function pick<T>(random: () -> number, list: { T }): T
+	return list[math.clamp(math.floor(random() * #list) + 1, 1, #list)]
+end
+
+-- Stands a generated grunt may carry: playable ones with a battle sheet.
+-- `playable` comes from BuildCatalogData once the playable Stand pass lands;
+-- until then every Stand with a sheet counts.
+function ActBattle.gruntStands(storyPart: number?): { BuildCatalog.Stand }
+	local all: { BuildCatalog.Stand } = {}
+	local matching: { BuildCatalog.Stand } = {}
+	for _, stand in BuildCatalog.Stands do
+		if (stand :: any).playable == false or stand.sheetKey == nil then continue end
+		table.insert(all, stand)
+		if stand.storyPart == storyPart then table.insert(matching, stand) end
+	end
+	return if #matching > 0 then matching else all
+end
+
+export type GruntOptions = {
+	storyPart: number,
+	act: number,
+	-- How many grunts. Each gets its own look (and Stand from Part 3 on).
+	count: number,
+	idPrefix: string,
+	-- Labels to draw from; nil uses "Stand User" / "Thug".
+	labels: { string }?,
+	hp: number?,
+	-- Light grunts hit softer (Act 1 openers).
+	light: boolean?,
+	diffScale: number?,
+}
+
+-- A randomized grunt squad: random R6 looks (skin, hair, hair colour) and,
+-- from Part 3 on, a random playable Stand each. Used for intermediate Flag
+-- fights; Flag runs can call it directly.
+function ActBattle.gruntSquad(random: () -> number, options: GruntOptions): { Battle.ActOpponent }
+	local scale = options.diffScale or 1
+	local act = options.act
+	local stands = if options.storyPart >= 3 then ActBattle.gruntStands(options.storyPart) else {}
+	local hairStyles = Starter.Catalog.hairStyles
+	local colors = Starter.HairColors
+	local squad: { Battle.ActOpponent } = {}
+	for i = 1, options.count do
+		local look: Combat.FighterLook = {
+			skinToneId = pick(random, Appearance.SkinTones),
+			hairStyleId = pick(random, hairStyles).id,
+			hairColorHex = pick(random, colors).hex,
+		}
+		local stand = if #stands > 0 then pick(random, stands) else nil
+		local labels = options.labels
+		local base = if labels and #labels > 0 then labels[(i - 1) % #labels + 1] elseif stand then "Stand User" else "Thug"
+		table.insert(squad, {
+			id = `{options.idPrefix}_{i}`,
+			label = if stand then `{base} ({stand.name})` else base,
+			hp = math.max(1, math.round((options.hp or (20 + 7 * act)) * scale)),
+			jabLabel = if stand then `{stand.name} Jab` else "Strike",
+			heavyLabel = if stand then `{stand.name} Rush` else "Heavy Blow",
+			jabPower = math.max(1, math.round((if options.light then 3 else math.max(5, 6 + 2 * act)) * scale)),
+			heavyPower = math.max(1, math.round((if options.light then 5 else math.max(9, 11 + 3 * act)) * scale)),
+			enemyTier = "Normal" :: Combat.EnemyTier,
+			appearance = look,
+			standId = if stand then stand.id else nil,
+			standSpriteKey = if stand then stand.sheetKey else nil,
+		})
+	end
+	return squad
+end
+
+-- Rolls a Rare Stand User for a Flag fight. Returns the opponent and its intro.
+function ActBattle.rollRareEncounter(random: () -> number, storyPart: number, act: number, guaranteed: boolean,
+	diffScale: number?): (Battle.ActOpponent?, string?)
+	local pool = Encounters.RareStandUsers[storyPart]
+	if not pool or #pool == 0 then return nil, nil end
+	if not guaranteed and random() >= ActBattle.RareEncounterChance then return nil, nil end
+	local entry = pick(random, pool)
+	local scale = diffScale or 1
+	local stand = if entry.standId then BuildCatalog.StandsById[entry.standId] else nil
+	local opponent: Battle.ActOpponent = {
+		id = entry.id, label = entry.label, jabLabel = entry.jabLabel, heavyLabel = entry.heavyLabel,
+		heavyStatus = entry.heavyStatus, heavyBlockOnly = entry.heavyBlockOnly, enemyTier = entry.enemyTier, rare = true,
+		standId = entry.standId, standSpriteKey = if stand then stand.sheetKey else nil,
+		-- Tougher than a grunt, softer than the Flag's named foe: it shows up as
+		-- an extra wave with no rest in between.
+		hp = math.max(1, math.round((30 + 12 * act) * scale)),
+		jabPower = math.max(1, math.round((5 + 2 * act) * scale)),
+		heavyPower = math.max(1, math.round((10 + 3 * act) * scale)),
+		appearance = {
+			skinToneId = pick(random, Appearance.SkinTones), hairStyleId = pick(random, Starter.Catalog.hairStyles).id,
+			hairColorHex = pick(random, Starter.HairColors).hex,
+		},
+	}
+	return opponent, entry.intro
+end
+
 function ActBattle.new(
 	attempt: Attempt, origin: Save.Origin, level: number, stock: { [Combat.BeltItemId]: number },
 	physicalBonus: number, focus: number, partner: Battle.ActCompanion?, random: () -> number, clock: () -> number,
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
-	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?
+	playerMoves: { MoveData.Move }?, standSpriteKey: Assets.AssetKey?, difficultyMult: number?, tormentLevel: number?
 ): Fight
-	local diffScale = difficultyMult or 1
 	local route = Encounters.Routes[origin]
 	local act, id = attempt.act or 1, attempt.nodeId
 	local node = Progression.node(origin, act, id)
+	-- Flags: Normal is the old Hard, and Torment stacks on it. Dungeons and the
+	-- Castle are Raid bosses that keep Easy / Medium / Hard.
+	local torment = ActBattle.torment(if node.kind == "Flag" then tormentLevel else 0)
+	local raid = if node.kind ~= "Flag" then ActBattle.raid(ActBattle.raidDifficulty(difficultyMult)) else nil
+	-- Act 1's authored opening Flags stay at their tuned numbers for new players.
+	local opener = act == 1 and (id == "F1" or id == "F2")
+	local diffScale = if raid then raid.statScale
+		else math.max(difficultyMult or 1, if opener then 1 else ActBattle.NormalFlagBaseline) * torment.statScale
 	local storyPart = Progression.part(origin, act).storyPart
 	local legacy = act == 1 and (id == "F1" or id == "F2" or id == "D1")
 	local waves: { { Battle.ActOpponent } } = {}
@@ -276,24 +446,42 @@ function ActBattle.new(
 		else
 			local tier: Combat.EnemyTier = if node.kind == "Dungeon" then "Miniboss" else "Normal"
 			local mainGroup = { opponent(key, node.opponent, 36 + 12 * act, "Heavy Strike", 1, tier) }
-			if node.kind == "Flag" then
-				addSquad(mainGroup, SQUAD_ADDS[`{storyPart}:{id}`], 20 + 7 * act)
+			local adds = SQUAD_ADDS[`{storyPart}:{id}`]
+			if node.kind == "Flag" and adds then
+				for _, grunt in ActBattle.gruntSquad(random, {
+					storyPart = storyPart, act = act, count = #adds, labels = adds, idPrefix = `add_{storyPart}_{id}`,
+					hp = 20 + 7 * act, diffScale = diffScale,
+				}) do
+					table.insert(mainGroup, grunt)
+				end
 			end
 			table.insert(waves, mainGroup)
 		end
 	end
+	local waveIntros: { [number]: string } = {}
+	if node.kind == "Flag" then
+		local guaranteed = act == 1 and (id == "F1" or id == "F2") and attempt.mode == "FirstClear"
+		local rareUser, intro = ActBattle.rollRareEncounter(random, storyPart, act, guaranteed, diffScale)
+		if rareUser then
+			table.insert(waves, { rareUser })
+			waveIntros[#waves] = intro
+		end
+	end
 	-- The Act 1 recruit is the D1 finale opponent, so he can't fight beside you there.
 	local companion = if partner and not (legacy and id == "D1" and partner.label == route.recruit.label) then partner else nil
+	local battle = Battle.newActEncounter(attempt.battleId, {
+		level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
+		physicalBonus = physicalBonus, focus = focus, companion = companion,
+		act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
+		playerMoves = playerMoves, standSpriteKey = standSpriteKey,
+		enemyRules = if raid then raid.rules elseif torment.level > 0 then torment.rules else nil,
+		defenseWindowScale = if raid then raid.defenseWindowScale elseif torment.level > 0 then torment.defenseWindowScale else nil,
+	}, random, clock)
 	return {
 		attempt = attempt, origin = origin, startingStock = stock, retreated = false, contributed = false,
 		waves = waves, waveIndex = 1, isCastle = node.kind == "Castle",
-		stageTag = stageTag, stageAssetKey = stageAssetKey,
-		battle = Battle.newActEncounter(attempt.battleId, {
-			level = level, opponent = waves[1][1], opponents = waves[1], stock = stock,
-			physicalBonus = physicalBonus, focus = focus, companion = companion,
-			act = act, stageTag = if not legacy and stageTag == "Night" then "Night" else nil, bonus = bonus,
-			playerMoves = playerMoves, standSpriteKey = standSpriteKey,
-		}, random, clock),
+		stageTag = stageTag, stageAssetKey = stageAssetKey, waveIntros = waveIntros, tormentLevel = torment.level,
+		battle = battle,
 	}
 end
 
@@ -347,7 +535,8 @@ local function advanceWave(fight: Fight)
 	end
 	if fight.battle.outcome == "Victory" and fight.waveIndex < #fight.waves then
 		fight.waveIndex += 1
-		Battle.startNextWaveGroup(fight.battle, fight.waves[fight.waveIndex], fight.waveIndex)
+		Battle.startNextWaveGroup(fight.battle, fight.waves[fight.waveIndex], fight.waveIndex,
+			if fight.waveIntros then fight.waveIntros[fight.waveIndex] else nil)
 	end
 end
 

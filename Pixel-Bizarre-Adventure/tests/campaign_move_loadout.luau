@@ -168,7 +168,10 @@ local durable = Battle.newActEncounter("finisher-test", {
 	opponent = { id = "dummy", label = "Training Dummy", jabLabel = "Tap", heavyLabel = "Swing", hp = 1800, jabPower = 1, heavyPower = 1 },
 	playerMoves = Validator.battleMoves(assert(rejoined.snapshot.loadout).equipped),
 }, roll, clock)
-local before = Battle.snapshot(durable)
+-- AutoGood keeps the dummy's defence rings out of this headless run.
+local before = assert(Battle.setQteMode(durable, {
+	battleId = "finisher-test", expectedRevision = Battle.snapshot(durable).revision, qteMode = "AutoGood",
+}).snapshot)
 for _ = 1, 16 do
 	if before.actors[1].finisherReady then break end
 	local hit = Battle.submitPrimary(durable, {
