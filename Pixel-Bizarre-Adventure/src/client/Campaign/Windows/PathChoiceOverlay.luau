@@ -16,7 +16,8 @@
 --   - Sidebar: CHARACTER / GEAR mid-run and the Solo / Multiplayer entry hook.
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MapTypes = require(ReplicatedStorage.Shared.Contracts.MapTypes)
 local PixelUi = require(script.Parent.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
 local WindowKit = require(script.Parent.WindowKit)
@@ -38,6 +39,7 @@ export type PathOption = {
 	preface: string?,
 	-- Possible Drops preview (Flags).
 	drops: { string }?,
+	serverPath: MapTypes.FlagPath?,
 	danger: number,
 	reward: number,
 	thumbTint: Color3,
@@ -57,17 +59,19 @@ export type Options = {
 	runMode: ("Solo" | "Party")?,
 	pathCount: number?,
 	torment: number?,
-	onBattle: (runBonusYen: number, runBuffNote: string?) -> (),
+	-- Server-backed FlagRun state + actions:
+	flagRun: MapTypes.FlagRunView?,
+	onChooseFlagPath: ((path: MapTypes.FlagPath, supply: MapTypes.SupplyChoice?) -> ())?,
+	onContinueNext: (() -> ())?,
+	onHostLobby: (() -> ())?,
+	onBattle: ((runBonusYen: number, runBuffNote: string?) -> ())?,
 	onClose: () -> (),
-	-- Opens the Character / Gear window mid-run. Nil shows a toast-like note.
 	onCharacter: (() -> ())?,
-	-- Solo vs Multiplayer entry hook: called with the mode the player picks.
 	onRunMode: ((mode: "Solo" | "Party") -> ())?,
-	-- Runs a real battle for a mid-run fight step. Call done when it ends.
-	onStepFight: ((kind: "Grunt" | "Harder", preface: string, done: (won: boolean, yen: number, xp: number, loot: { string }) -> ()) -> ())?,
 }
 
 export type Handle = {
+	updateRun: (run: MapTypes.FlagRunView) -> (),
 	destroy: () -> (),
 }
 
@@ -208,7 +212,7 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 	local stepIdx = 1
 	local runYen = 0
 	local runBuff: string? = nil
-	local partyHpPct = 100
+	local activeRun: MapTypes.FlagRunView? = options.flagRun
 	local alive = true
 
 	-- Full-viewport landscape Pixel Lineage container (640 x 360 full screen, ZERO purple side pillarboxes!)
@@ -285,16 +289,17 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 	local modeBtn = WindowKit.button(sidebar, "RunMode", 8, 166, 100, 20, "", "Normal", 7)
 	modeBtn.frame.ZIndex = 58
 	local function refreshMode()
-		modeBtn.setText(if runMode == "Solo" then "SOLO  ·  GO MULTI" else "MULTI  ·  GO SOLO")
+		modeBtn.setText(if runMode == "Solo" then "SOLO  ·  GO MULTI" else "PARTY LOBBY")
 	end
 	refreshMode()
 	modeBtn.button.Activated:Connect(function()
 		runMode = if runMode == "Solo" then "Party" else "Solo"
 		refreshMode()
 		if options.onRunMode then options.onRunMode(runMode) end
+		if options.onHostLobby then options.onHostLobby() end
 	end)
 
-	local buffNote = WindowKit.label(sidebar, "BuffNote", 8, 192, 100, 44, "NO RUN BUFFS YET.\nPICK EVENTS FOR BUFFS!", 7, Colors.Muted)
+	local buffNote = WindowKit.label(sidebar, "BuffNote", 8, 192, 100, 44, "REAL SERVER BATTLES!\nHP & RESOLVE CARRY OVER.", 7, Colors.Muted)
 	buffNote.TextWrapped = true
 	buffNote.ZIndex = 56
 
@@ -325,16 +330,14 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 
 	local lootPill = WindowKit.inset(topStrip, "LootPill", 404, 10, 110, 22, Color3.fromRGB(24, 16, 40), Colors.Gold)
 	lootPill.ZIndex = 56
-	local lootLabel = WindowKit.label(lootPill, "Txt", 4, 4, 102, 14, "LOOT: +0 YEN", 8, Colors.GoldHi, Enum.TextXAlignment.Center)
+	local lootLabel = WindowKit.label(lootPill, "Txt", 4, 4, 102, 14, "RESOLVE: 0", 8, Colors.GoldHi, Enum.TextXAlignment.Center)
 	lootLabel.ZIndex = 57
 
-	-- CENTER STAGE AREA (swaps cleanly between Path Cards and Interactive Event / Skirmish Box)
+	-- CENTER STAGE AREA (swaps cleanly between server FlagRun Path Cards & Supply Cache choice)
 	local centerArea = WindowKit.frame(root, "CenterArea", 128, 56, WindowKit.W - 140, WindowKit.H - 68)
 	centerArea.ZIndex = 56
 
 	local renderStep: () -> ()
-	local runXp = 0
-	local runLoot: { string } = {}
 
 	local function flashNote(text: string)
 		buffNote.Text = text
@@ -344,247 +347,148 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 		if options.onCharacter then options.onCharacter() else flashNote("CHARACTER & GEAR OPEN FROM THE MAP BETWEEN RUNS.") end
 	end)
 
-	-- Compact centred VICTORY! popup after a mid-run fight: XP, Yen and loot,
-	-- then CONTINUE back to Choose Your Path.
-	local function victoryPopup(yen: number, xp: number, loot: { string })
-		centerArea:ClearAllChildren()
-		local w, h = 260, 150
-		local cx = (centerArea.Size.X.Offset - w) // 2
-		local cy = math.max(0, (centerArea.Size.Y.Offset - h) // 2)
-		local box = WindowKit.inset(centerArea, "Victory", cx, cy, w, h, Color3.fromRGB(18, 14, 34), Colors.GoldHi)
-		box.ZIndex = 61
-		local stroke = box:FindFirstChildOfClass("UIStroke")
-		if stroke then stroke.Thickness = 3 end
-		WindowKit.label(box, "Title", 0, 8, w, 24, "VICTORY!", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center).ZIndex = 62
-		WindowKit.label(box, "Xp", 16, 40, w - 32, 14, if xp > 0 then `+{xp} XP` else "RUN YEN BANKED AT THE END", MenuKit.SMALL, Colors.Emerald).ZIndex = 62
-		WindowKit.label(box, "Yen", 16, 56, w - 32, 14, `+{yen} YEN`, MenuKit.SMALL, Colors.Gold).ZIndex = 62
-		for i = 1, math.min(5, #loot) do
-			local tile = WindowKit.inset(box, `Loot{i}`, 16 + (i - 1) * 46, 76, 40, 24, Color3.fromRGB(26, 20, 44), Colors.Gold)
-			tile.ZIndex = 62
-			WindowKit.label(tile, "Name", 0, 4, 40, 16, string.upper(string.sub(loot[i], 1, 5)), 7, Colors.Text, Enum.TextXAlignment.Center).ZIndex = 63
-		end
-		if #loot == 0 then
-			WindowKit.label(box, "NoLoot", 16, 80, w - 32, 14, "NO DROPS THIS TIME", 7, Colors.Muted).ZIndex = 62
-		end
-		local cont = WindowKit.button(box, "Continue", (w - 140) // 2, h - 38, 140, 28, "CONTINUE", "Primary", MenuKit.SMALL)
-		cont.frame.ZIndex = 63
-		cont.button.Activated:Connect(function()
-			stepIdx += 1
-			renderStep()
-		end)
-	end
-
-	local function winStep(yen: number, xp: number, loot: { string })
-		runYen += yen
-		runXp += xp
-		for _, item in loot do table.insert(runLoot, item) end
-		victoryPopup(yen, xp, loot)
-	end
-
 	local function refreshHeader()
 		signTitle.Text = `{string.upper(options.nodeLabel)}`
-		signStep.Text = `CHOOSE YOUR PATH  ·  STEP {stepIdx} / {totalSteps}`
-		lootLabel.Text = `LOOT: +{runYen} YEN`
-		hpFill.Size = UDim2.fromOffset(math.max(4, math.round(62 * (partyHpPct / 100))), 6)
-		if runBuff then
-			buffNote.Text = `ACTIVE BUFF:\n{string.upper(runBuff)}`
+		local run = activeRun
+		if run then
+			local anyRun = run :: any
+			if type(anyRun.progress) == "number" and type(anyRun.targetProgress) == "number" then
+				signStep.Text = `PROGRESS {anyRun.progress} / {anyRun.targetProgress}`
+			else
+				signStep.Text = `CHOOSE YOUR PATH  ·  STEP {run.step} / 2`
+			end
+			lootLabel.Text = `RESOLVE: {run.resolve}`
+			local hpFrac = if run.hp and run.hp > 0 then math.clamp(run.hp / math.max(run.hp, 100), 0.2, 1) else 1
+			hpFill.Size = UDim2.fromOffset(math.max(4, math.round(62 * hpFrac)), 6)
+			buffNote.Text = if run.hp then `CARRY HP: {run.hp}\nRESOLVE: {run.resolve}` else `RESOLVE: {run.resolve}\nHP CARRIES OVER`
 			buffNote.TextColor3 = Colors.Emerald
+		else
+			signStep.Text = `CHOOSE YOUR PATH  ·  STEP {stepIdx} / {totalSteps}`
+			lootLabel.Text = `LOOT: +{runYen} YEN`
+			hpFill.Size = UDim2.fromOffset(62, 6)
 		end
 	end
 
-	local function openEventPanel(card: PathOption)
+	-- Supply Cache modal: choose Shop (12 Yen), Heal (+25% HP), or Buff (+4 Power),
+	-- then enter the real server battle for that path.
+	local function openSupplyPanel()
 		centerArea:ClearAllChildren()
-		local box = WindowKit.inset(centerArea, "EventBox", 16, 26, 464, 210, Color3.fromRGB(18, 14, 34), Colors.Gold)
-		box.ZIndex = 58
-		WindowKit.label(box, "Title", 16, 12, 432, 18, card.title, MenuKit.TITLE, Colors.GoldHi).ZIndex = 59
-		WindowKit.paragraph(box, "Body", 16, 36, 432, 48, card.subtitle, MenuKit.SMALL, Colors.Text).ZIndex = 59
-
-		local resultText = WindowKit.paragraph(box, "Result", 16, 94, 432, 36, "", MenuKit.SMALL, Colors.Emerald)
-		resultText.ZIndex = 59
-
-		local choiceHolder = WindowKit.frame(box, "Choices", 16, 96, 432, 100)
-		choiceHolder.ZIndex = 59
-
-		local function finishChoice(outcomeMsg: string, yenGain: number, hpDelta: number, buff: string?)
-			choiceHolder:ClearAllChildren()
-			runYen += yenGain
-			partyHpPct = math.clamp(partyHpPct + hpDelta, 25, 100)
-			if buff then runBuff = buff end
-			refreshHeader()
-			resultText.Text = outcomeMsg
-			local cont = WindowKit.button(choiceHolder, "Continue", 136, 52, 160, 32, `CONTINUE TO STEP {stepIdx + 1} >`, "Primary", MenuKit.SMALL)
-			cont.frame.ZIndex = 60
-			cont.button.Activated:Connect(function()
-				stepIdx += 1
-				renderStep()
-			end)
-		end
-
-		local choices = {
-			{ text = "SALVAGE SUPPLIES  (+25 YEN & +15% HP)", yen = 25, hp = 15, buff = nil, msg = "You cracked open the crate! Found +25 Yen and fresh bandages (+15% HP)." },
-			{ text = "FOCUS BREATHING  (+10% RUN ATK BUFF)", yen = 10, hp = 5, buff = "+10% Expedition Attack", msg = "Your stance sharpens! Gained +10% Attack for the rest of this expedition (+10 Yen)." },
-			{ text = "SEARCH DEEPER  (HIGH YEN RISK)", yen = 45, hp = -10, buff = "+15% Rare Loot Luck", msg = "A trap grazed you (-10% HP), but you pulled out +45 Yen and a Lucky Charm!" },
-		}
-		for i, ch in choices do
-			local btn = WindowKit.button(choiceHolder, `Ch{i}`, 0, (i - 1) * 32, 432, 26, ch.text, if i == 1 then "Gold" else "Normal", MenuKit.SMALL)
-			btn.frame.ZIndex = 60
-			btn.button.Activated:Connect(function()
-				finishChoice(ch.msg, ch.yen, ch.hp, ch.buff)
-			end)
-		end
-	end
-
-	local function openSkirmishPanel(card: PathOption)
-		centerArea:ClearAllChildren()
-		local box = WindowKit.inset(centerArea, "SkirmishBox", 16, 20, 464, 224, Color3.fromRGB(20, 14, 34), Colors.Crimson)
-		box.ZIndex = 58
-		WindowKit.label(box, "Title", 16, 10, 432, 18, card.title, MenuKit.TITLE, Colors.GoldHi).ZIndex = 59
-		local log = WindowKit.paragraph(box, "Log", 16, 36, 432, 84, `{card.preface or ""}\nChoose your opening to break their line:`, MenuKit.SMALL, Colors.Text)
-		log.ZIndex = 59
-
-		local btns = WindowKit.frame(box, "Actions", 16, 128, 432, 84)
-		btns.ZIndex = 59
-		local isAmbush = card.kind == "Ambush"
-		local baseYen = if isAmbush then 30 else 18
-		local diffMult = if options.difficulty == "Extreme" then 1.6 elseif options.difficulty == "Hard" then 1.25 else 1.0
-
-		local function resolveClash(_stanceName: string, dmgTaken: number, bonusYen: number, buff: string?)
-			btns:ClearAllChildren()
-			local gained = math.round((baseYen + bonusYen) * diffMult)
-			partyHpPct = math.clamp(partyHpPct - dmgTaken, 25, 100)
-			if buff then runBuff = buff end
-			-- The quick clash grants no XP or items: only real fights (onStepFight) report them.
-			winStep(gained, 0, {})
-			refreshHeader()
-		end
-
-		local tactics = {
-			{ name = "ALL-OUT BARRAGE", label = "ALL-OUT BARRAGE  (Fast Clear · +10 Bonus Yen · -10% HP)", dmg = 10, bonus = 10, buff = nil, style = "Primary" :: MenuKit.ButtonStyle },
-			{ name = "GUARD & COUNTER", label = "GUARD & COUNTER  (Safe Clear · -0% HP · +Resolve)", dmg = 0, bonus = 0, buff = "Guarded Momentum", style = "Gold" :: MenuKit.ButtonStyle },
-			{ name = "RUSH FLANK", label = "RUSH FLANK  (High Risk · +22 Bonus Yen · -16% HP)", dmg = 16, bonus = 22, buff = "+10% Crit Focus", style = "Danger" :: MenuKit.ButtonStyle },
-		}
-		for i, t in tactics do
-			local b = WindowKit.button(btns, `Tac{i}`, 0, (i - 1) * 28, 432, 24, t.label, t.style, MenuKit.TINY)
-			b.frame.ZIndex = 60
-			b.button.Activated:Connect(function()
-				resolveClash(t.name, t.dmg, t.bonus, t.buff)
-			end)
-		end
-	end
-
-	-- SUPPLY CACHE PEDDLER: spend run Yen on supplies, then move on.
-	local function openPeddlerPanel()
-		centerArea:ClearAllChildren()
-		local box = WindowKit.inset(centerArea, "Peddler", 16, 20, 464, 224, Color3.fromRGB(18, 30, 28), Colors.Emerald)
+		local box = WindowKit.inset(centerArea, "SupplyCache", 16, 20, 464, 224, Color3.fromRGB(18, 30, 28), Colors.Emerald)
 		box.ZIndex = 58
 		WindowKit.label(box, "Title", 16, 10, 432, 18, "SUPPLY CACHE PEDDLER", MenuKit.TITLE, Colors.GoldHi).ZIndex = 59
-		local note = WindowKit.paragraph(box, "Note", 16, 32, 432, 28, `"Supplies for the road, friend. Run Yen only." You have {runYen} run Yen.`, MenuKit.SMALL, Colors.Text)
+		local note = WindowKit.paragraph(box, "Note", 16, 32, 432, 28,
+			"Pick a Speedwagon field preparation before engaging the patrol (enters real combat):", MenuKit.SMALL, Colors.Text)
 		note.ZIndex = 59
-		type Ware = { name: string, detail: string, cost: number, hp: number?, buff: string? }
-		local wares: { Ware } = {
-			{ name = "FIELD BANDAGE", detail = "+20% party HP", cost = 15, hp = 20 },
-			{ name = "COFFEE GUM", detail = "Start the next fight with more Resolve", cost = 20, buff = "Coffee Gum: +Resolve" },
-			{ name = "LUCKY CHARM", detail = "Better drop odds this run", cost = 35, buff = "+15% Rare Loot Luck" },
+		local choices: { { key: MapTypes.SupplyChoice, text: string, style: MenuKit.ButtonStyle } } = {
+			{ key = "Shop", text = "SPEEDWAGON SHOP  (12 YEN -> +40% HP, +2 PWR & TONIO WATER)", style = "Gold" :: MenuKit.ButtonStyle },
+			{ key = "Heal", text = "FIELD FIRST-AID  (+25% HP RECOVERED BEFORE FIGHT)", style = "Primary" :: MenuKit.ButtonStyle },
+			{ key = "Buff", text = "BREATHING BRIEFING  (+4 POWER BUFF FOR THIS FIGHT)", style = "Normal" :: MenuKit.ButtonStyle },
 		}
-		for i, ware in wares do
-			local btn = WindowKit.button(box, `Ware{i}`, 16, 66 + (i - 1) * 34, 432, 28, `{ware.name}  ·  {ware.detail}  ·  {ware.cost} YEN`, "Normal", MenuKit.SMALL)
+		for i, item in choices do
+			local btn = WindowKit.button(box, `Supply{item.key}`, 16, 68 + (i - 1) * 36, 432, 28, item.text, item.style, MenuKit.TINY)
 			btn.frame.ZIndex = 60
 			btn.button.Activated:Connect(function()
-				if runYen < ware.cost then
-					note.Text = `"Come back with {ware.cost} Yen." You have {runYen}.`
-					return
+				if not alive then return end
+				if options.onChooseFlagPath then
+					options.onChooseFlagPath("SupplyCache", item.key)
 				end
-				runYen -= ware.cost
-				if ware.hp then partyHpPct = math.clamp(partyHpPct + ware.hp, 25, 100) end
-				if ware.buff then runBuff = ware.buff end
-				refreshHeader()
-				note.Text = `Bought {ware.name}. {runYen} run Yen left.`
 			end)
 		end
-		local leave = WindowKit.button(box, "Leave", 296, 186, 152, 28, `ON TO STEP {stepIdx + 1} >`, "Primary", MenuKit.SMALL)
-		leave.frame.ZIndex = 60
-		leave.button.Activated:Connect(function()
-			stepIdx += 1
+		local backBtn = WindowKit.button(box, "Back", 16, 186, 120, 28, "< BACK TO PATHS", "Normal", MenuKit.TINY)
+		backBtn.frame.ZIndex = 60
+		backBtn.button.Activated:Connect(function()
 			renderStep()
 		end)
 	end
 
-	-- RARE EVENT: one choice, big swing.
-	local function openRarePanel(card: PathOption)
-		centerArea:ClearAllChildren()
-		local box = WindowKit.inset(centerArea, "Rare", 16, 26, 464, 210, Color3.fromRGB(34, 26, 12), Colors.GoldHi)
-		box.ZIndex = 58
-		WindowKit.label(box, "Title", 16, 12, 432, 18, card.title, MenuKit.TITLE, Colors.GoldHi).ZIndex = 59
-		local body = WindowKit.paragraph(box, "Body", 16, 36, 432, 48, card.subtitle, MenuKit.SMALL, Colors.Text)
-		body.ZIndex = 59
-		local holder = WindowKit.frame(box, "Choices", 16, 96, 432, 100)
-		holder.ZIndex = 59
-		local function done(message: string)
-			holder:ClearAllChildren()
-			body.Text = message
-			refreshHeader()
-			local cont = WindowKit.button(holder, "Continue", 136, 52, 160, 32, `ON TO STEP {stepIdx + 1} >`, "Primary", MenuKit.SMALL)
-			cont.frame.ZIndex = 60
-			cont.button.Activated:Connect(function()
-				stepIdx += 1
-				renderStep()
-			end)
-		end
-		local take = WindowKit.button(holder, "Take", 0, 0, 432, 26, "GRASP THE ARROW  (big buff, or a nasty cut)", "Gold", MenuKit.SMALL)
-		take.frame.ZIndex = 60
-		take.button.Activated:Connect(function()
-			if math.random() < 0.6 then
-				runBuff = "Arrow-Touched: +20% Stand Damage"
-				done("The Arrow pulses. Your Stand surges (+20% Stand damage this run).")
-			else
-				partyHpPct = math.clamp(partyHpPct - 20, 25, 100)
-				done("The Arrow rejects you and slices your palm (-20% HP).")
+	local function buildServerCards(run: MapTypes.FlagRunView): { PathOption }
+		local cards: { PathOption } = {}
+		local foeLabel = if options.foeName ~= "" then string.upper(options.foeName) else "PATROL"
+		for _, path in run.paths do
+			if path == "GruntFight" then
+				table.insert(cards, {
+					id = "srv_grunt",
+					serverPath = "GruntFight",
+					kind = "Battle",
+					title = `GRUNT FIGHT: {foeLabel}`,
+					subtitle = `Standard patrol encounter at {options.nodeLabel} (0.85x scale · +1.0 progress).`,
+					drops = dropNames(nodeId, part, options.foeName, false, options.torment),
+					danger = 2,
+					reward = 3,
+					thumbTint = Color3.fromRGB(82, 54, 118),
+					skyTint = Color3.fromRGB(32, 24, 62),
+				})
+			elseif path == "HarderFight" then
+				table.insert(cards, {
+					id = "srv_harder",
+					serverPath = "HarderFight",
+					kind = "Ambush",
+					title = `HARDER FIGHT: {foeLabel}`,
+					subtitle = `Elite squad ambush at {options.nodeLabel} (1.30x scale · +2 PWR · fastest progress & drops).`,
+					drops = dropNames(nodeId, part, options.foeName, true, options.torment),
+					danger = 5,
+					reward = 5,
+					thumbTint = Color3.fromRGB(134, 48, 42),
+					skyTint = Color3.fromRGB(46, 20, 34),
+				})
+			elseif path == "SupplyCache" then
+				table.insert(cards, {
+					id = "srv_supply",
+					serverPath = "SupplyCache",
+					kind = "Shop",
+					title = "SUPPLY CACHE PEDDLER",
+					subtitle = "Pick Shop (12 Yen), Field Heal, or +4 Power buff, then engage a patrol.",
+					danger = 1,
+					reward = 3,
+					thumbTint = Color3.fromRGB(44, 112, 92),
+					skyTint = Color3.fromRGB(22, 46, 54),
+				})
+			elseif path == "RareEvent" then
+				table.insert(cards, {
+					id = "srv_rare",
+					serverPath = "RareEvent",
+					kind = "Rare",
+					title = "RARE EVENT: ANOMALY",
+					subtitle = "Unpredictable Stand encounter: either +4 Power or lighter enemy + 15% HP heal.",
+					danger = 3,
+					reward = 5,
+					thumbTint = Color3.fromRGB(168, 120, 34),
+					skyTint = Color3.fromRGB(52, 36, 18),
+				})
 			end
-		end)
-		local leave = WindowKit.button(holder, "Leave", 0, 32, 432, 26, "LEAVE IT  (+30 YEN for the scrap around it)", "Normal", MenuKit.SMALL)
-		leave.frame.ZIndex = 60
-		leave.button.Activated:Connect(function()
-			runYen += 30
-			done("You leave the Arrow be and sell the scrap metal around it for 30 Yen.")
-		end)
-	end
-
-	-- A mid-run fight: the host's real battle when it offers one, else the quick clash.
-	local function startStepFight(card: PathOption, openClash: (PathOption) -> ())
-		local hook = options.onStepFight
-		if not hook then
-			openClash(card)
-			return
 		end
-		root.Visible = false
-		hook(if card.kind == "Ambush" then "Harder" else "Grunt", card.preface or "", function(won: boolean, yen: number, xp: number, loot: { string })
-			if not alive then return end
-			root.Visible = true
-			if not won then
-				alive = false
-				root:Destroy()
-				options.onClose()
-				return
-			end
-			winStep(yen, xp, loot)
-			refreshHeader()
-		end)
+		return cards
 	end
 
 	function renderStep()
 		if not alive then return end
 		refreshHeader()
 		centerArea:ClearAllChildren()
-		local cards = generateStepCards(stepIdx, totalSteps, part, nodeId, options.nodeLabel, options.foeName, isDungeon, options.torment)
+		local run = activeRun
+		if run and run.phase == "ChooseNext" then
+			local box = WindowKit.inset(centerArea, "NextStep", 48, 60, 400, 140, Color3.fromRGB(20, 16, 36), Colors.GoldHi)
+			box.ZIndex = 58
+			WindowKit.label(box, "Title", 16, 16, 368, 22, "STEP CLEARED!", MenuKit.TITLE, Colors.GoldHi, Enum.TextXAlignment.Center).ZIndex = 59
+			WindowKit.paragraph(box, "Msg", 16, 46, 368, 36,
+				`HP: {run.hp or 100}  ·  RESOLVE: {run.resolve}\nAdvance to the next step of {string.upper(options.nodeLabel)}.`,
+				MenuKit.SMALL, Colors.Text).ZIndex = 59
+			local cont = WindowKit.button(box, "Continue", 110, 92, 180, 30, "CONTINUE TO NEXT STEP >", "Primary", MenuKit.SMALL)
+			cont.frame.ZIndex = 60
+			cont.button.Activated:Connect(function()
+				if options.onContinueNext then options.onContinueNext() end
+			end)
+			return
+		end
+
+		local cards = if run then buildServerCards(run) else generateStepCards(stepIdx, totalSteps, part, nodeId, options.nodeLabel, options.foeName, isDungeon, options.torment)
 		local cardW = 488
-		local cardH = if #cards > 3 then 62 else 74
+		local cardH = if #cards > 3 then 58 else 74
 		local gap = if #cards > 3 then 6 else 12
 		local totalH = #cards * cardH + (#cards - 1) * gap
-		local startY = math.max(10, (centerArea.Size.Y.Offset - totalH) // 2)
+		local startY = math.max(8, (centerArea.Size.Y.Offset - totalH) // 2)
 
 		for idx, c in cards do
 			local cy = startY + (idx - 1) * (cardH + gap)
-			-- Wide Horizontal Pixel Lineage Path Card (NO redundant side panel!)
 			local accent = if c.kind == "Boss" or c.kind == "Rare" then Colors.Gold
 				elseif c.kind == "Event" or c.kind == "Shop" then Colors.Emerald
 				elseif c.kind == "Ambush" then Colors.Crimson
@@ -594,31 +498,26 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 			local cardStroke = cardFrame:FindFirstChildOfClass("UIStroke")
 			if cardStroke then cardStroke.Thickness = 2 end
 
-			-- Mini pixel landscape thumbnail on the left (matching Pixel Lineage!)
 			local thumb = WindowKit.inset(cardFrame, "Thumb", 8, 4, 86, cardH - 8, c.skyTint, Colors.Ink)
 			thumb.ZIndex = 58
-			WindowKit.frame(thumb, "Ground", 0, 34, 86, 22, c.thumbTint).ZIndex = 58
+			WindowKit.frame(thumb, "Ground", 0, math.max(24, cardH - 26), 86, 18, c.thumbTint).ZIndex = 58
 			WindowKit.frame(thumb, "Sun", 62, 6, 12, 12, Colors.GoldHi).ZIndex = 58
 			local tagTxt = if c.kind == "Boss" then "BOSS" elseif c.kind == "Event" then "EVENT" elseif c.kind == "Ambush" then "HARD"
 				elseif c.kind == "Shop" then "SHOP" elseif c.kind == "Rare" then "RARE" else "FIGHT"
-			WindowKit.label(thumb, "Kind", 2, 38, 82, 14, tagTxt, 9, Color3.new(1, 1, 1), Enum.TextXAlignment.Center).ZIndex = 59
+			WindowKit.label(thumb, "Kind", 2, math.max(24, cardH - 24), 82, 14, tagTxt, 9, Color3.new(1, 1, 1), Enum.TextXAlignment.Center).ZIndex = 59
 
-			-- Title & full flavor text in the center
-			WindowKit.label(cardFrame, "Title", 104, 8, 256, 16, c.title, MenuKit.TEXT, if c.kind == "Boss" then Colors.GoldHi else Colors.Text).ZIndex = 58
-			local descText = c.subtitle
-			if c.preface then descText = `{c.preface}` end
-			WindowKit.paragraph(cardFrame, "Desc", 104, 24, 256, 22, descText, MenuKit.TINY, if c.preface then Colors.Gold else Colors.Muted).ZIndex = 58
+			WindowKit.label(cardFrame, "Title", 104, 6, 256, 16, c.title, MenuKit.TEXT, if c.kind == "Boss" then Colors.GoldHi else Colors.Text).ZIndex = 58
+			local descText = if c.preface then `{c.preface}` else c.subtitle
+			WindowKit.paragraph(cardFrame, "Desc", 104, 22, 256, 22, descText, MenuKit.TINY, if c.preface then Colors.Gold else Colors.Muted).ZIndex = 58
 			if c.drops and #c.drops > 0 then
-				WindowKit.label(cardFrame, "Drops", 104, cardH - 16, 256, 12, `DROPS: {table.concat(c.drops, " · ")}`, 7, Colors.Emerald).ZIndex = 58
+				WindowKit.label(cardFrame, "Drops", 104, cardH - 15, 256, 12, `DROPS: {table.concat(c.drops, " · ")}`, 7, Colors.Emerald).ZIndex = 58
 			end
 
-			-- Right-hand DANGER & REWARD star ratings (matching Pixel Lineage!)
-			WindowKit.label(cardFrame, "DangerLbl", 368, 12, 112, 10, "DANGER", 7, Colors.Crimson, Enum.TextXAlignment.Right).ZIndex = 58
-			WindowKit.label(cardFrame, "DangerStars", 368, 22, 112, 12, starBar(c.danger), 10, Colors.Crimson, Enum.TextXAlignment.Right).ZIndex = 58
-			WindowKit.label(cardFrame, "RewardLbl", 368, 39, 112, 10, "REWARD", 7, Colors.Gold, Enum.TextXAlignment.Right).ZIndex = 58
-			WindowKit.label(cardFrame, "RewardStars", 368, 49, 112, 12, starBar(c.reward), 10, Colors.GoldHi, Enum.TextXAlignment.Right).ZIndex = 58
+			WindowKit.label(cardFrame, "DangerLbl", 368, 8, 112, 10, "DANGER", 7, Colors.Crimson, Enum.TextXAlignment.Right).ZIndex = 58
+			WindowKit.label(cardFrame, "DangerStars", 368, 18, 112, 12, starBar(c.danger), 10, Colors.Crimson, Enum.TextXAlignment.Right).ZIndex = 58
+			WindowKit.label(cardFrame, "RewardLbl", 368, 33, 112, 10, "REWARD", 7, Colors.Gold, Enum.TextXAlignment.Right).ZIndex = 58
+			WindowKit.label(cardFrame, "RewardStars", 368, 43, 112, 12, starBar(c.reward), 10, Colors.GoldHi, Enum.TextXAlignment.Right).ZIndex = 58
 
-			-- Hover highlight + immediate commit on click (no backing out!)
 			local btn = PixelUi.button(cardFrame, "Commit", 0, 0, cardW, cardH, "")
 			btn.ZIndex = 60
 			btn.MouseEnter:Connect(function()
@@ -631,18 +530,19 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 			end)
 			btn.Activated:Connect(function()
 				if not alive then return end
-				if c.kind == "Boss" or stepIdx >= totalSteps then
+				local serverPath = c.serverPath
+				if serverPath then
+					if serverPath == "SupplyCache" then
+						openSupplyPanel()
+					elseif options.onChooseFlagPath then
+						options.onChooseFlagPath(serverPath, nil)
+					end
+					return
+				end
+				if options.onBattle then
 					alive = false
 					root:Destroy()
 					options.onBattle(runYen, runBuff)
-				elseif c.kind == "Event" then
-					openEventPanel(c)
-				elseif c.kind == "Shop" then
-					openPeddlerPanel()
-				elseif c.kind == "Rare" then
-					openRarePanel(c)
-				else
-					startStepFight(c, openSkirmishPanel)
 				end
 			end)
 		end
@@ -651,6 +551,12 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 	renderStep()
 
 	return {
+		updateRun = function(nextRun: MapTypes.FlagRunView)
+			activeRun = nextRun
+			if alive then
+				renderStep()
+			end
+		end,
 		destroy = function()
 			if alive then
 				alive = false

@@ -57,14 +57,56 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 	scale.Scale = 0.5
 	scale.Parent = layer
 
-	-- Compact top-right stack below the small Server Age header (y = 34).
-	local container = PixelUi.frame(layer, "Cards", 640 - 154, 34, 148, 220)
+	-- Compact scrollable top-right stack below Server Age header (y = 34), capped at 4 visible cards.
+	local panelW = 132
+	local rowH = 22
+	local rowGap = 3
+	local maxVisibleRows = 4
+	local scrollH = maxVisibleRows * rowH + (maxVisibleRows - 1) * rowGap + 2
+
+	local header = PixelUi.frame(layer, "Header", 640 - panelW - 6, 34, panelW, 14, Color3.fromRGB(26, 18, 44))
+	header.ZIndex = 46
+	local headerStroke = Instance.new("UIStroke")
+	headerStroke.Color = Colors.Border
+	headerStroke.Thickness = 1
+	headerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	headerStroke.Parent = header
+	local headerTitle = MenuKit.label(header, "Title", 5, 0, panelW - 26, 14, "PLAYERS", MenuKit.TINY, Colors.GoldHi)
+	headerTitle.ZIndex = 47
+	local collapseBtn = PixelUi.button(header, "Collapse", panelW - 18, 1, 16, 12, "-")
+	collapseBtn.FontFace = PixelUi.FONT
+	collapseBtn.TextSize = 8
+	collapseBtn.TextColor3 = Colors.GoldHi
+	collapseBtn.BackgroundColor3 = Color3.fromRGB(46, 30, 74)
+	collapseBtn.BackgroundTransparency = 0
+	collapseBtn.ZIndex = 48
+
+	local container = Instance.new("ScrollingFrame")
+	container.Name = "Cards"
+	container.Position = UDim2.fromOffset(640 - panelW - 6, 50)
+	container.Size = UDim2.fromOffset(panelW, scrollH)
+	container.BackgroundTransparency = 1
+	container.BorderSizePixel = 0
+	container.ScrollBarThickness = 3
+	container.ScrollBarImageColor3 = Colors.Lavender
+	container.ScrollingDirection = Enum.ScrollingDirection.Y
+	container.CanvasSize = UDim2.new()
+	container.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	container.ClipsDescendants = true
 	container.ZIndex = 45
+	container.Parent = layer
 	local list = Instance.new("UIListLayout")
 	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 4)
+	list.Padding = UDim.new(0, rowGap)
 	list.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	list.Parent = container
+
+	local collapsed = false
+	collapseBtn.Activated:Connect(function()
+		collapsed = not collapsed
+		container.Visible = not collapsed
+		collapseBtn.Text = if collapsed then "+" else "-"
+	end)
 
 	local cards: { [Player]: Frame } = {}
 	local conns: { RBXScriptConnection } = {}
@@ -77,22 +119,21 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		local guildAttr = if isLocal then (player:GetAttribute(PlayerAttributes.Guild) or options.getLocalClan()) else player:GetAttribute(PlayerAttributes.Guild)
 		local guild = if type(guildAttr) == "string" and guildAttr ~= "" then string.upper(guildAttr) else nil
 
-		-- Dark ornate metallic bar (Holy War X profile card silhouette)
-		local card = PixelUi.frame(container, `Plr_{player.UserId}`, 0, 0, 148, 26, Color3.fromRGB(22, 16, 36))
+		-- Compact dark ornate metallic bar (~20% smaller, scrollable after 4 players)
+		local card = PixelUi.frame(container, `Plr_{player.UserId}`, 0, 0, panelW - 4, rowH, Color3.fromRGB(22, 16, 36))
 		card.LayoutOrder = order
 		card.ZIndex = 46
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = if isLocal then Colors.Gold else Colors.Border
-		stroke.Thickness = 1.5
+		stroke.Thickness = 1
 		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		stroke.Parent = card
 
-		-- Subtle gold left/right corner accents (Holy War X beveled trim)
-		PixelUi.frame(card, "TrimTop", 0, 0, 148, 1, Color3.fromRGB(168, 128, 62)).ZIndex = 47
-		PixelUi.frame(card, "TrimBot", 0, 25, 148, 1, Color3.fromRGB(84, 58, 118)).ZIndex = 47
+		PixelUi.frame(card, "TrimTop", 0, 0, panelW - 4, 1, Color3.fromRGB(168, 128, 62)).ZIndex = 47
+		PixelUi.frame(card, "TrimBot", 0, rowH - 1, panelW - 4, 1, Color3.fromRGB(84, 58, 118)).ZIndex = 47
 
 		-- Avatar box with LevelFrame border
-		local avatarBox = PixelUi.frame(card, "Avatar", 3, 2, 22, 22, Colors.Input)
+		local avatarBox = PixelUi.frame(card, "Avatar", 2, 2, 18, 18, Colors.Input)
 		avatarBox.ZIndex = 48
 		local avatarImg = Instance.new("ImageLabel")
 		avatarImg.Name = "Thumb"
@@ -110,34 +151,35 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		end)
 		LevelFrame.apply(avatarBox, lv, 50)
 
-		local dispName = string.upper(string.sub(player.DisplayName, 1, 13))
+		local dispName = string.upper(string.sub(player.DisplayName, 1, 11))
 		if guild then
-			local emblem = PixelUi.frame(card, "GuildEmblem", 28, 5, 14, 16, Color3.fromRGB(34, 24, 54))
+			local emblem = PixelUi.frame(card, "GuildEmblem", 23, 4, 12, 14, Color3.fromRGB(34, 24, 54))
 			emblem.ZIndex = 48
 			local emblemStroke = Instance.new("UIStroke")
 			emblemStroke.Color = Colors.Gold
 			emblemStroke.Thickness = 1
 			emblemStroke.Parent = emblem
-			local emblemTxt = MenuKit.label(emblem, "Icon", 0, 0, 14, 16, string.sub(guild, 1, 1), 8, Colors.GoldHi, Enum.TextXAlignment.Center)
+			local emblemTxt = MenuKit.label(emblem, "Icon", 0, 0, 12, 14, string.sub(guild, 1, 1), 7, Colors.GoldHi, Enum.TextXAlignment.Center)
 			emblemTxt.ZIndex = 49
 
-			local topLine = MenuKit.label(card, "Guild", 45, 2, 76, 10, guild, 7, Colors.Lavender)
+			local topLine = MenuKit.label(card, "Guild", 38, 1, 62, 9, guild, 7, Colors.Lavender)
 			topLine.ZIndex = 48
-			local nameLine = MenuKit.label(card, "Name", 45, 12, 76, 12, dispName, 8, if isLocal then Colors.GoldHi else Colors.Text)
+			local nameLine = MenuKit.label(card, "Name", 38, 10, 62, 11, dispName, 7, if isLocal then Colors.GoldHi else Colors.Text)
 			nameLine.ZIndex = 48
 		else
 			-- Solo / unaffiliated player: ONLY centered username along X & Y
-			local nameLine = MenuKit.label(card, "Name", 27, 0, 93, 26, dispName, 9, if isLocal then Colors.GoldHi else Colors.Text, Enum.TextXAlignment.Center)
+			local nameLine = MenuKit.label(card, "Name", 22, 0, 76, rowH, dispName, 8, if isLocal then Colors.GoldHi else Colors.Text, Enum.TextXAlignment.Center)
 			nameLine.TextYAlignment = Enum.TextYAlignment.Center
 			nameLine.ZIndex = 48
 		end
 
-		-- Level pill on right + Party invite button for other players
-		local lvTag = MenuKit.label(card, "Lv", 120, 2, 25, 10, `LV{lv}`, 7, Colors.Gold, Enum.TextXAlignment.Right)
+		-- Level pill on right (never truncates) + Party invite button for other players
+		local lvTag = MenuKit.label(card, "Lv", panelW - 34, 1, 28, 9, `LV{lv}`, 7, Colors.Gold, Enum.TextXAlignment.Right)
+		lvTag.TextTruncate = Enum.TextTruncate.None
 		lvTag.ZIndex = 48
 
 		if not isLocal then
-			local partyBtn = PixelUi.button(card, "Invite", 126, 13, 18, 10, "+P")
+			local partyBtn = PixelUi.button(card, "Invite", panelW - 24, 11, 17, 9, "+P")
 			partyBtn.FontFace = PixelUi.FONT
 			partyBtn.TextSize = 7
 			partyBtn.TextColor3 = Colors.GoldHi
@@ -152,7 +194,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 			end)
 		end
 
-		local inspectHit = PixelUi.button(card, "InspectHit", 0, 0, 122, 26, "")
+		local inspectHit = PixelUi.button(card, "InspectHit", 0, 0, panelW - 26, rowH, "")
 		inspectHit.ZIndex = 49
 		inspectHit.Activated:Connect(function()
 			if options.onInspect then
@@ -172,6 +214,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		end
 		table.clear(cards)
 		local listPlayers = Players:GetPlayers()
+		headerTitle.Text = `PLAYERS ({#listPlayers})`
 		table.sort(listPlayers, function(a, b)
 			if a == Players.LocalPlayer then return true end
 			if b == Players.LocalPlayer then return false end

@@ -324,6 +324,14 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 			}
 		end
 		if entry.beltItemId == nil then
+			local isObtainment = entry.entryId == "hamon-catalyst" or string.match(entry.entryId, "^stand%-%a+:[345]$") ~= nil
+			if isObtainment then
+				return {
+					label = "USE ITEM",
+					fields = if entry.quantity >= 1 then { kind = "UseObtainment", itemId = entry.entryId } else nil,
+					reason = if entry.quantity >= 1 then "Uses 1 to unlock a Stand or technique." else "None left.",
+				}
+			end
 			return { label = "NO BELT", fields = nil, reason = entry.beltLegality.disabledReason or "" }
 		end
 		for _, slot in inventory.belt do
@@ -619,6 +627,8 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	local eqHeader = WindowKit.label(eqBox, "Title", 6, 4, 160, 12, "EQUIPPED", MenuKit.TINY, Colors.GoldHi)
 	WindowKit.label(unBox, "Title", 6, 4, 164, 12, "UNEQUIPPED / AVAILABLE", MenuKit.TINY, Colors.Cyan)
 	local eqScroll, setEqHeight = WindowKit.scroller(eqBox, "EqScroll", 2, 18, 168, 144)
+	local slotsDivider = WindowKit.label(eqScroll, "SlotsDivider", 4, 0, 154, 12, "-- SKILL SLOTS --", MenuKit.TINY, Colors.Gold, Enum.TextXAlignment.Center)
+	slotsDivider.Visible = false
 	local unScroll, setUnHeight = WindowKit.scroller(unBox, "UnScroll", 2, 18, 172, 144)
 
 	local skillDetail = WindowKit.inset(skillsPage, "Detail", 184, 172, 352, 84, Colors.PanelDark, Colors.RowEdge)
@@ -687,8 +697,10 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	end)
 	local function renderSkills(current: Snapshot)
 		local loadout = current.loadout
-		local eqCount, unCount = 0, 0
+		local unCount = 0
 		if loadout and chosenSkill ~= "Defend" and not available(loadout, chosenSkill) then chosenSkill = "BasicStrike" end
+		local builtinIds: { CombatTypes.SandboxMoveId } = {}
+		local slotIds: { CombatTypes.SandboxMoveId } = {}
 		for _, move in MoveCatalog.Moves do
 			local unlocked = if loadout then (move.id == "Defend" or available(loadout, move.id))
 				else table.find(Encounter.Moves, move) ~= nil
@@ -698,11 +710,11 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 			rEq.button.frame.Visible = unlocked and isEq
 			rUn.button.frame.Visible = unlocked and not isEq
 			if unlocked and isEq then
-				-- WindowKit.button uses AnchorPoint (0.5, 0.5), so add half width & half height.
-				rEq.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, 4 + moveH / 2 + eqCount * 26)
-				eqCount += 1
-				rEq.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
-				rEq.button.setText("[E] " .. string.upper(move.label))
+				if move.id == "Defend" or MoveCatalog.isBasic(move.id) then
+					table.insert(builtinIds, move.id)
+				else
+					table.insert(slotIds, move.id)
+				end
 			elseif unlocked and not isEq then
 				rUn.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, 4 + moveH / 2 + unCount * 26)
 				unCount += 1
@@ -710,7 +722,31 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 				rUn.button.setText(string.upper(move.label))
 			end
 		end
-		setEqHeight(eqCount * 26 + 8)
+		local yCursor = 4
+		for _, id in builtinIds do
+			local move = MoveCatalog.ById[id]
+			local rEq = eqRows[id]
+			rEq.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, yCursor + moveH / 2)
+			rEq.button.setStyle(if id == chosenSkill then "Gold" else "Normal")
+			rEq.button.setText((if id == "Defend" then "[FIXED] " else "[BASIC] ") .. string.upper(move.label))
+			yCursor += 26
+		end
+		if #slotIds > 0 then
+			slotsDivider.Visible = true
+			slotsDivider.Position = UDim2.fromOffset(4, yCursor)
+			yCursor += 14
+			for _, id in slotIds do
+				local move = MoveCatalog.ById[id]
+				local rEq = eqRows[id]
+				rEq.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, yCursor + moveH / 2)
+				rEq.button.setStyle(if id == chosenSkill then "Gold" else "Normal")
+				rEq.button.setText("[E] " .. string.upper(move.label))
+				yCursor += 26
+			end
+		else
+			slotsDivider.Visible = false
+		end
+		setEqHeight(yCursor + 6)
 		setUnHeight(unCount * 26 + 8)
 		awaken.frame.Visible = loadout ~= nil and loadout.starterStandReady == true
 		awaken.setEnabled(not busy)
@@ -721,7 +757,7 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		skillCost.Text = if move.cost > 0 then `COST: {move.cost} STA` else "COST: FREE"
 		skillPower.Text = if move.multiplier > 0 then `PWR: {move.multiplier}x` else "PWR: -"
 		skillText.Text = move.description or text.detail
-		eqHeader.Text = if loadout then `EQUIPPED ({#loadout.equipped.slotMoveIds}/{loadout.slotLimit})` else "EQUIPPED"
+		eqHeader.Text = if loadout then `SKILL SLOTS ({#loadout.equipped.slotMoveIds}/{loadout.slotLimit})` else "SKILL SLOTS"
 		local always = move.id == "Defend"
 		local allowed = loadout ~= nil and available(loadout, move.id)
 		local active = loadout ~= nil and equipped(loadout, move.id)

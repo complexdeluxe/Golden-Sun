@@ -53,6 +53,7 @@ export type Store = {
 	refresh: (self: Store) -> (boolean, string?),
 	select: (self: Store, slot: Slot) -> (boolean, string?),
 	save: (self: Store, index: number, character: Character) -> (boolean, string?),
+	update: (self: Store, index: number, character: Character) -> (boolean, string?),
 	-- Stub for the Robux purchase. Returns false and a message until it exists.
 	unlock: (self: Store, index: number) -> (boolean, string?),
 	-- Empties a slot's character. Returns false when there was nothing to wipe.
@@ -122,6 +123,35 @@ function SlotStore.new(): Store
 			slot.characterId = reply.characterId
 		end
 		slot.character = table.clone(character)
+		return true, nil
+	end
+
+	function store.update(_self: Store, index: number, character: Character): (boolean, string?)
+		local slot = slots[index]
+		if not slot or slot.character == nil then
+			return false, "Choose an occupied slot to customize."
+		end
+		if slot.locked then
+			return false, "That slot is locked."
+		end
+		local merged = table.clone(character)
+		merged.level = slot.character.level
+		merged.primary = slot.character.primary
+		merged.race = slot.character.race
+		if serverBacked then
+			local reply = request({ kind = "Update", index = index, characterId = slot.characterId, identity = merged })
+			if reply and reply.ok then
+				slot.character = merged
+				return true, nil
+			end
+			-- If server Update isn't wired yet, keep local customization for this session while messaging clearly.
+			if reply and reply.message == "Unknown action." then
+				slot.character = merged
+				return true, "Updated for this session."
+			end
+			return false, if reply then reply.message else "Character save unavailable."
+		end
+		slot.character = merged
 		return true, nil
 	end
 
