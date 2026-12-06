@@ -7,8 +7,20 @@ local Assets = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local Combat = require(ReplicatedStorage.Shared.Contracts.CombatTypes)
 local PixelUi = require(script.Parent.PixelUi)
 
+export type PopupKind = "Damage" | "Crit" | "Perfect" | "Guarded" | "Dodge" | "Heal" | "Status"
+
 local EMERALD = Color3.fromHex("#31C976")
 local GLINT = Color3.fromHex("#B6FFBF")
+
+local POPUP_COLORS: { [PopupKind]: Color3 } = {
+	Damage = Color3.fromHex("#fff1e0"),
+	Crit = Color3.fromHex("#ffd640"),
+	Perfect = Color3.fromHex("#ffdf4d"),
+	Guarded = Color3.fromHex("#7ec8ff"),
+	Dodge = Color3.fromHex("#7fe08a"),
+	Heal = Color3.fromHex("#66f28a"),
+	Status = Color3.fromHex("#e08aff"),
+}
 
 local function impactBurst(parent: Frame, pos: Vector2, tint: Color3, ringSize: number)
 	if not parent.Parent then return end
@@ -31,8 +43,6 @@ local function impactBurst(parent: Frame, pos: Vector2, tint: Color3, ringSize: 
 	end)
 end
 
--- Kakyoin's projectile is AIR action 1510, sprite group 500 index 31.
--- Action 1506 is the separate Hierophant Green helper, not the projectile.
 local function emeraldSplash(parent: Frame, origin: Vector2, target: Vector2, hit: boolean, travelSeconds: number)
 	local reducedMotion = GuiService.ReducedMotionEnabled
 	local direction = if target.X >= origin.X then 1 else -1
@@ -145,20 +155,102 @@ local function play(key: Combat.BattleVfxKey, parent: Frame, origin: Vector2, ta
 	end
 end
 
--- Subtle pulsing Stand / Hamon pixel aura behind a fighter.
+-- Soft ground-level Stand aura ellipse at the fighter's feet (no vertical bars overlapping the body).
 local function mountAura(parent: Frame, color: Color3): Frame
-	local aura = PixelUi.frame(parent, "StandAura", 14, 18, 68, 72)
+	local aura = PixelUi.frame(parent, "StandAura", 22, 82, 52, 7)
 	aura.ZIndex = 0
-	local cols = { 4, 14, 50, 58 }
-	for i, x in cols do
-		local wisp = PixelUi.frame(aura, `Wisp{i}`, x, 8 + (i % 2) * 12, 3, 44 - (i % 2) * 10, color)
-		wisp.BackgroundTransparency = 0.45
-		wisp.ZIndex = 0
-	end
-	local baseGlow = PixelUi.frame(aura, "BaseGlow", 16, 62, 36, 6, color)
-	baseGlow.BackgroundTransparency = 0.4
+	local baseGlow = PixelUi.frame(aura, "BaseGlow", 4, 2, 44, 4, color)
+	baseGlow.BackgroundTransparency = 0.65
 	baseGlow.ZIndex = 0
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.5, 0)
+	corner.Parent = baseGlow
 	return aura
 end
 
-return table.freeze({ play = play, mountAura = mountAura })
+-- Chunky comic outlined popup in overlay-grid coordinates.
+local function floatingText(parent: Frame, pos: Vector2, text: string, kind: PopupKind, delaySeconds: number?)
+	local function spawn()
+		if not parent.Parent then return end
+		local col = POPUP_COLORS[kind] or PixelUi.Colors.Text
+		local big = kind == "Crit" or kind == "Perfect"
+		local w, h = 110, 22
+		local holder = PixelUi.frame(parent, "PopupText", math.round(pos.X - w / 2), math.round(pos.Y - h / 2), w, h)
+		holder.ZIndex = 12
+		local shadow = PixelUi.label(holder, "Shadow", 2, 2, w, h, text, PixelUi.Colors.Ink, Enum.TextXAlignment.Center)
+		shadow.TextSize = if big then 18 else 15
+		shadow.ZIndex = 12
+		local label = PixelUi.label(holder, "Label", 0, 0, w, h, text, col, Enum.TextXAlignment.Center)
+		label.TextSize = if big then 18 else 15
+		label.ZIndex = 13
+		local sc = Instance.new("UIScale")
+		sc.Scale = if big then 1.35 else 1.2
+		sc.Parent = holder
+		TweenService:Create(sc, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		local floatY = if GuiService.ReducedMotionEnabled then 0 else -18
+		TweenService:Create(holder, TweenInfo.new(0.65, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(math.round(pos.X - w / 2), math.round(pos.Y - h / 2 + floatY)),
+		}):Play()
+		task.delay(0.45, function()
+			if not holder.Parent then return end
+			TweenService:Create(label, TweenInfo.new(0.22), { TextTransparency = 1 }):Play()
+			TweenService:Create(shadow, TweenInfo.new(0.22), { TextTransparency = 1 }):Play()
+		end)
+		task.delay(0.70, function()
+			if holder.Parent then holder:Destroy() end
+		end)
+	end
+	if delaySeconds and delaySeconds > 0 then
+		task.delay(delaySeconds, spawn)
+	else
+		spawn()
+	end
+end
+
+local activeShakes: { [GuiObject]: { origin: UDim2, token: number } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function screenShake(target: GuiObject, intensityPx: number, duration: number)
+	if not target.Parent or GuiService.ReducedMotionEnabled or intensityPx <= 0 or duration <= 0 then
+		return
+	end
+	local state = activeShakes[target]
+	if not state then
+		state = { origin = target.Position, token = 0 }
+		activeShakes[target] = state
+	end
+	state.token += 1
+	local token = state.token
+	local origin = state.origin
+	task.spawn(function()
+		local elapsed = 0
+		local step = 0.03
+		while elapsed < duration do
+			if not target.Parent or state.token ~= token then return end
+			local decay = 1 - (elapsed / duration)
+			local dx = math.round((math.random() * 2 - 1) * intensityPx * decay)
+			local dy = math.round((math.random() * 2 - 1) * intensityPx * decay)
+			target.Position = origin + UDim2.fromOffset(dx, dy)
+			task.wait(step)
+			elapsed += step
+		end
+		if target.Parent and state.token == token then
+			target.Position = origin
+		end
+	end)
+end
+
+-- Crisp 3-5 frame hitstop pause helper for heavy/crit impacts.
+local function hitstop(frames: number)
+	if GuiService.ReducedMotionEnabled or frames <= 0 then
+		return
+	end
+	task.wait(math.clamp(frames, 1, 6) / 60)
+end
+
+return table.freeze({
+	play = play,
+	mountAura = mountAura,
+	floatingText = floatingText,
+	screenShake = screenShake,
+	hitstop = hitstop,
+})
