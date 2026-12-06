@@ -90,6 +90,8 @@ export type PartyView = {
 }
 
 export type CampaignSnapshot = {
+	flagRun: Map.FlagRunView?,
+	traffic: Map.TrafficOffer?,
 	-- Revision is monotonic within a server-assigned profile session.
 	sessionId: string,
 	revision: number,

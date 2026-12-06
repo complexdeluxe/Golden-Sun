@@ -4,6 +4,8 @@ local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
+local Attributes = require("@game/ReplicatedStorage/Shared/Contracts/PlayerAttributes")
+local Profile = require("@game/ReplicatedStorage/Shared/Core/CampaignProfile")
 local Slots = require("@game/ReplicatedStorage/Shared/Core/CharacterSlotStore")
 local Progress = require("@game/ReplicatedStorage/Shared/Core/TutorialProgress")
 local Session = require("@game/ReplicatedStorage/Shared/Core/TutorialSession")
@@ -12,10 +14,13 @@ local Save = require("@game/ReplicatedStorage/Shared/Contracts/SaveTypes")
 local Remote = require("@game/ReplicatedStorage/Shared/Contracts/RemoteContract")
 
 local function new(useStudioDataStore: boolean, useSlots: boolean)
+	local studio = RunService:IsStudio()
+	useSlots = Slots.enabled(studio, useSlots, game:GetService("ServerScriptService"):GetAttribute("DisableCharacterSlots") == true,
+		workspace:GetAttribute("PBA_SkipTitle") == true)
 	local memory: { [string]: { [string]: unknown } } = {}
-	local selected: { [number]: { player: Player, key: string, characterId: string, index: number } } = {}
+	local selected: { [number]: { player: Player, key: string, characterId: string, index: number, identity: { [string]: unknown }? } } = {}
 	local dataStore: GlobalDataStore? = nil
-	if not RunService:IsStudio() then
+	if not studio then
 		dataStore = DataStoreService:GetDataStore("PBA_TutorialProfiles_v1")
 	elseif useStudioDataStore then
 		dataStore = DataStoreService:GetDataStore("PBA_TutorialProfiles_Studio_v1")
@@ -79,9 +84,20 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 		if existing and existing.player == player then
 			return existing.characterId == characterId and existing.index == index
 		end
-		local key = slots.profileKey(player.UserId, index, characterId)
+		local key, _, identity = slots.resolve(player.UserId, index, characterId)
 		if not key or player.Parent ~= Players then return false end
-		selected[player.UserId] = { player = player, key = key, characterId = characterId, index = index }
+		local raw, available = loadKey(key)
+		if not available or player.Parent ~= Players then return false end
+		local profile = if type(raw) == "table" then Profile.decode((raw :: { [string]: unknown }).campaign) else nil
+		if not identity and type(raw) == "table" then
+			local cached = (raw :: { [string]: unknown }).characterIdentity
+			if type(cached) == "table" then identity = cached :: { [string]: unknown } end
+		end
+		local originalModel = if identity then identity.model else nil
+		local savedLook = if profile then profile.appearance else nil
+		player:SetAttribute(Attributes.AvatarModel, if savedLook and savedLook.model then savedLook.model elseif originalModel == "RobloxAvatar" then "RobloxAvatar" else "CustomR6")
+		player:SetAttribute(Attributes.Level, if profile then Profile.level(profile) else 1)
+		selected[player.UserId] = { player = player, key = key, characterId = characterId, index = index, identity = identity }
 		return true
 	end
 
@@ -101,7 +117,12 @@ local function new(useStudioDataStore: boolean, useSlots: boolean)
 	local function update(userId: number, transform: (unknown) -> { [string]: unknown }?): (unknown, boolean)
 		local key = activeKey(userId)
 		if not key then return nil, false end
-		return updateKey(key, transform)
+		local identity = if useSlots and selected[userId] then selected[userId].identity else nil
+		return updateKey(key, function(raw)
+			local nextRow = transform(raw)
+			if nextRow and identity and type(identity.firstName) == "string" then nextRow.characterIdentity = identity end
+			return nextRow
+		end)
 	end
 
 	local campaign: CampaignSession.Store = { load = load, update = update }

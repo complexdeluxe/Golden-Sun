@@ -22,6 +22,9 @@ local onboardingSteps = table.freeze({
 type Payload = { [string]: unknown }
 type Handler = (number, Payload) -> Remote.CampaignResponse | Remote.ActBattleResponse
 
+local PartyService = require("./PartyService")
+local Attributes = require("@game/ReplicatedStorage/Shared/Contracts/PlayerAttributes")
+
 local function errorResponse(code: Remote.CampaignErrorCode, message: string): Remote.CampaignResponse
 	return { ok = false, code = code, message = message }
 end
@@ -54,10 +57,25 @@ local function validAction(payload: Payload): boolean
 		return type(payload.stat) == "string" and type(amount) == "number" and amount >= 1 and amount <= 50 and amount % 1 == 0
 	end
 	if kind == "ResetStatPoints" then return true end
-	if kind == "StartNode" then
-		local nodeId = payload.nodeId
-		return Progression.nodeId(nodeId) and type(payload.playOptionId) == "string"
+	if kind == "StartNode" or kind == "PrepareFlagRun" then
+		local nodeId, option, lobby = payload.nodeId, payload.playOptionId, payload.lobbyId
+		return Progression.nodeId(nodeId) and type(option) == "string" and #option <= 80
+			and (kind == "StartNode" or lobby == nil or (type(lobby) == "string" and #lobby <= 64))
 	end
+	if kind == "ChooseFlagPath" then
+		local path, supply = payload.path, payload.supply
+		return type(payload.runId) == "string" and #payload.runId <= 64
+			and (path == "GruntFight" or path == "HarderFight" or path == "SupplyCache" or path == "RareEvent")
+			and (if path == "SupplyCache" then (supply == "Shop" or supply == "Heal" or supply == "Buff") else supply == nil)
+	end
+	if kind == "ContinueFlagRun" then
+		local node, option = payload.nodeId, payload.playOptionId
+		return type(payload.runId) == "string" and #payload.runId <= 64
+			and ((node == nil and option == nil) or (Progression.nodeId(node) and type(option) == "string" and #option <= 80))
+	end
+	if kind == "UseObtainment" then return type(payload.itemId) == "string" and #payload.itemId <= 64 end
+	if kind == "ClickTraffic" then return type(payload.offerId) == "string" and #payload.offerId <= 64 end
+	if kind == "ClaimWorldBoss" then return type(payload.bossId) == "string" and #payload.bossId <= 64 end
 	if kind == "PurchaseOffer" then return type(payload.offerId) == "string" and type(payload.quantity) == "number" end
 	if kind == "RecruitCompanion" then return type(payload.offerId) == "string" end
 	if kind == "ClaimBonusYen" then
@@ -75,11 +93,16 @@ local function validAction(payload: Payload): boolean
 	return false
 end
 
+local RELEASE_MODE = game:GetService("ServerScriptService"):GetAttribute("RELEASE_MODE") == true
+
 local function bind(store: Session.Store, bridge: Progression.Bridge)
 	local function now(): number return workspace:GetServerTimeNow() end
 	local rng = Random.new()
-	local session = Session.new(store, os.time, function() return HttpService:GenerateGUID(false) end, now,
-		function() return rng:NextNumber() end, bridge)
+	local function makeId(): string return HttpService:GenerateGUID(false) end
+	local function random(): number return rng:NextNumber() end
+	local boss = PartyService.newWorldBoss(makeId, 4200, random)
+	local party = PartyService.new(os.clock, makeId, function(userId) return Players:GetPlayerByUserId(userId) ~= nil end)
+	local session = Session.new(store, os.time, makeId, now, random, bridge, RELEASE_MODE, boss)
 	local inFlight: { [number]: boolean } = {}
 	local pendingClose: { [number]: boolean } = {}
 	local shuttingDown = false
@@ -134,7 +157,32 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	station.Name = routes.OpenHubStation.name
 	station.Parent = folder
 	local hubWorld = PublicHubWorld.new(station, session.isSafeHub, session.appearance)
+	local function syncPlayer(player: Player)
+		if player.Parent ~= Players then return end
+		local level = session.level(player.UserId)
+		if level then player:SetAttribute(Attributes.Level, level) end
+		hubWorld.sync(player)
+	end
 	HubMusicService.bind(folder)
+
+	local function distributeBossLoot()
+		if shuttingDown or boss.view(0).hp > 0 then return end
+		for _, player in Players:GetPlayers() do
+			local id = player.UserId
+			local status = boss.view(id)
+			if inFlight[id] or not status.rewardItemId then continue end
+			inFlight[id] = true
+			task.spawn(function()
+				local ok, result = pcall(session.claimWorldBoss, id, status.id)
+				finish(id)
+				if not ok then
+					warn("World Boss reward could not be granted", result)
+				elseif result.ok and player.Parent == Players then
+					updates:FireClient(player, result.snapshot)
+				end
+			end)
+		end
+	end
 
 	local timers: { [number]: { battleId: string, deadline: number } } = {}
 	local function scheduleCheck(player: Player)
@@ -159,12 +207,13 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 			if not ok then
 				warn("Act battle QTE timeout failed", result)
 			elseif result and result.ok and player.Parent == Players then
-				hubWorld.sync(player)
+				syncPlayer(player)
 				recordOnboarding(player, session.onboarding(userId))
 				actUpdates:FireClient(player, result.snapshot)
 				if result.campaignSnapshot then updates:FireClient(player, result.campaignSnapshot) end
 			end
 			scheduleCheck(player)
+			task.defer(distributeBossLoot)
 		end
 		task.delay(math.max(0, deadline - now()), expire)
 	end
@@ -186,8 +235,9 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 				warn("Campaign request failed", name, result)
 				return errorResponse("SaveUnavailable", "The campaign request could not be completed.")
 			end
-			hubWorld.sync(player)
+			syncPlayer(player)
 			if result.ok then recordOnboarding(player, session.onboarding(id)) end
+			task.defer(distributeBossLoot)
 			return result
 		end
 		fn.Parent = parent
@@ -205,6 +255,20 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 			return session.devAdmin(userId, payload.command, payload.value)
 		end
 		if not validAction(payload) then return errorResponse("InvalidRequest", "Invalid campaign action or session revision.") end
+		if payload.kind == "PrepareFlagRun" and payload.lobbyId ~= nil then
+			local nodeId, option = payload.nodeId :: string, payload.playOptionId :: string
+			local act = session.flagAct(userId, nodeId, option)
+			if not act or not party.canEnter(userId, payload.lobbyId :: string, act, nodeId, option) then
+				return errorResponse("IllegalAction", "Join a launched Flag lobby first.")
+			end
+		end
+		if payload.kind == "CommitAppearance" then
+			local look = table.clone(payload.appearance :: Payload)
+			local player = Players:GetPlayerByUserId(userId)
+			if look.model == nil and player then look.model = player:GetAttribute(Attributes.AvatarModel) end
+			payload = table.clone(payload)
+			payload.appearance = look
+		end
 		return session.submit(userId, (payload :: unknown) :: Remote.CampaignActionRequest)
 	end)
 
@@ -247,12 +311,82 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	actFolder.Parent = Shared
 	folder.Parent = Shared
 
-	local function joined(player: Player) recordOnboarding(player, 1) end
+	local partyRoutes = Remote.Party
+	local partyFolder = Instance.new("Folder")
+	partyFolder.Name = partyRoutes.FolderName
+	local partyChanged = Instance.new("RemoteEvent")
+	partyChanged.Name = partyRoutes.PartyChanged.name
+	partyChanged.Parent = partyFolder
+	local partyAction = Instance.new("RemoteFunction")
+	partyAction.Name = partyRoutes.SubmitPartyAction.name
+	local lastPartyAction: { [number]: number } = {}
+	local function notify(ids: { number })
+		for _, id in ids do
+			local player = Players:GetPlayerByUserId(id)
+			if player then partyChanged:FireClient(player, party.view(id)) end
+		end
+	end
+	partyAction.OnServerInvoke = function(player: Player, raw: unknown): Remote.PartyResponse
+		local id = player.UserId
+		local function response(problem: string?): Remote.PartyResponse
+			return { ok = problem == nil, message = problem, snapshot = party.view(id) }
+		end
+		if player.Parent ~= Players or type(raw) ~= "table" then return response("Invalid party request.") end
+		local action = raw :: Payload
+		local kind = action.kind
+		if kind == "Get" then return response(nil) end
+		local time, last = os.clock(), lastPartyAction[id]
+		if last and time - last < 0.15 then return response("Wait before your next party action.") end
+		lastPartyAction[id] = time
+		local previous = party.view(id)
+		local affected = previous.members
+		local problem: string?
+		if kind == "Host" and type(action.nodeId) == "string" and type(action.playOptionId) == "string" and #action.playOptionId <= 80 then
+			local act = session.flagAct(id, action.nodeId, action.playOptionId)
+			problem = if act then party.apply(id, { kind = "Host", act = act, nodeId = action.nodeId, playOptionId = action.playOptionId })
+				else "Open an available Flag on the campaign map."
+		elseif kind == "Invite" and type(action.targetId) == "number" and action.targetId > 0
+			and action.targetId < 2 ^ 53 and action.targetId % 1 == 0 then
+			problem = party.apply(id, { kind = "Invite", targetId = action.targetId })
+			if not problem then table.insert(affected, action.targetId) end
+		elseif (kind == "Accept" or kind == "Decline") and type(action.inviteId) == "string" and #action.inviteId <= 64 then
+			problem = party.apply(id, { kind = kind, inviteId = action.inviteId })
+		elseif kind == "Join" and type(action.lobbyId) == "string" and #action.lobbyId <= 64 then
+			problem = party.apply(id, { kind = "Join", lobbyId = action.lobbyId })
+		elseif kind == "Launch" or kind == "Leave" then
+			problem = party.apply(id, { kind = kind })
+		else
+			return response("Invalid party request.")
+		end
+		if not problem then
+			for _, member in party.view(id).members do
+				if not table.find(affected, member) then table.insert(affected, member) end
+			end
+			notify(affected)
+		end
+		return response(problem)
+	end
+	partyAction.Parent = partyFolder
+	local bossStatus = Instance.new("RemoteFunction")
+	bossStatus.Name = partyRoutes.GetWorldBoss.name
+	bossStatus.OnServerInvoke = function(player: Player) return boss.view(player.UserId) end
+	bossStatus.Parent = partyFolder
+	partyFolder.Parent = Shared
+
+	local function joined(player: Player)
+		if player:GetAttribute(Attributes.Level) == nil then player:SetAttribute(Attributes.Level, 1) end
+		player:SetAttribute(Attributes.Guild, nil)
+		recordOnboarding(player, 1)
+	end
 	Players.PlayerAdded:Connect(joined)
 	for _, player in Players:GetPlayers() do joined(player) end
 	Players.PlayerRemoving:Connect(function(player)
 		funnel[player] = nil
 		timers[player.UserId] = nil
+		lastPartyAction[player.UserId] = nil
+		local affected = party.view(player.UserId).members
+		party.disconnect(player.UserId)
+		notify(affected)
 		close(player.UserId)
 	end)
 	task.spawn(function()
@@ -297,7 +431,7 @@ local function bind(store: Session.Store, bridge: Progression.Bridge)
 	local function refreshDevProfile(player: Player, raw: unknown?)
 		local response = if raw ~= nil then session.syncRow(player.UserId, raw) else session.get(player.UserId)
 		if response.ok then
-			hubWorld.sync(player)
+			syncPlayer(player)
 			updates:FireClient(player, response.snapshot)
 		end
 	end

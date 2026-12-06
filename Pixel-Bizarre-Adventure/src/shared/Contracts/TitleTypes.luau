@@ -41,6 +41,8 @@ export type ServerEntry = {
 	isCurrent: boolean,
 }
 
+export type DirectoryHealth = "Healthy" | "Degraded" | "LocalOnly"
+
 export type ListServersResponse = {
 	ok: true,
 	servers: { ServerEntry },
@@ -48,6 +50,8 @@ export type ListServersResponse = {
 	privateCode: string?,
 	-- False in Studio, where teleports can't run.
 	canTeleport: boolean,
+	refreshedAt: number,
+	directoryHealth: DirectoryHealth,
 }
 
 export type JoinResponse = { ok: true, message: string? } | { ok: false, message: string }
@@ -102,6 +106,11 @@ function Title.sanitizeSettings(raw: unknown): Settings
 		musicVolume = volume(t.musicVolume, d.musicVolume),
 		sfxVolume = volume(t.sfxVolume, d.sfxVolume),
 	}
+end
+
+function Title.directoryHealth(studio: boolean, readOk: boolean, heartbeatOk: boolean?): DirectoryHealth
+	if studio then return "LocalOnly" end
+	return if readOk and heartbeatOk ~= false then "Healthy" else "Degraded"
 end
 
 return table.freeze(Title)
