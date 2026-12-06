@@ -282,8 +282,13 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		hubButton.setState(if busy then "Disabled" else "Normal")
 
 		continueTarget = if result.outcome == "Clear" then nextNode(result.nodeId) else nil
-		continueButton.outline.Visible = continueTarget ~= nil
-		if continueTarget then
+		local flagRun = current.flagRun
+		local canContinueFlag = result.outcome == "Clear" and flagRun ~= nil and flagRun.phase == "ChooseNext"
+		continueButton.outline.Visible = canContinueFlag or continueTarget ~= nil
+		if canContinueFlag then
+			continueButton.setText("NEXT FLAG STEP >")
+			continueButton.setState(if busy then "Disabled" else "Primary")
+		elseif continueTarget then
 			continueButton.setText(`CONTINUE > {continueTarget}`)
 			continueButton.setState(if busy then "Disabled" else "Primary")
 		end
@@ -335,14 +340,36 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			actions.submit({ kind = "Navigate", destination = "Hub" })
 		end
 	end)
-	-- Straight into the next node: open the map, then start it. A first clear
-	-- of the next node is ":first"; one already cleared is ":replay".
+	-- Continue into the next step of an active FlagRun, chain into the next Flag,
+	-- or advance to the next map node cleanly.
 	continueButton.button.Activated:Connect(function()
+		local current = snapshot
 		local target = continueTarget
-		if busy or not target then return end
+		if busy or not current then return end
 		stopCountdown()
+		local flagRun = current.flagRun
+		if flagRun and flagRun.phase == "ChooseNext" then
+			task.spawn(function()
+				if actions.submit({ kind = "ContinueFlagRun", runId = flagRun.id }) then
+					actions.submit({ kind = "Navigate", destination = "ActMap" })
+				end
+			end)
+			return
+		end
+		if not target then return end
 		task.spawn(function()
+			if flagRun and flagRun.phase == "Complete" and (flagRun.hp or 0) > 0 and string.sub(target, 1, 1) == "F" then
+				if actions.submit({ kind = "ContinueFlagRun", runId = flagRun.id, nodeId = target, playOptionId = target .. ":first" })
+					or actions.submit({ kind = "ContinueFlagRun", runId = flagRun.id, nodeId = target, playOptionId = target .. ":replay" }) then
+					actions.submit({ kind = "Navigate", destination = "ActMap" })
+					return
+				end
+			end
 			if not actions.submit({ kind = "Navigate", destination = "ActMap" }) then return end
+			if string.sub(target, 1, 1) == "F" then
+				if actions.submit({ kind = "PrepareFlagRun", nodeId = target, playOptionId = target .. ":first" }) then return end
+				if actions.submit({ kind = "PrepareFlagRun", nodeId = target, playOptionId = target .. ":replay" }) then return end
+			end
 			if actions.submit({ kind = "StartNode", nodeId = target, playOptionId = target .. ":first" }) then return end
 			if actions.submit({ kind = "StartNode", nodeId = target, playOptionId = target .. ":replay" }) then return end
 			actions.toast(`{target} isn't open yet. Pick a node on the map.`)

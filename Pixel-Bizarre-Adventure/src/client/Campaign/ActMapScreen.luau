@@ -30,6 +30,7 @@ local PartSelect = require(script.Parent.Windows.PartSelect)
 local DifficultyModal = require(script.Parent.Windows.DifficultyModal)
 local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
 local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
+local PartyHud = require(script.Parent.Windows.PartyHud)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
@@ -169,7 +170,26 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local pendingCastle: { nodeId: string, optionId: string }? = nil
 	local picker: PartSelect.Picker? = nil
 	local midCharPopup: { render: (Snapshot) -> (), setBusy: (boolean) -> (), destroy: () -> () }? = nil
+	local flagOverlay: PathChoiceOverlay.Handle? = nil
+	local dismissedFlagRunId: string? = nil
+	local flagDifficulty: PathChoiceOverlay.Difficulty = "Normal"
+	local flagTorment: number? = nil
 	local alive = true
+
+	local partyHud = PartyHud.mount(frame, {
+		toast = actions.toast,
+		onLaunchFlagLobby = function(lobby: PartyHud.Lobby)
+			if not busy then
+				dismissedFlagRunId = nil
+				actions.submit({
+					kind = "PrepareFlagRun",
+					nodeId = lobby.nodeId,
+					playOptionId = lobby.playOptionId,
+					lobbyId = lobby.id,
+				})
+			end
+		end,
+	})
 
 	local revealPart = PartSelect.takeReveal()
 	if revealPart then
@@ -452,9 +472,119 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		startButton.setStyle(if ready then "Primary" else "Muted")
 	end
 
+	local function formatCompact(value: number): string
+		local whole = math.floor(value)
+		if whole >= 1000000 then
+			return string.format("%.1fM", whole / 1000000)
+		elseif whole >= 10000 then
+			return string.format("%.1fK", whole / 1000)
+		end
+		return tostring(whole)
+	end
+
+	local function closeFlagOverlay()
+		local open = flagOverlay
+		flagOverlay = nil
+		if open then open.destroy() end
+	end
+
+	local function syncFlagOverlay(current: Snapshot, view: MapTypes.ActMapView)
+		local run = current.flagRun
+		if not run or (run.phase ~= "ChoosePath" and run.phase ~= "ChooseNext") then
+			if not run then dismissedFlagRunId = nil end
+			closeFlagOverlay()
+			return
+		end
+		if dismissedFlagRunId == run.id then
+			return
+		end
+		if flagOverlay then
+			flagOverlay.updateRun(run)
+			return
+		end
+		local node = nodeById(view, run.nodeId)
+		local nodeLabel = if node then node.label else run.nodeId
+		local foeName = ""
+		local pData = PartArt.data(view.part)
+		for _, entry in pData.nodes do
+			if entry.id == run.nodeId then foeName = entry.opponent break end
+		end
+		local partyNames: { string } = {}
+		if current.party then
+			for _, cid in current.party.members do
+				for _, card in current.party.roster do
+					if card.companionId == cid then
+						table.insert(partyNames, card.label)
+						break
+					end
+				end
+			end
+		end
+		flagOverlay = PathChoiceOverlay.open(layer, {
+			nodeId = run.nodeId,
+			nodeLabel = nodeLabel,
+			foeName = foeName,
+			part = view.part,
+			playerName = if actions.identity then actions.identity.name else nil,
+			playerLevel = current.character.level,
+			partyLabels = partyNames,
+			stageAsset = if node then WindowKit.asset(node.stageAssetKey) else nil,
+			difficulty = flagDifficulty,
+			runMode = if partyHud.activeLobbyId() then "Party" else "Solo",
+			torment = flagTorment,
+			flagRun = run,
+			onCharacter = function()
+				if midCharPopup then
+					midCharPopup.destroy()
+					midCharPopup = nil
+					return
+				end
+				local win = CharacterWindow.open(layer, {
+					actions = actions,
+					identity = actions.identity,
+					onClose = function() midCharPopup = nil end,
+				})
+				midCharPopup = win
+				local latest = snapshot
+				if latest then win.render(latest) end
+			end,
+			onChooseFlagPath = function(path: MapTypes.FlagPath, supply: MapTypes.SupplyChoice?)
+				actions.submit({
+					kind = "ChooseFlagPath",
+					runId = run.id,
+					path = path,
+					supply = supply,
+				})
+			end,
+			onContinueNext = function()
+				actions.submit({
+					kind = "ContinueFlagRun",
+					runId = run.id,
+				})
+			end,
+			onHostLobby = function()
+				local optId = if node and node.playOptions[1] then node.playOptions[1].id else (run.nodeId .. ":first")
+				task.spawn(function()
+					if partyHud.hostLobby(run.nodeId, optId) then
+						actions.toast("Party lobby opened! Launch from the Party strip.")
+					end
+				end)
+			end,
+			onClose = function()
+				dismissedFlagRunId = run.id
+				flagOverlay = nil
+				if midCharPopup then
+					midCharPopup.destroy()
+					midCharPopup = nil
+				end
+			end,
+		})
+	end
+
 	local function render(current: Snapshot)
 		local view = mapPayload()
 		if not view then
+			closeFlagOverlay()
 			return
 		end
 		if view.part ~= drawnPart then
@@ -473,9 +603,10 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			selectedNode = defaultNode(view)
 		end
 		renderInfo(view)
-		levelLabel.Text = `LV {current.character.level}   {current.character.yen} YEN`
+		levelLabel.Text = `LV {current.character.level}   {formatCompact(current.character.yen)} YEN`
 		partsButton.setEnabled(not busy)
 		hubButton.setEnabled(not busy)
+		syncFlagOverlay(current, view)
 	end
 
 	-- Plain parchment for Parts whose map art isn't uploaded yet: a few
@@ -521,23 +652,17 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 		end
 		if node.id ~= "Castle" then
-			-- Step 1: Difficulty & Possible Items Modal -> Step 2: Full-Screen 3/4-Step Pixel Lineage Expedition
+			-- Reopen an already-active FlagRun for this node instead of restarting it.
+			local currentSnap = snapshot
+			if currentSnap and currentSnap.flagRun and currentSnap.flagRun.nodeId == node.id and currentSnap.flagRun.phase ~= "Complete" then
+				dismissedFlagRunId = nil
+				render(currentSnap)
+				return
+			end
 			local foeName = ""
 			local pData = PartArt.data(view.part)
 			for _, entry in pData.nodes do
 				if entry.id == node.id then foeName = entry.opponent break end
-			end
-			local currentSnap = snapshot
-			local partyNames: { string } = {}
-			if currentSnap and currentSnap.party then
-				for _, cid in currentSnap.party.members do
-					for _, card in currentSnap.party.roster do
-						if card.companionId == cid then
-							table.insert(partyNames, card.label)
-							break
-						end
-					end
-				end
 			end
 			DifficultyModal.open(layer, {
 				nodeId = node.id :: string,
@@ -546,58 +671,25 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				foeName = foeName,
 				tormentUnlocked = if currentSnap then currentSnap.tormentUnlocked else nil,
 				onClose = function() end,
-				onPlay = function(pickedDiff, pickedMode, pickedTorment)
-					PathChoiceOverlay.open(layer, {
-						nodeId = node.id :: string,
-						nodeLabel = node.label,
-						foeName = foeName,
-						part = view.part,
-						playerName = if actions.identity then actions.identity.name else nil,
-						playerLevel = if currentSnap then currentSnap.character.level else 1,
-						partyLabels = partyNames,
-						stageAsset = WindowKit.asset(node.stageAssetKey),
-						difficulty = pickedDiff,
-						runMode = pickedMode,
-						torment = pickedTorment,
-						onCharacter = function()
-							if midCharPopup then
-								midCharPopup.destroy()
-								midCharPopup = nil
-								return
-							end
-							local win = CharacterWindow.open(layer, {
-								actions = actions,
-								identity = actions.identity,
-								onClose = function()
-									midCharPopup = nil
-								end,
-							})
-							midCharPopup = win
-							local latest = snapshot
-							if latest then win.render(latest) end
-						end,
-						onBattle = function(runBonusYen: number, runBuffNote: string?)
-							if runBonusYen > 0 then
-								actions.toast(`Expedition Loot: +{runBonusYen} Yen!`)
-								actions.submit({ kind = "ClaimBonusYen", source = "Expedition", amount = math.min(150, math.floor(runBonusYen)) })
-							end
-							if runBuffNote then
-								actions.toast(`Expedition Buff Active: {runBuffNote}`)
-							end
-							local diffSuffix = if pickedTorment and pickedTorment > 0
-								then `:torment{pickedTorment}`
-								elseif pickedDiff == "Extreme" then ":extreme"
-								elseif pickedDiff == "Hard" then ":hard"
-								else ""
-							actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
-						end,
-						onClose = function()
-							if midCharPopup then
-								midCharPopup.destroy()
-								midCharPopup = nil
-							end
-						end,
-					})
+				onPlay = function(pickedDiff, _pickedMode, pickedTorment)
+					flagDifficulty = pickedDiff
+					flagTorment = pickedTorment
+					local diffSuffix = if pickedTorment and pickedTorment > 0
+						then `:torment{pickedTorment}`
+						elseif pickedDiff == "Extreme" then ":extreme"
+						elseif pickedDiff == "Hard" then ":hard"
+						else ""
+					if string.sub(node.id, 1, 1) == "F" then
+						dismissedFlagRunId = nil
+						actions.submit({
+							kind = "PrepareFlagRun",
+							nodeId = node.id,
+							playOptionId = option.id .. diffSuffix,
+							lobbyId = partyHud.activeLobbyId(),
+						})
+					else
+						actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
+					end
 				end,
 			})
 			return
@@ -693,7 +785,9 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	function self.destroy(_self: Screen.Screen)
 		alive = false
 		clearTweens()
+		closeFlagOverlay()
 		closePicker()
+		partyHud.destroy()
 		if midCharPopup then
 			midCharPopup.destroy()
 			midCharPopup = nil

@@ -16,6 +16,7 @@ local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
+local MapTypes = require(ReplicatedStorage.Shared.Contracts.MapTypes)
 local Appearance = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local Art = require(ReplicatedStorage.Shared.Data.MoriohHubArt)
 local Layout = require(ReplicatedStorage.Shared.Data.PublicHubLayout)
@@ -76,6 +77,7 @@ type Sprite = Art.Sprite
 export type Scene = {
 	setVisible: (visible: boolean) -> (),
 	setWorldBoss: (active: boolean) -> (),
+	setTraffic: (offer: MapTypes.TrafficOffer?) -> (),
 	destroy: () -> (),
 }
 
@@ -104,7 +106,10 @@ local function new(
 	parent: GuiObject,
 	onStation: (HubTypes.PublicHubStation, string) -> (),
 	claimFirstDay: (() -> boolean)?,
-	callbacks: { onBonusYen: ((amount: number, label: string) -> ())?, onInspectPlayer: ((player: Player) -> ())? }?
+	callbacks: {
+		onClickTraffic: ((offerId: string, source: MapTypes.TrafficSource, cx: number, cy: number) -> boolean)?,
+		onInspectPlayer: ((player: Player) -> ())?,
+	}?
 ): Scene
 	local root = PixelUi.frame(parent, "MoriohHub", 0, 0, Art.Width, Art.Height)
 	root.ClipsDescendants = true
@@ -158,6 +163,11 @@ local function new(
 	local trainDestroyedPass = -1
 	local trainLastPass = -1
 	local trainSparkTimer = 0
+	local activeOffer: MapTypes.TrafficOffer? = nil
+	local offerTrainActive = false
+	local offerTrainStart = 0
+	local claimedOfferId: string? = nil
+	local lastTrafficClickAt = 0
 	local function drawCrackLayer(target: GuiObject, w: number, h: number, hitsDone: number)
 		local old = target:FindFirstChild("CrackLayer")
 		if old then old:Destroy() end
@@ -216,13 +226,16 @@ local function new(
 		end
 		if rewardLabel then
 			local popColor = if diamond then DIAMOND_ICE else Color3.fromRGB(255, 228, 92)
-			local pop = PixelUi.label(root, "GoldPop", math.round(cx - 54), math.round(cy - 14), 108, 14, rewardLabel, popColor, Enum.TextXAlignment.Center)
+			local pop = PixelUi.label(root, "GoldPop", math.round(cx), math.round(cy - 14), 0, 14, rewardLabel, popColor, Enum.TextXAlignment.Center)
+			pop.AnchorPoint = Vector2.new(0.5, 0.5)
+			pop.AutomaticSize = Enum.AutomaticSize.X
+			pop.TextTruncate = Enum.TextTruncate.None
 			pop.TextSize = 11
 			pop.TextStrokeColor3 = Color3.fromRGB(24, 14, 4)
 			pop.TextStrokeTransparency = 0
 			pop.ZIndex = NAME_Z + 15
 			local tw = TweenService:Create(pop, TweenInfo.new(1.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Position = UDim2.fromOffset(math.round(cx - 54), math.round(cy - 38)),
+				Position = UDim2.fromOffset(math.round(cx), math.round(cy - 38)),
 				TextTransparency = 1,
 				TextStrokeTransparency = 1,
 			})
@@ -249,27 +262,62 @@ local function new(
 	trainBtn.Size = UDim2.fromScale(1, 1)
 	trainBtn.ZIndex = 3
 	trainBtn.Parent = train
+	local function paintVehicle(target: ImageLabel, tier: "Normal" | "Gold" | "Diamond")
+		local tint = if tier == "Diamond" then DIAMOND_ICE elseif tier == "Gold" then Color3.fromRGB(255, 224, 72) else Color3.new(1, 1, 1)
+		target.ImageColor3 = tint
+		local darkCopy = target:FindFirstChild("Night")
+		if darkCopy and darkCopy:IsA("ImageLabel") then
+			darkCopy.ImageColor3 = tint
+		end
+	end
+	local function clearCrackLayer(target: GuiObject)
+		local old = target:FindFirstChild("CrackLayer")
+		if old then old:Destroy() end
+	end
+	local function applyTrainVisual(tier: "Normal" | "Gold" | "Diamond", clicksDone: number)
+		trainTier = tier
+		paintVehicle(train, tier)
+		if clicksDone > 0 then
+			drawCrackLayer(train, Art.Sprites.train.w, Art.Sprites.train.h, clicksDone)
+		else
+			clearCrackLayer(train)
+		end
+	end
 	trainBtn.Activated:Connect(function()
 		if not train.Visible then return end
-		local pass = math.floor(workspace:GetServerTimeNow() / TRAIN_EVERY)
-		trainDestroyedPass = pass
 		local cx = train.Position.X.Offset + train.Size.X.Offset // 2
 		local cy = train.Position.Y.Offset + train.Size.Y.Offset // 2
+		local offer = activeOffer
+		if offerTrainActive and offer and (offer.source == "DiamondTrain" or offer.source == "GoldenTrain") then
+			local nowClick = os.clock()
+			if nowClick - lastTrafficClickAt < 0.14 then return end
+			lastTrafficClickAt = nowClick
+			if callbacks and callbacks.onClickTraffic then
+				local ok = callbacks.onClickTraffic(offer.id, offer.source, cx, cy)
+				if not ok then return end
+			end
+			if offer.clicks + 1 < offer.requiredClicks then
+				playHubSfx(SFX_BOOM, 0.35)
+				applyTrainVisual("Diamond", offer.clicks + 1)
+				return
+			end
+			claimedOfferId = offer.id
+			offerTrainActive = false
+			train.Visible = false
+			railStrip.Visible = false
+			clearCrackLayer(train)
+			if offer.source == "DiamondTrain" then
+				spawnExplosion(cx, cy, true, "+180 YEN! DIAMOND TRAIN!", true)
+			else
+				spawnExplosion(cx, cy, true, "+100 YEN! GOLDEN TRAIN!", false)
+			end
+			return
+		end
+		local pass = math.floor(workspace:GetServerTimeNow() / TRAIN_EVERY)
+		trainDestroyedPass = pass
 		train.Visible = false
 		railStrip.Visible = false
-		if trainTier == "Diamond" then
-			spawnExplosion(cx, cy, true, "+200 YEN! DIAMOND TRAIN!", true)
-			if callbacks and callbacks.onBonusYen then
-				callbacks.onBonusYen(200, "Diamond Train")
-			end
-		elseif trainTier == "Gold" then
-			spawnExplosion(cx, cy, true, "+100 YEN! GOLDEN TRAIN!", false)
-			if callbacks and callbacks.onBonusYen then
-				callbacks.onBonusYen(100, "Golden Train")
-			end
-		else
-			spawnExplosion(cx, cy, false, "BOOM!", false)
-		end
+		spawnExplosion(cx, cy, false, "BOOM!", false)
 	end)
 
 	-- Hovering an open building tweens it bigger from its base, lifts it and
@@ -446,8 +494,11 @@ local function new(
 	local aura = piece("statue_aura", 2 * (10 + statue.y + statue.h) - 1)
 	aura.Visible = false
 
-	-- Client-side multi-direction cars with random speeds, exhaust, click-to-explode & Gold / 3-Click Diamond Cars
-	type Car = { label: ImageLabel, x: number, step: number, puffTimer: number, sparkTimer: number, tier: "Normal" | "Gold" | "Diamond", clicksLeft: number, alive: boolean }
+	-- Multi-direction ambient cars + server-driven Gold/Diamond offer cars
+	type Car = {
+		label: ImageLabel, x: number, step: number, puffTimer: number, sparkTimer: number,
+		tier: "Normal" | "Gold" | "Diamond", offerId: string?, clicksDone: number, requiredClicks: number, alive: boolean,
+	}
 	local cars: { Car } = {}
 	local nextCar = os.clock() + math.random(2, 6)
 	local function spawnExhaust(px: number, py: number, leftward: boolean)
@@ -465,30 +516,15 @@ local function new(
 		end)
 		tween:Play()
 	end
-	local function spawnCar()
-		if #cars >= 4 then return end
-		local roll = math.random()
-		local tier: "Normal" | "Gold" | "Diamond" = if roll < DIAMOND_CAR_CHANCE then "Diamond" elseif roll < GOLDEN_CAR_CHANCE then "Gold" else "Normal"
+	local function makeCar(tier: "Normal" | "Gold" | "Diamond", offer: MapTypes.TrafficOffer?): Car
 		local color = if tier == "Gold" then "yellow" elseif tier == "Diamond" then "blue" else Art.CarColors[math.random(1, #Art.CarColors)]
 		local leftward = math.random() < 0.5
 		local key = if leftward then `car_{color}_left` else `car_{color}`
 		local sprite = Art.Sprites[key]
 		local x = if leftward then Art.Width + 4 else -sprite.w - 4
-		local speed = math.random(CAR_SPEED_MIN, CAR_SPEED_MAX) * (if tier ~= "Normal" then 1.25 else 1)
+		local speed = math.random(CAR_SPEED_MIN, CAR_SPEED_MAX) * (if tier ~= "Normal" then 1.15 else 1)
 		local label = piece(key, 8, x, sprite.y + (if leftward then -4 else 2))
-		if tier == "Gold" then
-			label.ImageColor3 = Color3.fromRGB(255, 224, 72)
-			local nightCopy = label:FindFirstChild("Night")
-			if nightCopy and nightCopy:IsA("ImageLabel") then
-				nightCopy.ImageColor3 = Color3.fromRGB(255, 224, 72)
-			end
-		elseif tier == "Diamond" then
-			label.ImageColor3 = DIAMOND_ICE
-			local nightCopy = label:FindFirstChild("Night")
-			if nightCopy and nightCopy:IsA("ImageLabel") then
-				nightCopy.ImageColor3 = DIAMOND_ICE
-			end
-		end
+		paintVehicle(label, tier)
 		local car: Car = {
 			label = label,
 			x = x,
@@ -496,9 +532,14 @@ local function new(
 			puffTimer = 0,
 			sparkTimer = 0,
 			tier = tier,
-			clicksLeft = if tier == "Diamond" then 3 else 1,
+			offerId = if offer then offer.id else nil,
+			clicksDone = if offer then offer.clicks else 0,
+			requiredClicks = if offer then offer.requiredClicks else 1,
 			alive = true,
 		}
+		if car.clicksDone > 0 then
+			drawCrackLayer(label, sprite.w, sprite.h, car.clicksDone)
+		end
 		local hit = Instance.new("TextButton")
 		hit.Name = "CarClick"
 		hit.Text = ""
@@ -510,25 +551,27 @@ local function new(
 			if not car.alive then return end
 			local cx = car.x + label.Size.X.Offset // 2
 			local cy = label.Position.Y.Offset + label.Size.Y.Offset // 2
-			if car.tier == "Diamond" then
-				car.clicksLeft -= 1
-				if car.clicksLeft > 0 then
+			if car.offerId and offer then
+				local nowClick = os.clock()
+				if nowClick - lastTrafficClickAt < 0.14 then return end
+				lastTrafficClickAt = nowClick
+				if callbacks and callbacks.onClickTraffic then
+					local ok = callbacks.onClickTraffic(car.offerId, offer.source, cx, cy)
+					if not ok then return end
+				end
+				car.clicksDone += 1
+				if car.clicksDone < car.requiredClicks then
 					playHubSfx(SFX_BOOM, 0.35)
-					drawCrackLayer(label, sprite.w, sprite.h, 3 - car.clicksLeft)
+					drawCrackLayer(label, sprite.w, sprite.h, car.clicksDone)
 					return
 				end
+				claimedOfferId = car.offerId
 				car.alive = false
 				label:Destroy()
-				spawnExplosion(cx, cy, true, "+85 YEN! DIAMOND CAR!", true)
-				if callbacks and callbacks.onBonusYen then
-					callbacks.onBonusYen(85, "Diamond Car")
-				end
-			elseif car.tier == "Gold" then
-				car.alive = false
-				label:Destroy()
-				spawnExplosion(cx, cy, true, "+35 YEN! GOLDEN CAR!", false)
-				if callbacks and callbacks.onBonusYen then
-					callbacks.onBonusYen(35, "Golden Car")
+				if car.tier == "Diamond" then
+					spawnExplosion(cx, cy, true, "+70 YEN! DIAMOND CAR!", true)
+				else
+					spawnExplosion(cx, cy, true, "+35 YEN! GOLDEN CAR!", false)
 				end
 			else
 				car.alive = false
@@ -537,22 +580,140 @@ local function new(
 			end
 		end)
 		table.insert(cars, car)
+		return car
+	end
+	local function spawnCar()
+		if #cars >= 4 then return end
+		makeCar("Normal", nil)
+	end
+	local function findOfferCar(offerId: string): Car?
+		for _, car in cars do
+			if car.alive and car.offerId == offerId then return car end
+		end
+		return nil
+	end
+	local function syncTrafficOffer(offer: MapTypes.TrafficOffer?)
+		activeOffer = offer
+		local isTrain = offer ~= nil and (offer.source == "GoldenTrain" or offer.source == "DiamondTrain")
+		local isCar = offer ~= nil and (offer.source == "GoldenCar" or offer.source == "DiamondCar")
+		for index = #cars, 1, -1 do
+			local car = cars[index]
+			if car.offerId and (not offer or offer.id ~= car.offerId or claimedOfferId == car.offerId) then
+				car.alive = false
+				if car.label.Parent then car.label:Destroy() end
+				table.remove(cars, index)
+			end
+		end
+		if isCar and offer and claimedOfferId ~= offer.id then
+			local existing = findOfferCar(offer.id)
+			if existing then
+				if offer.clicks > existing.clicksDone then
+					existing.clicksDone = offer.clicks
+					drawCrackLayer(existing.label, existing.label.Size.X.Offset, existing.label.Size.Y.Offset, existing.clicksDone)
+				end
+			else
+				makeCar(if offer.source == "DiamondCar" then "Diamond" else "Gold", offer)
+			end
+		end
+		if isTrain and offer and claimedOfferId ~= offer.id then
+			if not offerTrainActive then
+				offerTrainActive = true
+				offerTrainStart = os.clock()
+			end
+			applyTrainVisual(if offer.source == "DiamondTrain" then "Diamond" else "Gold", offer.clicks)
+		else
+			offerTrainActive = false
+		end
 	end
 
 	-- Players ---------------------------------------------------------------
 	type Walker = {
 		holder: Frame, sprite: Frame?, x: number?, facingLeft: boolean, look: string?, stepDistance: number,
 		avatar: (HubAvatar.Avatar | PresetAvatar.View)?, preset: PresetAvatar.View?, rigLayer: Frame?, avatarReady: boolean,
+		nameTag: TextLabel, chatBubble: TextLabel?, chatToken: number,
 	}
 	local walkers: { [Player]: Walker } = {}
+	local function showChatBubble(walker: Walker, rawText: string)
+		local clean = string.sub(string.gsub(rawText, "%s+", " "), 1, 80)
+		if clean == "" then return end
+		walker.chatToken += 1
+		local token = walker.chatToken
+		if walker.chatBubble then
+			walker.chatBubble:Destroy()
+			walker.chatBubble = nil
+		end
+		local bubble = Instance.new("TextLabel")
+		bubble.Name = "ChatBubble"
+		bubble.AnchorPoint = Vector2.new(0.5, 1)
+		bubble.Position = UDim2.fromOffset(48, -6)
+		bubble.Size = UDim2.fromOffset(156, 0)
+		bubble.AutomaticSize = Enum.AutomaticSize.Y
+		bubble.BackgroundColor3 = Color3.fromRGB(22, 14, 38)
+		bubble.BackgroundTransparency = 0.08
+		bubble.BorderSizePixel = 0
+		bubble.FontFace = PixelUi.FONT
+		bubble.TextSize = 12
+		bubble.TextColor3 = Color3.new(1, 1, 1)
+		bubble.TextWrapped = true
+		bubble.TextTruncate = Enum.TextTruncate.None
+		bubble.Text = clean
+		bubble.ZIndex = 24
+		bubble.Parent = walker.holder
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 6)
+		pad.PaddingRight = UDim.new(0, 6)
+		pad.PaddingTop = UDim.new(0, 4)
+		pad.PaddingBottom = UDim.new(0, 4)
+		pad.Parent = bubble
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(196, 152, 255)
+		stroke.Thickness = 2
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = bubble
+		walker.chatBubble = bubble
+		task.delay(5.5, function()
+			if walker.chatToken == token and bubble.Parent then
+				bubble:Destroy()
+				if walker.chatBubble == bubble then
+					walker.chatBubble = nil
+				end
+			end
+		end)
+	end
+	local chatConn: RBXScriptConnection? = nil
+	pcall(function()
+		local tcs = game:GetService("TextChatService")
+		chatConn = tcs.MessageReceived:Connect(function(message: any)
+			local src = message.TextSource
+			if not src then return end
+			local plr = Players:GetPlayerByUserId(src.UserId)
+			local walker = if plr then walkers[plr] else nil
+			if walker and type(message.Text) == "string" then
+				showChatBubble(walker, message.Text)
+			end
+		end)
+	end)
 	local function walkerFor(player: Player): Walker
 		local found = walkers[player]
 		if found then return found end
 		local holder = PixelUi.frame(root, player.Name, 0, 0, 96, 96)
+		holder.ClipsDescendants = false
 		local size = Instance.new("UIScale")
 		size.Scale = PLAYER_SCALE
 		size.Parent = holder
-		local walker: Walker = { holder = holder, facingLeft = false, stepDistance = 0, avatarReady = false }
+		local nameTag = PixelUi.label(holder, "NameTag", 48, 8, 0, 14, string.upper(player.DisplayName),
+			if player == Players.LocalPlayer then Color3.fromRGB(255, 224, 96) else Color3.new(1, 1, 1), Enum.TextXAlignment.Center)
+		nameTag.AnchorPoint = Vector2.new(0.5, 1)
+		nameTag.AutomaticSize = Enum.AutomaticSize.X
+		nameTag.TextSize = 14
+		nameTag.TextTruncate = Enum.TextTruncate.None
+		nameTag.TextStrokeColor3 = Color3.fromRGB(14, 8, 24)
+		nameTag.TextStrokeTransparency = 0
+		nameTag.ZIndex = 20
+		local walker: Walker = {
+			holder = holder, facingLeft = false, stepDistance = 0, avatarReady = false,
+			nameTag = nameTag, chatToken = 0,
+		}
 		-- Players take click priority over NPCs/buildings/cars in the hub.
 		local clickPlr = Instance.new("TextButton")
 		clickPlr.Name = "InspectPlayer"
@@ -587,7 +748,8 @@ local function new(
 			if walker.sprite then walker.sprite:Destroy(); walker.sprite = nil end
 		end
 		if appearance then
-			local preset = PresetAvatar.mount(layer, appearance, ready, PresetAvatar.BattleFraming)
+			-- Use the same Hub DEFAULT_FRAMING as RobloxAvatar so player scales match uniformly.
+			local preset = PresetAvatar.mount(layer, appearance, ready)
 			walker.preset, walker.avatar = preset, preset
 		else
 			walker.avatar = HubAvatar.mount(layer, player, ready)
@@ -749,30 +911,32 @@ local function new(
 				table.remove(nightImages, index)
 			end
 		end
-		-- Client-side interactive train with pass SFX, track rattle VFX & Golden Train Easter egg
-		local pass = math.floor(now / TRAIN_EVERY)
-		local into = now % TRAIN_EVERY
+		-- Train pass: server offer train when active, otherwise steady ambient train without rattle shake.
 		local trainSprite = Art.Sprites.train
-		local activeTrain = into < TRAIN_TIME and pass ~= trainDestroyedPass
-		if activeTrain and pass ~= trainLastPass then
-			trainLastPass = pass
-			local troll = math.random()
-			trainTier = if troll < DIAMOND_TRAIN_CHANCE then "Diamond" elseif troll < GOLDEN_TRAIN_CHANCE then "Gold" else "Normal"
-			local tint = if trainTier == "Diamond" then DIAMOND_ICE elseif trainTier == "Gold" then Color3.fromRGB(255, 224, 72) else Color3.new(1, 1, 1)
-			train.ImageColor3 = tint
-			local darkTrain = train:FindFirstChild("Night")
-			if darkTrain and darkTrain:IsA("ImageLabel") then
-				darkTrain.ImageColor3 = tint
+		local activeTrain = false
+		local trainFraction = 0
+		if offerTrainActive and activeOffer then
+			activeTrain = true
+			trainFraction = ((os.clock() - offerTrainStart) % TRAIN_TIME) / TRAIN_TIME
+		else
+			local pass = math.floor(now / TRAIN_EVERY)
+			local into = now % TRAIN_EVERY
+			activeTrain = into < TRAIN_TIME and pass ~= trainDestroyedPass
+			if activeTrain then
+				trainFraction = into / TRAIN_TIME
+				if pass ~= trainLastPass then
+					trainLastPass = pass
+					applyTrainVisual("Normal", 0)
+					playHubSfx(SFX_TRAIN_PASS, 0.42)
+				end
 			end
-			playHubSfx(SFX_TRAIN_PASS, 0.42)
 		end
 		train.Visible = activeTrain
 		railStrip.Visible = activeTrain
 		if activeTrain then
-			local x = -trainSprite.w + (Art.Width + trainSprite.w) * (into / TRAIN_TIME)
-			local rattle = math.round(math.sin(now * 52) * 1)
-			train.Position = UDim2.fromOffset(math.round(x), trainSprite.y + rattle)
-			railStrip.Position = UDim2.fromOffset(0, trainSprite.y + trainSprite.h - 2 + rattle)
+			local x = -trainSprite.w + (Art.Width + trainSprite.w) * trainFraction
+			train.Position = UDim2.fromOffset(math.round(x), trainSprite.y)
+			railStrip.Position = UDim2.fromOffset(0, trainSprite.y + trainSprite.h - 2)
 			if trainTier ~= "Normal" then
 				trainSparkTimer += dt
 				if trainSparkTimer >= 0.08 then
@@ -809,8 +973,14 @@ local function new(
 				end
 			end
 			if car.x < -80 or car.x > Art.Width + 80 then
-				car.label:Destroy()
-				table.remove(cars, index)
+				if car.offerId and activeOffer and car.offerId == activeOffer.id and claimedOfferId ~= car.offerId then
+					-- Loop the unclaimed offer car back onto the road until it expires or gets claimed.
+					car.x = if car.step < 0 then Art.Width + 4 else -car.label.Size.X.Offset - 4
+					car.label.Position = UDim2.fromOffset(math.round(car.x), car.label.Position.Y.Offset)
+				else
+					car.label:Destroy()
+					table.remove(cars, index)
+				end
 			end
 		end
 		placePlayers(dt)
@@ -825,9 +995,11 @@ local function new(
 		setWorldBoss = function(active: boolean)
 			aura.Visible = active
 		end,
+		setTraffic = syncTrafficOffer,
 		destroy = function()
 			render:Disconnect()
 			leaving:Disconnect()
+			if chatConn then chatConn:Disconnect() end
 			closed = true
 			local sound = current
 			current = nil

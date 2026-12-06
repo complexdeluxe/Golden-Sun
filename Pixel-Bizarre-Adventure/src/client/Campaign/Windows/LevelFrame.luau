@@ -57,13 +57,23 @@ local function px(parent: Instance, name: string, x: number, y: number, w: numbe
 	return f
 end
 
--- Attaches or refreshes an ornate pixel-art level border overlay on `target`.
--- Keeps Lv 1-9 borderless (subtle 1px dark rim only).
-function LevelFrame.apply(target: GuiObject, level: number, zBase: number?): Frame
+-- Removes any existing LevelFrame overlay and border strokes from `target`.
+function LevelFrame.clear(target: GuiObject)
 	local old = target:FindFirstChild("PbaLevelFrame")
 	if old then
 		old:Destroy()
 	end
+	for _, child in target:GetChildren() do
+		if child:IsA("UIStroke") then
+			child:Destroy()
+		end
+	end
+end
+
+-- Attaches or refreshes an ornate pixel-art level border overlay on `target`.
+-- Keeps Lv 1-9 borderless (subtle 1px dark rim only).
+function LevelFrame.apply(target: GuiObject, level: number, zBase: number?): Frame
+	LevelFrame.clear(target)
 	local spec = LevelFrame.specFor(level)
 	local z = zBase or (target.ZIndex + 4)
 
@@ -78,18 +88,12 @@ function LevelFrame.apply(target: GuiObject, level: number, zBase: number?): Fra
 	-- Lv 1-9: clean borderless dark slot (per design: no ornate border at Lv 1).
 	if spec.tier == 0 then
 		local rim = Instance.new("UIStroke")
+		rim.Name = "LevelFrameStroke"
 		rim.Color = spec.main
 		rim.Thickness = 1
 		rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		rim.Parent = target
 		return overlay
-	end
-
-	-- Remove plain border stroke if present and replace with layered metallic rim.
-	for _, child in target:GetChildren() do
-		if child:IsA("UIStroke") then
-			child:Destroy()
-		end
 	end
 
 	local stroke = Instance.new("UIStroke")

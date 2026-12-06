@@ -232,14 +232,24 @@ function CampaignUi.topBar(parent: Instance): TopBar
 	local title = PixelUi.label(root, "Title", 4, 2, 150, 10, "", CampaignUi.Colors.Gold)
 	-- Party line, for example "+ SPEEDWAGON". The MOCK SERVER badge sits at 160..222.
 	local extra = PixelUi.label(root, "Extra", 4, 2, 150, 10, "", Colors.TextDim, Enum.TextXAlignment.Right)
-	local level = PixelUi.label(root, "Level", 226, 2, 36, 10, "", Colors.Active, Enum.TextXAlignment.Right)
-	local yen = PixelUi.label(root, "Yen", 264, 2, 52, 10, "", CampaignUi.Colors.Yen, Enum.TextXAlignment.Right)
+	local level = PixelUi.label(root, "Level", 218, 2, 36, 10, "", Colors.Active, Enum.TextXAlignment.Right)
+	local yen = PixelUi.label(root, "Yen", 256, 2, 60, 10, "", CampaignUi.Colors.Yen, Enum.TextXAlignment.Right)
+	yen.TextTruncate = Enum.TextTruncate.None
+	local function compactYen(value: number): string
+		local whole = math.floor(value)
+		if whole >= 1000000 then
+			return string.format("%.1fM", whole / 1000000)
+		elseif whole >= 10000 then
+			return string.format("%.1fK", whole / 1000)
+		end
+		return tostring(whole)
+	end
 	return {
 		root = root,
 		set = function(titleText: string, levelValue: number, yenValue: number, extraText: string?)
 			title.Text = titleText
 			level.Text = `LV {levelValue}`
-			yen.Text = `{yenValue} YEN`
+			yen.Text = `{compactYen(yenValue)} YEN`
 			extra.Text = extraText or ""
 		end,
 	}

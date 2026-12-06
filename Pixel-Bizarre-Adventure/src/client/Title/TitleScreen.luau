@@ -752,7 +752,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		highlight(selected)
 	end
 
-	local function openCreator(index: number)
+	local function openCreator(index: number, existing: SlotStore.Character?)
 		local old = page
 		if old then
 			old.destroy()
@@ -760,6 +760,16 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		pageKind = "Creator"
 		page = CharacterCreator.new(canvas, index, {
 			create = function(slotIndex: number, character: SlotStore.Character)
+				if existing then
+					local ok, message = slots:update(slotIndex, character)
+					if not ok then
+						toast(message or "Couldn't update that character.")
+						return
+					end
+					toast(message or "Character customized!")
+					openSlots()
+					return
+				end
 				local ok, message = slots:save(slotIndex, character)
 				if not ok then
 					toast(message or "Couldn't save that character.")
@@ -774,7 +784,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 				openSlots()
 			end,
 			toast = toast,
-		})
+		}, existing)
 	end
 
 	function openSlots()
@@ -792,7 +802,12 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 		setMenuVisible(false)
 		page = SlotSelect.new(canvas, slots, {
 			play = finish,
-			create = openCreator,
+			create = function(index: number)
+				openCreator(index, nil)
+			end,
+			customize = function(slot: SlotStore.Slot)
+				openCreator(slot.index, slot.character)
+			end,
 			back = openMenu,
 			toast = toast,
 		})

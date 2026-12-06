@@ -61,29 +61,32 @@ export type Page = {
 
 local CharacterCreator = {}
 
-function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callbacks): Page
+function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callbacks, existing: SlotStore.Character?): Page
 	local root = PixelUi.frame(canvas, "Creator", 0, 0, 640, 360)
 	root.ZIndex = 10
 	local connections: { RBXScriptConnection } = {}
 	local stops: { () -> () } = {}
 	local closed = false
 
-	local look = Looks.default()
-	local gender: SlotStore.Gender = "Male"
-	local age = DEFAULT_AGE
-	local origin: SlotStore.Origin = "Part3_Stand"
-	local modelMode: "CustomR6" | "RobloxAvatar" = "CustomR6"
+	local editing = existing ~= nil
+	local look = if existing then table.clone(existing.appearance) else Looks.default()
+	local gender: SlotStore.Gender = if existing then existing.gender else "Male"
+	local age = if existing then math.clamp(existing.age, SlotStore.MIN_AGE, SlotStore.MAX_AGE) else DEFAULT_AGE
+	local origin: SlotStore.Origin = (if existing and existing.origin then existing.origin else "Part3_Stand") :: SlotStore.Origin
+	local modelMode: "CustomR6" | "RobloxAvatar" = if existing and existing.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6"
 	local cachedRolls = slotRollsCache[slotIndex]
 	local isDev = isDevUser()
-	local bloodlineId: string? = if cachedRolls then cachedRolls.bloodlineId else nil
+	local bloodlineId: string? = if cachedRolls and cachedRolls.bloodlineId then cachedRolls.bloodlineId elseif existing and existing.bloodlineId ~= "" then existing.bloodlineId else nil
 	local rollsLeft = if cachedRolls then cachedRolls.rollsLeft else ROLLS
-	local typedName = ""
+	local typedName = if existing then existing.firstName else ""
 	local hintText = ""
 	local pose: "Idle" | "Walk" | "Guard" = "Idle"
 	local checking = false
 
 	MenuKit.veil(root, 0.55)
-	MenuKit.banner(root, `CHARACTER CREATION - SLOT {slotIndex}`, "IDENTITY, BLOODLINE ROLLS & APPEARANCE SETUP")
+	MenuKit.banner(root,
+		if editing then `CUSTOMIZE CHARACTER - SLOT {slotIndex}` else `CHARACTER CREATION - SLOT {slotIndex}`,
+		if editing then "REROLL BLOODLINE OR UPDATE YOUR APPEARANCE" else "IDENTITY, BLOODLINE ROLLS & APPEARANCE SETUP")
 
 	-- Left: identity and bloodline ---------------------------------------------------------
 	local left = MenuKit.panel(root, "Identity", 12, 46, 200, 302, "IDENTITY & BLOODLINE").frame
@@ -100,7 +103,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	nameBox.PlaceholderText = "TYPE A NAME..."
 	nameBox.PlaceholderColor3 = Colors.Disabled
 	nameBox.ClearTextOnFocus = false
-	nameBox.Text = ""
+	nameBox.Text = typedName
 	nameBox.TextXAlignment = Enum.TextXAlignment.Left
 	nameBox.ZIndex = 2
 	nameBox.Parent = nameFrame
@@ -365,7 +368,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		local _, nameError = currentName()
 		local ready = nameError == nil and line ~= nil and not checking
 		create.setStyle(if ready then "Primary" else "Muted")
-		create.setText(if checking then "CHECKING..." else "CREATE")
+		create.setText(if checking then "CHECKING..." elseif editing then "SAVE" else "CREATE")
 		hint.Text = string.upper(if hintText ~= "" then hintText elseif nameError and typedName ~= "" then nameError else "")
 		hint.TextColor3 = if hintText ~= "" or (nameError and typedName ~= "") then Colors.Crimson else Colors.Muted
 	end
@@ -533,9 +536,9 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 			gender = gender,
 			age = age,
 			bloodlineId = bloodlineId :: string,
-			race = "Human",
-			primary = nil,
-			level = 1,
+			race = if existing then existing.race else "Human",
+			primary = if existing then existing.primary else nil,
+			level = if existing then existing.level else 1,
 			appearance = table.clone(look),
 			origin = origin,
 			model = modelMode,

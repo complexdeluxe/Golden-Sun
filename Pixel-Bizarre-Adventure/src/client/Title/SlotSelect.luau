@@ -48,6 +48,8 @@ export type Callbacks = {
 	play: (slot: SlotStore.Slot) -> (),
 	-- An empty open slot was picked: open the Creator for it.
 	create: (index: number) -> (),
+	-- Customize an existing slot (reroll bloodline / edit appearance).
+	customize: ((slot: SlotStore.Slot) -> ())?,
 	back: () -> (),
 	toast: (message: string) -> (),
 }
@@ -119,6 +121,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		race: TextLabel,
 		primary: TextLabel,
 		press: TextButton,
+		customize: MenuKit.Button,
 		rarity: Bloodlines.Rarity?,
 		hovered: boolean,
 		tint: Frame,
@@ -173,6 +176,10 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		local primary = MenuKit.label(frame, "Primary", 6, 187, CARD_W - 12, 13, "", MenuKit.SMALL, Colors.Text, Enum.TextXAlignment.Center)
 		local press = PixelUi.button(frame, "Press", 0, 0, CARD_W, CARD_H, "")
 		press.ZIndex = 5
+		local customize = MenuKit.button(frame, "Customize", CARD_W - 76, 138, 64, 14, "CUSTOMIZE", "Gold", MenuKit.TINY)
+		customize.frame.ZIndex = 7
+		customize.button.ZIndex = 8
+		customize.frame.Visible = false
 		-- Shown over slots with a character while wiping.
 		local tint = PixelUi.frame(frame, "WipeTint", 0, 0, CARD_W, CARD_H, Colors.Danger)
 		tint.BackgroundTransparency = 0.6
@@ -194,6 +201,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 			race = race,
 			primary = primary,
 			press = press,
+			customize = customize,
 			rarity = nil,
 			hovered = false,
 			tint = tint,
@@ -315,7 +323,11 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 					card.question.Visible = not slot.locked
 					card.name.Text = if slot.locked then "LOCKED" else "??? ???"
 					card.sub.Text = if slot.locked then "UNLOCK WITH ROBUX" else "LEVEL 0 || AGE: 0"
-					LevelFrame.apply(card.portrait, 1, 5)
+					LevelFrame.clear(card.portrait)
+					local edgeRim = Instance.new("UIStroke")
+					edgeRim.Color = Colors.RowEdge
+					edgeRim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+					edgeRim.Parent = card.portrait
 					card.bloodlineName.Text = "NONE"
 					RarityFx.paintText(card.bloodlineName, nil, Colors.Text)
 					card.bloodlineRarity.Text = ""
@@ -327,6 +339,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		for i, card in cards do
 			local slot = slotAt(i)
 			card.tint.Visible = wiping and slot ~= nil and slot.character ~= nil
+			card.customize.frame.Visible = not wiping and callbacks.customize ~= nil and slot ~= nil and slot.character ~= nil
 			if card.hovered then
 				card.frame.BackgroundColor3 = if card.tint.Visible then Colors.Danger else Colors.Gold
 			end
@@ -375,6 +388,13 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 	end
 
 	for i, card in cards do
+		card.customize.button.Activated:Connect(function()
+			local slot = slotAt(i)
+			if wiping or not slot or not slot.character or not callbacks.customize then
+				return
+			end
+			callbacks.customize(slot)
+		end)
 		card.press.Activated:Connect(function()
 			local slot = slotAt(i)
 			if not slot then

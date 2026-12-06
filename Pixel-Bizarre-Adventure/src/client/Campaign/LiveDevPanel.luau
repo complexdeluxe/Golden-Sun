@@ -178,6 +178,28 @@ local function start(playerGui: Instance)
 			note(("Active Stand: %s\nActive Technique: %s"):format(if stand then stand.name else "None", technique or "None"))
 			heading("Race • " .. Catalog.Races[s.race].label)
 			for _, race in Catalog.RaceOrder do action(race, Catalog.Races[race].label, "race", race, s.race == race) end
+			heading("Bloodline / Clan")
+			action("ClanNone", "No Bloodline", "bloodline", "", not s.bloodlineId or s.bloodlineId == "")
+			for _, clan in {
+				{ id = "joestar", label = "Joestar" },
+				{ id = "brando", label = "Brando" },
+				{ id = "zeppeli", label = "Zeppeli" },
+				{ id = "kujo", label = "Kujo" },
+				{ id = "higashikata", label = "Higashikata" },
+				{ id = "giovanna", label = "Giovanna" },
+				{ id = "kishibe", label = "Kishibe" },
+				{ id = "bucciarati", label = "Bucciarati" },
+			} do
+				action("Clan_" .. clan.id, clan.label, "bloodline", clan.id, s.bloodlineId == clan.id)
+			end
+			heading("Guild / Gang")
+			for _, g in {
+				{ id = "", label = "Unaffiliated" },
+				{ id = "PASSIONE", label = "Passione" },
+				{ id = "SPEEDWAGON", label = "Speedwagon" },
+			} do
+				action("Guild_" .. (if g.id == "" then "None" else g.id), g.label, "guild", g.id, (s.guild or "") == g.id)
+			end
 			heading("Stand")
 			note("Pick a Stand to equip its combat kit & sprite immediately.")
 			action("ClearStand", "No Stand", "stand", "", not stand)
@@ -207,6 +229,7 @@ local function start(playerGui: Instance)
 			heading("Age"); number("age", "Age", "18–74", s.age)
 			heading("Castle recoveries"); number("recoveries", "Castle recoveries", "0–5", s.recoveries)
 			note("Changing Acts rebuilds this test life's story clears.")
+			action("UnlockHall", "Unlock Hall & Act Milestones", "unlockHall", true)
 			heading("Echoes"); number("echoes", "Echoes", "Echoes", s.echoes)
 			heading("Heirlooms")
 			for _, heirloom in Bloodline.Heirlooms do

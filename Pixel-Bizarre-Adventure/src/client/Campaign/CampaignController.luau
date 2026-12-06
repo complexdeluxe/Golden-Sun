@@ -325,6 +325,9 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 			Audio.music(if scene.encounter.nodeId == "Castle" then "Boss" else "Battle")
 		elseif scene.kind == "Tutorial" or scene.kind == "OriginSelect" then
 			Audio.music("Battle")
+		elseif scene.kind == "Hub" and not connection.isMock then
+			-- MoriohHubScene manages its own Day/Night Hub playlist.
+			Audio.stopMusic()
 		else
 			Audio.music("Hub")
 		end

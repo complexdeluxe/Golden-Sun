@@ -41,6 +41,9 @@ local PartSelect = require(script.Parent.Windows.PartSelect)
 local StationWindow = require(script.Parent.Windows.StationWindow)
 local LevelFrame = require(script.Parent.Windows.LevelFrame)
 local HolyWarPlayerList = require(script.Parent.Windows.HolyWarPlayerList)
+local PlayerInspectModal = require(script.Parent.Windows.PlayerInspectModal)
+local PartyHud = require(script.Parent.Windows.PartyHud)
+local MapTypes = require(ReplicatedStorage.Shared.Contracts.MapTypes)
 local SettingsScreen = require(script.Parent.Parent.Title.SettingsScreen)
 local PlayerAttributes = require(ReplicatedStorage.Shared.Contracts.PlayerAttributes)
 
@@ -111,9 +114,18 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	townScale.Scale = 0.5
 	townScale.Parent = townButtons
 	townButtons.ZIndex = 2
-	-- Pixel Lineage-scaled Top-Left Player Card (Avatar + LevelFrame + Name/Title/XP + compact Bag/Party pills)
-	local hudBar = MenuKit.panel(townButtons, "PlayerCard", 6, 5, 224, 34, nil, MenuKit.Colors.Border, Color3.fromRGB(20, 14, 34)).frame
-	local hudAvatarBox = WindowKit.frame(hudBar, "AvatarBox", 4, 3, 28, 28, MenuKit.Colors.Input)
+	-- Pixel Lineage-scaled Top-Left Player Card (Avatar + LevelFrame + Name/Title/XP; action bar lives at bottom center)
+	local function formatCompact(value: number): string
+		local whole = math.floor(value)
+		if whole >= 1000000 then
+			return string.format("%.1fM", whole / 1000000)
+		elseif whole >= 10000 then
+			return string.format("%.1fK", whole / 1000)
+		end
+		return tostring(whole)
+	end
+	local hudBar = MenuKit.panel(townButtons, "PlayerCard", 6, 5, 276, 36, nil, MenuKit.Colors.Border, Color3.fromRGB(20, 14, 34)).frame
+	local hudAvatarBox = WindowKit.frame(hudBar, "AvatarBox", 4, 4, 28, 28, MenuKit.Colors.Input)
 	hudAvatarBox.ZIndex = 3
 	local hudAvatarImg = Instance.new("ImageLabel")
 	hudAvatarImg.Name = "Thumb"
@@ -131,14 +143,20 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end)
 	LevelFrame.apply(hudAvatarBox, 1, 5)
 	local isDevUser = DevAuth.isAllowed(Players.LocalPlayer.UserId, RunService:IsStudio())
-	local hudName = WindowKit.label(hudBar, "Name", 38, 2, 128, 12, string.upper(Players.LocalPlayer.DisplayName), 9, MenuKit.Colors.GoldHi)
-	local hudTitle = WindowKit.label(hudBar, "Title", 38, 13, 128, 10, if isDevUser then "<DEVELOPER>" else "<STAND USER>", 7, Color3.fromRGB(196, 152, 255))
-	local hudXpOuter = WindowKit.frame(hudBar, "XpTrack", 38, 24, 180, 6, Color3.fromRGB(12, 8, 22))
+	local hudName = WindowKit.label(hudBar, "Name", 38, 2, 108, 12, string.upper(Players.LocalPlayer.DisplayName), 9, MenuKit.Colors.GoldHi)
+	local hudTitle = WindowKit.label(hudBar, "Title", 38, 13, 108, 10, if isDevUser then "<DEVELOPER>" else "<STAND USER>", 7, Color3.fromRGB(196, 152, 255))
+	local hudXpOuter = WindowKit.frame(hudBar, "XpTrack", 38, 25, 232, 6, Color3.fromRGB(12, 8, 22))
 	local hudXpFill = WindowKit.frame(hudXpOuter, "Fill", 0, 0, 40, 6, Color3.fromRGB(126, 86, 232))
-	local hudLvYen = WindowKit.label(hudBar, "LvYen", 142, 2, 76, 12, "LV 1  ·  0 Y", 8, MenuKit.Colors.Text, Enum.TextXAlignment.Right)
+	local hudLvYen = WindowKit.label(hudBar, "LvYen", 148, 2, 122, 12, "LV 1  ·  0 Y", 8, MenuKit.Colors.Text, Enum.TextXAlignment.Right)
+	hudLvYen.TextTruncate = Enum.TextTruncate.None
 
-	local townBag = WindowKit.button(townButtons, "Bag", 236, 8, 52, 24, "BAG", "Normal", 9)
-	local townParty = WindowKit.button(townButtons, "Party", 292, 8, 58, 24, "PARTY", "Normal", 9)
+	-- Bottom-center Town Action Dock so BAG, PARTY, CHARACTER & SET OUT are always obvious.
+	local dockBg = MenuKit.panel(townButtons, "BottomDock", (WindowKit.W - 388) // 2, WindowKit.H - 34, 388, 30, nil, MenuKit.Colors.Border, Color3.fromRGB(18, 12, 32)).frame
+	dockBg.ZIndex = 4
+	local townBag = WindowKit.button(dockBg, "Bag", 8, 4, 72, 22, "BAG", "Normal", 9)
+	local townParty = WindowKit.button(dockBg, "Party", 86, 4, 80, 22, "PARTY", "Normal", 9)
+	local townCharacter = WindowKit.button(dockBg, "Character", 172, 4, 98, 22, "CHARACTER", "Normal", 9)
+	local townSetOut = WindowKit.button(dockBg, "SetOut", 276, 4, 104, 22, "SET OUT >", "Primary", 9)
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
 	-- Compact Top-Right: Server Name + SERVER AGE + compact SETTINGS & MENU pills.
@@ -198,6 +216,26 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			townMenu.setText("MENU")
 		end
 	end)
+	local windowLayer = WindowKit.layer(root)
+	local inspectOverlay: PlayerInspectModal.Handle? = nil
+	local function closeInspect()
+		local open = inspectOverlay
+		inspectOverlay = nil
+		if open then open.destroy() end
+	end
+	local function openInspect(plr: Player)
+		closeInspect()
+		inspectOverlay = PlayerInspectModal.open(windowLayer, {
+			player = plr,
+			snapshot = snapshot,
+			identity = actions.identity :: any,
+			toast = actions.toast,
+			onClose = function()
+				inspectOverlay = nil
+			end,
+		})
+	end
+
 	-- Mount Holy War X custom player list (affiliation is strictly Gang/Guild, never clan/bloodline).
 	local currentLevelRef = 1
 	local playerList = HolyWarPlayerList.mount(townControls, {
@@ -207,15 +245,21 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			return if type(g) == "string" and g ~= "" then g else nil
 		end,
 		toast = actions.toast,
-		onInspect = function(plr: Player)
-			local isMe = plr == Players.LocalPlayer
-			local lv = if isMe then currentLevelRef else (plr:GetAttribute(PlayerAttributes.Level) :: number? or 1)
-			local g = plr:GetAttribute(PlayerAttributes.Guild)
-			local guildStr = if type(g) == "string" and g ~= "" then string.upper(g) else nil
-			actions.toast(if guildStr then `{string.upper(plr.DisplayName)} [{guildStr}]  ·  LV {lv}` else `{string.upper(plr.DisplayName)}  ·  LV {lv}`)
+		onInspect = openInspect,
+	})
+	local partyHud = PartyHud.mount(townControls, {
+		toast = actions.toast,
+		onLaunchFlagLobby = function(lobby: PartyHud.Lobby)
+			if not busy then
+				actions.submit({
+					kind = "PrepareFlagRun",
+					nodeId = lobby.nodeId,
+					playOptionId = lobby.playOptionId,
+					lobbyId = lobby.id,
+				})
+			end
 		end,
 	})
-	local windowLayer = WindowKit.layer(root)
 	local settingsOverlay: SettingsScreen.Page? = nil
 	townSettings.button.Activated:Connect(function()
 		if settingsOverlay then
@@ -842,12 +886,12 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		picker = nil
 		if open then open.destroy() end
 	end
-	local function openPopup(kind: "Bag" | "Party" | "Shop")
+	local function openPopup(kind: "Bag" | "Party" | "Shop", tab: CharacterWindow.Tab?)
 		if busy or overlay or openingStation or popup or picker then return end
 		local current = snapshot
 		if not current then return end
 		if kind == "Bag" then
-			popup = CharacterWindow.open(windowLayer, { actions = actions, identity = actions.identity, onClose = closePopup })
+			popup = CharacterWindow.open(windowLayer, { actions = actions, identity = actions.identity, tab = tab, onClose = closePopup })
 		elseif kind == "Shop" then
 			popup = BazaarWindow.open(windowLayer, { actions = actions, onClose = closePopup })
 		else
@@ -1081,8 +1125,10 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		showTown(false)
 		rerender()
 	end
-	townBag.button.Activated:Connect(function() openTab("Bag") end)
-	townParty.button.Activated:Connect(function() openTab("Party") end)
+	townBag.button.Activated:Connect(function() openPopup("Bag", "Bag") end)
+	townParty.button.Activated:Connect(function() openPopup("Party") end)
+	townCharacter.button.Activated:Connect(function() openPopup("Bag", "Stats") end)
+	townSetOut.button.Activated:Connect(venture)
 	backToTown.button.Activated:Connect(function()
 		if not busy and not overlay and not openingStation then showTown(true) end
 	end)
@@ -1104,26 +1150,20 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			then function(): boolean return firstDay:InvokeServer() == true end
 			else nil
 		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay, {
-			onBonusYen = function(amount: number, source: string)
-				actions.toast(`★ {source}! +{amount} YEN!`)
-				local currentSnap = snapshot
-				local offer = if currentSnap then currentSnap.traffic else nil
-				if offer then
-					actions.submit({ kind = "ClickTraffic", offerId = offer.id })
-				else
-					local isTrain = string.find(source, "Train", 1, true) ~= nil
-					actions.submit({
-						kind = "ClaimBonusYen",
-						source = if isTrain then "GoldenTrain" else "GoldenCar",
-						amount = amount,
-					})
+			onClickTraffic = function(offerId: string, source: MapTypes.TrafficSource, _cx: number, _cy: number): boolean
+				local beforeSnap = snapshot
+				local beforeYen = if beforeSnap then beforeSnap.character.yen else 0
+				local ok = actions.submit({ kind = "ClickTraffic", offerId = offerId })
+				if ok then
+					local afterSnap = snapshot
+					local delta = if afterSnap then math.max(0, afterSnap.character.yen - beforeYen) else 0
+					if delta > 0 then
+						actions.toast(`★ {source}! +{formatCompact(delta)} YEN!`)
+					end
 				end
+				return ok
 			end,
-			onInspectPlayer = function(plr: Player)
-				local isMe = plr == Players.LocalPlayer
-				local lv = if isMe then currentLevelRef else (plr:GetAttribute(PlayerAttributes.Level) :: number? or 1)
-				actions.toast(`INSPECT: {string.upper(plr.DisplayName)}  ·  LV {lv}`)
-			end,
+			onInspectPlayer = openInspect,
 		})
 	end
 
@@ -1136,11 +1176,14 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local character = current.character
 		currentLevelRef = character.level
 		hudName.Text = string.upper(if actions.identity and actions.identity.name then actions.identity.name else Players.LocalPlayer.DisplayName)
-		hudLvYen.Text = `LV {character.level}  ·  {character.yen} Y`
+		hudLvYen.Text = `LV {character.level}  ·  {formatCompact(character.yen)} Y`
 		local xpFrac = if character.level >= 100 then 1 else ((character.level % 10) / 10)
-		hudXpFill.Size = UDim2.fromOffset(math.max(12, math.round(180 * math.max(0.15, xpFrac))), 6)
+		hudXpFill.Size = UDim2.fromOffset(math.max(12, math.round(232 * math.max(0.15, xpFrac))), 6)
 		LevelFrame.apply(hudAvatarBox, character.level, 5)
 		playerList.refresh()
+		if townScene then
+			townScene.setTraffic(current.traffic)
+		end
 		local extra = if current.companion.state == "Recruited" then `+ {string.upper(current.companion.label)}` else nil
 		topBar.set("PUBLIC HUB", character.level, character.yen, extra)
 		preview.set(character.appearance, nil, character.appearanceSprites)
@@ -1163,6 +1206,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		local offered = current.companion.state == "Offered"
 		townParty.setText(if offered then "PARTY!" else "PARTY")
 		townParty.setStyle(if offered then "Gold" else "Normal")
+		townSetOut.setEnabled(scene.hub.setOutLegality.canUse and not busy)
 		local open = popup
 		if open then open.render(current) end
 		local carousel = picker
@@ -1186,7 +1230,9 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			settingsOverlay.destroy()
 			settingsOverlay = nil
 		end
+		closeInspect()
 		playerList.destroy()
+		partyHud.destroy()
 		if townScene then townScene.destroy() end
 		if town then town.close() end
 		local open = overlay
