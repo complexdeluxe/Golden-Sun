@@ -169,3 +169,21 @@ check("victory and origin save once, retry safely and survive session reload", f
 	assert(reopened.ok == true and reopened.snapshot.outcome == "Victory" and reopened.profile.origin == "Part3_Stand")
 	assert(Progress.decode({ version = 99, tutorialCompleted = false }) == nil)
 end)
+
+check("rejoining after tutorial win before origin choice recovers without wipe", function()
+	local controller, saved = sandbox()
+	local opened = controller.start(202)
+	assert(opened.ok == true)
+	local current = opened.snapshot
+	for _, move in ({ "HeavyStrike", "QuickStrike", "QuickStrike", "HeavyStrike" } :: { Combat.MoveId }) do
+		local result = controller.submit(202, { battleId = current.battleId, expectedRevision = current.revision, moveId = move, targetId = "dario" })
+		assert(result.ok == true)
+		current = result.snapshot
+	end
+	assert(saved.profiles[202] and saved.profiles[202].tutorialCompleted == true and saved.profiles[202].origin == nil)
+	-- Simulate leaving before origin save and rejoining on another server where start() was not called first.
+	controller.remove(202)
+	local chosen = controller.choose(202, { origin = "Part1_Hamon" })
+	assert(chosen.ok == true and chosen.profile.origin == "Part1_Hamon")
+	assert(saved.profiles[202].origin == "Part1_Hamon")
+end)

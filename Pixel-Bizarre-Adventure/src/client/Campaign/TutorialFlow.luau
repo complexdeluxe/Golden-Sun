@@ -263,24 +263,22 @@ end
 -- look and the Creator's Origin.
 function TutorialFlow.run(battleGui: ScreenGui, mode: "Tutorial" | "OriginSelect", story: Story): Origin?
 	local connection = TutorialConnection.connect()
-	if mode == "Tutorial" then
-		local profile: SaveTypes.Profile? = nil
-		for attempt = 1, START_ATTEMPTS do
-			local response = connection.startTutorial()
-			if response.ok == true then
-				profile = response.profile
-				break
-			end
-			if attempt < START_ATTEMPTS then
-				task.wait(START_RETRY_SECONDS)
-			end
+	local profile: SaveTypes.Profile? = nil
+	for attempt = 1, START_ATTEMPTS do
+		local response = connection.startTutorial()
+		if response.ok == true then
+			profile = response.profile
+			break
 		end
-		if profile and profile.tutorialCompleted and profile.origin ~= nil then
-			return profile.origin
+		if attempt < START_ATTEMPTS then
+			task.wait(START_RETRY_SECONDS)
 		end
-		if not profile or not profile.tutorialCompleted then
-			return runStory(battleGui, connection, story)
-		end
+	end
+	if profile and profile.tutorialCompleted and profile.origin ~= nil then
+		return profile.origin
+	end
+	if mode == "Tutorial" and (not profile or not profile.tutorialCompleted) then
+		return runStory(battleGui, connection, story)
 	end
 	-- Between the clear and the Origin (or the tutorial was already won).
 	battleGui.Enabled = true

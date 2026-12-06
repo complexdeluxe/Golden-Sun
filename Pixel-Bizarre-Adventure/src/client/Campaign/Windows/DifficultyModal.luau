@@ -37,6 +37,9 @@ export type Options = {
 	foeName: string,
 	-- Highest Torment level the player has unlocked (shared across maps). Nil or 0: locked.
 	tormentUnlocked: number?,
+	-- Live multiplayer party context (shown only on Flags).
+	partyMembers: number?,
+	isPartyHost: boolean?,
 	-- torment is set when the player starts a Torment run (Flags only).
 	onPlay: (difficulty: Difficulty, mode: "Solo" | "Party", torment: number?) -> (),
 	onClose: () -> (),
@@ -214,23 +217,48 @@ function DifficultyModal.open(layer: Frame, options: Options): Handle
 	closeBtn.frame.ZIndex = 60
 	closeBtn.button.Activated:Connect(close)
 
-	-- Solo / Party (up to 3) toggle strip at top
-	local runMode: "Solo" | "Party" = "Solo"
+	-- Solo / Party toggle strip at top (Flags only; Dungeons are solo)
+	local isFlag = string.sub(options.nodeId, 1, 1) == "F"
+	local partyCount = options.partyMembers or 1
+	local inParty = partyCount >= 2
+	local canHostParty = isFlag and inParty and options.isPartyHost == true
+	local runMode: "Solo" | "Party" = if canHostParty then "Party" else "Solo"
 	WindowKit.label(panel, "ModeLbl", 14, 28, 120, 14, "RUN MODE:", MenuKit.SMALL, Colors.Muted).ZIndex = 58
 	local soloBtn = WindowKit.button(panel, "Solo", 92, 26, 78, 18, "SOLO RUN", "Gold", MenuKit.TINY)
-	local partyBtn = WindowKit.button(panel, "Party", 176, 26, 108, 18, "PARTY (UP TO 3)", "Normal", MenuKit.TINY)
+	local partyText = if inParty then `PARTY ({partyCount}/4)` else "PARTY (+P FIRST)"
+	local partyBtn = WindowKit.button(panel, "Party", 176, 26, 114, 18, partyText, "Normal", MenuKit.TINY)
 	soloBtn.frame.ZIndex = 58
 	partyBtn.frame.ZIndex = 58
+	partyBtn.frame.Visible = isFlag
 	local isDungeon = string.sub(options.nodeId, 1, 1) == "D"
 	local stepCount = if isDungeon then 4 else 3
-	WindowKit.label(panel, "StepHint", 292, 28, 174, 14, `{stepCount} EXPEDITION STEPS`, MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Right).ZIndex = 58
+	local stepHint = WindowKit.label(panel, "StepHint", 296, 28, 170, 14, `{stepCount} EXPEDITION STEPS`, MenuKit.TINY, Colors.GoldHi, Enum.TextXAlignment.Right)
+	stepHint.ZIndex = 58
 
 	local function refreshMode()
 		soloBtn.setStyle(if runMode == "Solo" then "Gold" else "Normal")
 		partyBtn.setStyle(if runMode == "Party" then "Gold" else "Normal")
 	end
-	soloBtn.button.Activated:Connect(function() runMode = "Solo"; refreshMode() end)
-	partyBtn.button.Activated:Connect(function() runMode = "Party"; refreshMode() end)
+	refreshMode()
+	soloBtn.button.Activated:Connect(function()
+		runMode = "Solo"
+		stepHint.Text = `{stepCount} EXPEDITION STEPS`
+		stepHint.TextColor3 = Colors.GoldHi
+		refreshMode()
+	end)
+	partyBtn.button.Activated:Connect(function()
+		if not canHostParty then
+			runMode = "Solo"
+			stepHint.Text = if not inParty then "INVITE +P IN PLAYERS LIST" else "ONLY PARTY HOST CAN HOST"
+			stepHint.TextColor3 = Colors.Crimson
+			refreshMode()
+			return
+		end
+		runMode = "Party"
+		stepHint.Text = "HOST OPENS LOBBY FOR MEMBERS"
+		stepHint.TextColor3 = Colors.Emerald
+		refreshMode()
+	end)
 
 	local function start(diff: Difficulty, torment: number?)
 		if not alive then return end
@@ -243,7 +271,6 @@ function DifficultyModal.open(layer: Frame, options: Options): Handle
 		diff: Difficulty, title: string, accent: Color3, lines: { string }, style: MenuKit.ButtonStyle,
 		torment: boolean?,
 	}
-	local isFlag = string.sub(options.nodeId, 1, 1) == "F"
 	local cols: { Column }
 	if isFlag then
 		-- Easy / Medium are gone on Flags: the old Hard is the Normal baseline.

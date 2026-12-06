@@ -90,7 +90,11 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 	battleGui.Parent = playerGui
 
 	local screens = PixelUi.frame(root, "Screens", 0, 0, 320, 180)
-	local loading = PixelUi.label(root, "Loading", 0, 84, 320, 10, "LOADING...", Colors.TextDim, Enum.TextXAlignment.Center)
+	local loading = PixelUi.label(root, "Loading", 8, 76, 304, 16, "LOADING...", Colors.TextDim, Enum.TextXAlignment.Center)
+	loading.TextWrapped = true
+	local retryButton = CampaignUi.button(root, "RetryLoad", 118, 98, 84, 16, "RETRY")
+	retryButton.outline.ZIndex = 12
+	retryButton.outline.Visible = false
 
 	-- Server-wide Rare Drop Top Ticker.
 	local TweenService = game:GetService("TweenService")
@@ -194,18 +198,43 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 		end
 	end
 
+	local refreshingSnapshot = false
 	local function refresh()
+		if refreshingSnapshot then
+			return
+		end
+		refreshingSnapshot = true
+		retryButton.outline.Visible = false
 		for attempt = 1, START_ATTEMPTS do
 			local response = connection.getSnapshot()
 			apply(response)
 			if response.ok == true then
+				retryButton.outline.Visible = false
+				refreshingSnapshot = false
 				return
+			end
+			local rejected = response :: any
+			if snapshot == nil and type(rejected.message) == "string" and rejected.message ~= "" then
+				loading.Text = rejected.message
 			end
 			if attempt < START_ATTEMPTS then
 				task.wait(START_RETRY_SECONDS)
 			end
 		end
+		refreshingSnapshot = false
+		if snapshot == nil then
+			retryButton.outline.Visible = true
+			task.delay(3, function()
+				if snapshot == nil then
+					refresh()
+				end
+			end)
+		end
 	end
+	retryButton.button.Activated:Connect(function()
+		loading.Text = "RECONNECTING..."
+		task.spawn(refresh)
+	end)
 
 	local function setBusy(value: boolean)
 		busy = value
@@ -334,16 +363,21 @@ function CampaignController.run(playerGui: Instance, options: Options?)
 	end
 
 	function show(current: Snapshot)
+		retryButton.outline.Visible = false
 		local kind = current.scene.kind :: SceneKind
 		local look = pendingAppearance
 		if kind == "Creator" and look then
 			pendingAppearance = nil
 			loading.Visible = true
 			task.defer(function()
-				actions.submit({
+				local ok = actions.submit({
 					kind = "CommitAppearance",
 					appearance = { skinToneId = look.skinToneId, hairStyleId = look.hairStyleId, hairColorHex = look.hairColorHex },
 				})
+				if not ok then
+					pendingAppearance = look
+					task.delay(2, refresh)
+				end
 			end)
 			return
 		end

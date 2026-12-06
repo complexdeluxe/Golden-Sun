@@ -43,9 +43,9 @@ local function start(playerGui: Instance)
 
 	local panel = Instance.new("Frame")
 	panel.Name = "Workbench"
-	panel.AnchorPoint = Vector2.new(0, 0)
-	panel.Position = UDim2.fromOffset(8, 54)
-	panel.Size = UDim2.new(0.46, -8, 0.78, 0)
+	panel.AnchorPoint = Vector2.new(0, 0.5)
+	panel.Position = UDim2.new(0, 6, 0.54, 0)
+	panel.Size = UDim2.new(0.42, -8, 0.68, 0)
 	panel.BackgroundColor3 = INK
 	panel.Visible = false
 	panel.Parent = gui
@@ -58,9 +58,9 @@ local function start(playerGui: Instance)
 	edge.Thickness = 1
 	edge.Parent = panel
 
-	local toggle = line(gui, "TextButton", "Toggle", "Test tools", 30)
-	toggle.Size = UDim2.fromOffset(92, 30)
-	toggle.Position = UDim2.fromOffset(8, 54)
+	local toggle = line(gui, "TextButton", "Toggle", "Test tools", 26)
+	toggle.Size = UDim2.fromOffset(82, 26)
+	toggle.Position = UDim2.new(0, 6, 0.5, -13)
 	toggle.TextColor3 = GOLD
 	local title = line(panel, "TextLabel", "Title", "Test workbench", 33)
 	title.TextColor3 = GOLD

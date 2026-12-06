@@ -282,24 +282,11 @@ function PathChoiceOverlay.open(layer: Frame, options: Options): Handle
 		chp.ZIndex = 57
 	end
 
-	-- Mid-run Character / Gear, and the Solo / Multiplayer entry hook.
+	-- Mid-run Character / Gear inspection.
 	local charBtn = WindowKit.button(sidebar, "Character", 8, 142, 100, 20, "CHARACTER / GEAR", "Normal", 7)
 	charBtn.frame.ZIndex = 58
-	local runMode: "Solo" | "Party" = options.runMode or "Solo"
-	local modeBtn = WindowKit.button(sidebar, "RunMode", 8, 166, 100, 20, "", "Normal", 7)
-	modeBtn.frame.ZIndex = 58
-	local function refreshMode()
-		modeBtn.setText(if runMode == "Solo" then "SOLO  ·  GO MULTI" else "PARTY LOBBY")
-	end
-	refreshMode()
-	modeBtn.button.Activated:Connect(function()
-		runMode = if runMode == "Solo" then "Party" else "Solo"
-		refreshMode()
-		if options.onRunMode then options.onRunMode(runMode) end
-		if options.onHostLobby then options.onHostLobby() end
-	end)
 
-	local buffNote = WindowKit.label(sidebar, "BuffNote", 8, 192, 100, 44, "REAL SERVER BATTLES!\nHP & RESOLVE CARRY OVER.", 7, Colors.Muted)
+	local buffNote = WindowKit.label(sidebar, "BuffNote", 8, 168, 100, 44, "REAL SERVER BATTLES!\nHP & RESOLVE CARRY OVER.", 7, Colors.Muted)
 	buffNote.TextWrapped = true
 	buffNote.ZIndex = 56
 

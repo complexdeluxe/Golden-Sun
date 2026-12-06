@@ -1299,8 +1299,107 @@ local function new(
 		return { ok = true, snapshot = snapshot(state) }
 	end
 
+	local function enterFlagLobby(
+		userId: number, act: number, nodeId: string, playOptionId: string, lobbyId: string,
+		sessionId: string?, expectedRevision: number?
+	): Remote.CampaignResponse
+		local state = sessions[userId]
+		if not state then return reject("NotReady", "Open the campaign first.", nil) end
+		if assert(state.record.lease).expiresAt <= clock() then
+			sessions[userId] = nil
+			return reject("ProfileLocked", "Campaign session expired. Refresh to reconnect.", nil)
+		end
+		if sessionId and expectedRevision and (state.sessionId ~= sessionId or state.revision ~= expectedRevision) then
+			return reject("StaleRevision", "Campaign state changed. Try again.", state)
+		end
+		if not drain(userId, state) then
+			return reject("SaveUnavailable", "Progression is still saving. Try again.", state)
+		end
+		if currentFight(state) or (state.flagRun and state.flagRun.phase ~= "Complete") then
+			return reject("IllegalAction", "Finish your current battle or expedition first.", state)
+		end
+		local origin = state.record.tutorial.origin
+		if not origin or not state.record.profile.appearance or not state.record.tutorial.tutorialCompleted then
+			return reject("IllegalAction", "Finish the tutorial before joining a party fight.", state)
+		end
+		if bridge then
+			local life = bridge.life(userId, false)
+			if not life then return reject("SaveUnavailable", "Could not open the lineage ledger.", state) end
+			if life.settled then return reject("IllegalAction", "This life has ended. Begin the next life at the Hub.", state) end
+			local old = state.record.profile
+			if old.progression.lifeId ~= life.id then
+				local profile = table.clone(old)
+				profile.progression = table.clone(old.progression)
+				profile.progression.lifeId = life.id
+				if old.progression.lifeId then
+					profile.actOne = { clears = {}, recruited = false }
+					profile.progression.clears = {}
+					profile.progression.deferredCastleClear = nil
+				end
+				local bound, code, newer = transact(userId, state.sessionId, "Write", profile, state.record.writeRevision)
+				if not bound then
+					if newer then replaceRecord(state, newer) end
+					return reject(code, "Could not bind this campaign to the current life.", state)
+				end
+				replaceRecord(state, bound)
+			end
+		end
+		local profile = state.record.profile
+		if not Progression.unlocked(profile.progression, profile.actOne.clears, act, origin) or (not state.fullRoute and act ~= 1) then
+			return reject("NodeLocked", "Unlock this Part before joining that party fight.", state)
+		end
+		local mapScene = routeMap(profile, origin, act)
+		local option: Map.PlayOption? = nil
+		if mapScene.kind == "ActMap" then
+			for _, node in mapScene.map.nodes do
+				if node.id == nodeId then
+					option = node.playOptions[1]
+					break
+				end
+			end
+		end
+		if not option or not option.legality.canUse then
+			return reject("NodeLocked", "Clear earlier stops before joining this party fight.", state)
+		end
+		local targetNode = Progression.node(origin, act, nodeId :: Map.NodeId)
+		if targetNode.kind ~= "Flag" and not (dungeonSegments and targetNode.kind == "Dungeon") then
+			return reject("IllegalAction", "Choose an available Flag for the party run.", state)
+		end
+		local suffix = ""
+		local tormentSuffix, tormentDigits = string.match(playOptionId, "(:torment(%d*))$")
+		if tormentSuffix then
+			local parsed = if tormentDigits ~= "" then tonumber(tormentDigits) else 1
+			if not parsed or parsed < 1 or parsed > ActBattle.MaxTorment or parsed > (profile.tormentUnlocked or 0)
+				or targetNode.kind ~= "Flag" then
+				return reject("NodeLocked", `Unlock Torment {parsed or 1} first to join this run.`, state)
+			end
+			suffix = tormentSuffix
+		elseif string.sub(playOptionId, -8) == ":extreme" then
+			suffix = ":extreme"
+		elseif string.sub(playOptionId, -5) == ":hard" then
+			suffix = ":hard"
+		end
+		if profile.actOne.result ~= nil then
+			local cleared = table.clone(profile)
+			cleared.actOne = table.clone(profile.actOne)
+			cleared.actOne.result = nil
+			local saved, code, newer = transact(userId, state.sessionId, "Write", cleared, state.record.writeRevision)
+			if not saved then
+				if newer then replaceRecord(state, newer) end
+				return reject(code, "Could not enter the party fight. Try again.", state)
+			end
+			replaceRecord(state, saved)
+		end
+		state.selectedAct = act
+		state.destination = "ActMap"
+		state.retreatUsed = false
+		state.flagRun = FlagRun.new(makeId(), act, nodeId :: Map.NodeId, option.id .. suffix, nil, lobbyId, targetNode.kind == "Dungeon")
+		state.revision += 1
+		return { ok = true, snapshot = snapshot(state) }
+	end
+
 	return table.freeze({
-		get = get, syncRow = syncRow, submit = submit, renew = renew, close = close,
+		get = get, syncRow = syncRow, submit = submit, enterFlagLobby = enterFlagLobby, renew = renew, close = close,
 		claimWorldBoss = function(userId: number, bossId: string): Remote.CampaignResponse
 			local state = sessions[userId]
 			if not state then return reject("NotReady", "Open the campaign first.", nil) end

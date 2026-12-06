@@ -208,7 +208,9 @@ function TutorialBattle.open(screenGui: ScreenGui, connection: TutorialConnectio
 	local stopListening = connection.onFightChanged(accept)
 
 	task.spawn(function()
-		for attempt = 1, START_ATTEMPTS do
+		local attempt = 0
+		while not closed and not isReady do
+			attempt += 1
 			local response = connection.startFight()
 			if closed then
 				return
@@ -225,11 +227,12 @@ function TutorialBattle.open(screenGui: ScreenGui, connection: TutorialConnectio
 				end
 				return
 			end
-			if attempt < START_ATTEMPTS then
-				task.wait(START_RETRY_SECONDS)
+			if attempt == START_ATTEMPTS then
+				warn("[PBA] The tutorial fight could not start. Retrying...")
+				view:toast("Reconnecting to tutorial fight...")
 			end
+			task.wait(if attempt < START_ATTEMPTS then START_RETRY_SECONDS else 3)
 		end
-		warn("[PBA] The tutorial fight could not start.")
 	end)
 
 	return {

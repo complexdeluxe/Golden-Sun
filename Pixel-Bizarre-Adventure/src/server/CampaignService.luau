@@ -291,11 +291,13 @@ local function bind(store: Session.Store, bridge: Progression.Bridge, unlockHall
 		end
 		if not validAction(payload) then return errorResponse("InvalidRequest", "Invalid campaign action or session revision.") end
 		if payload.kind == "PrepareFlagRun" and payload.lobbyId ~= nil then
-			local nodeId, option = payload.nodeId :: string, payload.playOptionId :: string
-			local act = session.flagAct(userId, nodeId, option)
-			if not act or not party.canEnter(userId, payload.lobbyId :: string, act, nodeId, option) then
+			local lobby = party.view(userId).lobby
+			local nodeId, option, lobbyId = payload.nodeId :: string, payload.playOptionId :: string, payload.lobbyId :: string
+			if not lobby or not party.canEnter(userId, lobbyId, lobby.act, nodeId, option) then
 				return errorResponse("IllegalAction", "Join a launched Flag lobby first.")
 			end
+			return session.enterFlagLobby(userId, lobby.act, lobby.nodeId, lobby.playOptionId, lobby.id,
+				payload.sessionId :: string, payload.expectedRevision :: number)
 		end
 		if payload.kind == "CommitAppearance" then
 			local look = table.clone(payload.appearance :: Payload)

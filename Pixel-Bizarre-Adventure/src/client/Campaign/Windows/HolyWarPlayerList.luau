@@ -22,12 +22,14 @@ local HolyWarPlayerList = {}
 export type Options = {
 	getLocalLevel: () -> number,
 	getLocalClan: () -> string?,
+	topY: number?,
 	toast: (message: string) -> (),
 	onInspect: ((player: Player) -> ())?,
 }
 
 export type Handle = {
 	refresh: () -> (),
+	setTopY: (y: number) -> (),
 	destroy: () -> (),
 }
 
@@ -57,14 +59,15 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 	scale.Scale = 0.5
 	scale.Parent = layer
 
-	-- Compact scrollable top-right stack below Server Age header (y = 34), capped at 4 visible cards.
+	-- Compact scrollable top-right stack below Server Age header, capped at 4 visible cards.
 	local panelW = 132
 	local rowH = 22
 	local rowGap = 3
 	local maxVisibleRows = 4
 	local scrollH = maxVisibleRows * rowH + (maxVisibleRows - 1) * rowGap + 2
+	local headerY = options.topY or 62
 
-	local header = PixelUi.frame(layer, "Header", 640 - panelW - 6, 34, panelW, 14, Color3.fromRGB(26, 18, 44))
+	local header = PixelUi.frame(layer, "Header", 640 - panelW - 6, headerY, panelW, 14, Color3.fromRGB(26, 18, 44))
 	header.ZIndex = 46
 	local headerStroke = Instance.new("UIStroke")
 	headerStroke.Color = Colors.Border
@@ -83,7 +86,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 
 	local container = Instance.new("ScrollingFrame")
 	container.Name = "Cards"
-	container.Position = UDim2.fromOffset(640 - panelW - 6, 50)
+	container.Position = UDim2.fromOffset(640 - panelW - 6, headerY + 16)
 	container.Size = UDim2.fromOffset(panelW, scrollH)
 	container.BackgroundTransparency = 1
 	container.BorderSizePixel = 0
@@ -243,6 +246,10 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 
 	return {
 		refresh = rebuild,
+		setTopY = function(y: number)
+			header.Position = UDim2.fromOffset(640 - panelW - 6, y)
+			container.Position = UDim2.fromOffset(640 - panelW - 6, y + 16)
+		end,
 		destroy = function()
 			destroyed = true
 			for _, c in conns do

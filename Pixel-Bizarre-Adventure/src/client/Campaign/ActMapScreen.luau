@@ -16,6 +16,7 @@
 -- server's `:confirm` suffix, which is what commits the player to the attempt.
 
 local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HubTypes = require(ReplicatedStorage.Shared.Contracts.HubTypes)
@@ -510,6 +511,16 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			if entry.id == run.nodeId then foeName = entry.opponent break end
 		end
 		local partyNames: { string } = {}
+		local pState = partyHud.getState()
+		local lp = Players.LocalPlayer
+		if pState and #pState.members > 1 then
+			for _, uid in pState.members do
+				if not lp or uid ~= lp.UserId then
+					local plr = Players:GetPlayerByUserId(uid)
+					table.insert(partyNames, if plr then plr.DisplayName else `User #{uid}`)
+				end
+			end
+		end
 		if current.party then
 			for _, cid in current.party.members do
 				for _, card in current.party.roster do
@@ -561,14 +572,6 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 					kind = "ContinueFlagRun",
 					runId = run.id,
 				})
-			end,
-			onHostLobby = function()
-				local optId = if node and node.playOptions[1] then node.playOptions[1].id else (run.nodeId .. ":first")
-				task.spawn(function()
-					if partyHud.hostLobby(run.nodeId, optId) then
-						actions.toast("Party lobby opened! Launch from the Party strip.")
-					end
-				end)
 			end,
 			onClose = function()
 				dismissedFlagRunId = run.id
@@ -664,14 +667,18 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			for _, entry in pData.nodes do
 				if entry.id == node.id then foeName = entry.opponent break end
 			end
+			local pState = partyHud.getState()
+			local lp = Players.LocalPlayer
 			DifficultyModal.open(layer, {
 				nodeId = node.id :: string,
 				nodeLabel = node.label,
 				part = view.part,
 				foeName = foeName,
 				tormentUnlocked = if currentSnap then currentSnap.tormentUnlocked else nil,
+				partyMembers = if pState then #pState.members else 0,
+				isPartyHost = pState ~= nil and lp ~= nil and pState.hostId == lp.UserId,
 				onClose = function() end,
-				onPlay = function(pickedDiff, _pickedMode, pickedTorment)
+				onPlay = function(pickedDiff, pickedMode, pickedTorment)
 					flagDifficulty = pickedDiff
 					flagTorment = pickedTorment
 					local diffSuffix = if pickedTorment and pickedTorment > 0
@@ -679,16 +686,25 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 						elseif pickedDiff == "Extreme" then ":extreme"
 						elseif pickedDiff == "Hard" then ":hard"
 						else ""
+					local fullOptionId = option.id .. diffSuffix
 					if string.sub(node.id, 1, 1) == "F" then
-						dismissedFlagRunId = nil
-						actions.submit({
-							kind = "PrepareFlagRun",
-							nodeId = node.id,
-							playOptionId = option.id .. diffSuffix,
-							lobbyId = partyHud.activeLobbyId(),
-						})
+						if pickedMode == "Party" then
+							task.spawn(function()
+								if partyHud.hostLobby(node.id, fullOptionId) then
+									actions.toast("Party lobby opened! Wait for members to JOIN FIGHT, then press LAUNCH.")
+								end
+							end)
+						else
+							dismissedFlagRunId = nil
+							actions.submit({
+								kind = "PrepareFlagRun",
+								nodeId = node.id,
+								playOptionId = fullOptionId,
+								lobbyId = partyHud.activeLobbyId(),
+							})
+						end
 					else
-						actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
+						actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = fullOptionId })
 					end
 				end,
 			})

@@ -268,4 +268,21 @@ snap = accept(session.claimWorldBoss(user, standing.id))
 assert(not session.claimWorldBoss(user, standing.id).ok)
 assert(assert(Profile.decode(rows[user].campaign)).stock["stand-disc:3"] == stockBeforeClaim + 1)
 
+-- Party member sitting in Hub with F1 uncleared (:first) can enter a launched F1 lobby hosted as F1:replay.
+local ally = 2
+local allyProfile = Profile.default()
+allyProfile.appearance = { skinToneId = "Tan", hairStyleId = "bald", model = "CustomR6" }
+rows[ally] = { version = 1, tutorialCompleted = true, origin = "Part1_Hamon", campaign = allyProfile }
+local allySnap = accept(session.get(ally))
+assert(allySnap.scene.kind == "Hub")
+local lockedTormentJoin = session.enterFlagLobby(ally, 1, "F1", "F1:replay:torment1", "lobby-torment", allySnap.sessionId, allySnap.revision)
+assert(not lockedTormentJoin.ok and lockedTormentJoin.code == "NodeLocked" and lockedTormentJoin.snapshot ~= nil)
+allySnap = assert(lockedTormentJoin.snapshot)
+local allyJoined = accept(session.enterFlagLobby(ally, 1, "F1", "F1:replay", "lobby-f1", allySnap.sessionId, allySnap.revision))
+assert(allyJoined.scene.kind == "ActMap" and allyJoined.flagRun ~= nil and allyJoined.flagRun.nodeId == "F1" and allyJoined.flagRun.lobbyId == "lobby-f1")
+local allyStep = accept(session.submit(ally, ({ kind = "ChooseFlagPath", runId = assert(allyJoined.flagRun).id, path = "GruntFight",
+	sessionId = allyJoined.sessionId, expectedRevision = allyJoined.revision } :: unknown) :: Remote.CampaignActionRequest))
+assert(allyStep.scene.kind == "ActEncounter")
+session.close(ally)
+
 print("PASS: release gate, Flag battles and carry, persisted obtainment and World Boss loot")

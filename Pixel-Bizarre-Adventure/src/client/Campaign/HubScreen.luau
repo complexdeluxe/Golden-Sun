@@ -9,6 +9,7 @@
 --   left column   0..100   player preview, origin, station buttons, Set Out
 --   content       104..316 the open station
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -238,16 +239,25 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 
 	-- Mount Holy War X custom player list (affiliation is strictly Gang/Guild, never clan/bloodline).
 	local currentLevelRef = 1
+	local function computeTopSafeY(): number
+		local insetTop = GuiService:GetGuiInset().Y
+		local rootH = root.AbsoluteSize.Y
+		local screenPerHudPx = if rootH > 0 then (rootH / WindowKit.H) else 2
+		return math.clamp(math.ceil(insetTop / math.max(1, screenPerHudPx)) + 8, 32, 48)
+	end
+	local initialTopY = computeTopSafeY()
 	local playerList = HolyWarPlayerList.mount(townControls, {
 		getLocalLevel = function() return currentLevelRef end,
 		getLocalClan = function()
 			local g = Players.LocalPlayer:GetAttribute(PlayerAttributes.Guild)
 			return if type(g) == "string" and g ~= "" then g else nil
 		end,
+		topY = initialTopY + 28,
 		toast = actions.toast,
 		onInspect = openInspect,
 	})
 	local partyHud = PartyHud.mount(townControls, {
+		topY = initialTopY + 2,
 		toast = actions.toast,
 		onLaunchFlagLobby = function(lobby: PartyHud.Lobby)
 			if not busy then
@@ -260,6 +270,17 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			end
 		end,
 	})
+	local function applyTopSafeLayout()
+		local topY = computeTopSafeY()
+		hudBar.Position = UDim2.fromOffset(6, topY)
+		serverBox.Position = UDim2.fromOffset(332, topY)
+		townSettings.frame.Position = UDim2.fromOffset(502, topY + 2)
+		townMenu.frame.Position = UDim2.fromOffset(564, topY + 2)
+		playerList.setTopY(topY + 28)
+		partyHud.setTopY(topY + 2)
+	end
+	applyTopSafeLayout()
+	local safeSizeConn = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyTopSafeLayout)
 	local settingsOverlay: SettingsScreen.Page? = nil
 	townSettings.button.Activated:Connect(function()
 		if settingsOverlay then
@@ -1221,6 +1242,7 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 
 	function self.destroy(_self: Screen.Screen)
+		safeSizeConn:Disconnect()
 		if townConnection then townConnection:Disconnect() end
 		closePopup()
 		closePicker()

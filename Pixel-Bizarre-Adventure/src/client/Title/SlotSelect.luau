@@ -135,14 +135,18 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 		local name = MenuKit.label(frame, "Name", 6, 6, CARD_W - 12, 18, "", MenuKit.TITLE, Colors.Text, Enum.TextXAlignment.Center)
 		local sub = MenuKit.label(frame, "Sub", 6, 24, CARD_W - 12, 12, "", MenuKit.SMALL, Colors.Muted, Enum.TextXAlignment.Center)
 		local portrait = PixelUi.frame(frame, "Portrait", (CARD_W - PORTRAIT_W) // 2, 40, PORTRAIT_W, PORTRAIT_H, Colors.Input)
-		portrait.ClipsDescendants = true
+		portrait.ClipsDescendants = false
 		local portraitStroke = Instance.new("UIStroke")
 		portraitStroke.Color = Colors.RowEdge
 		portraitStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		portraitStroke.Parent = portrait
-		-- Faint star pattern behind a locked slot's padlock, drifting down. Two
+		local portraitClip = PixelUi.frame(portrait, "Clip", 0, 0, PORTRAIT_W, PORTRAIT_H)
+		portraitClip.ClipsDescendants = true
+		portraitClip.ZIndex = 1
+		-- Faint star pattern drifting down behind portraits, padlocks, and "?". Two
 		-- extra rows above repeat the pattern so it can loop.
-		local pattern = PixelUi.frame(portrait, "Pattern", 0, -2 * STAR_STEP, PORTRAIT_W, PORTRAIT_H + 2 * STAR_STEP)
+		local pattern = PixelUi.frame(portraitClip, "Pattern", 0, -2 * STAR_STEP, PORTRAIT_W, PORTRAIT_H + 2 * STAR_STEP)
+		pattern.ZIndex = 1
 		for row = 0, 7 do
 			for column = 0, 5 do
 				local star = PixelUi.label(pattern, "Star", column * 28 + (row % 2) * 14 - 4, row * 28 - 4, 20, 20, "★", Colors.PanelMid, Enum.TextXAlignment.Center)
@@ -150,15 +154,15 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 				star.TextSize = 16
 			end
 		end
-		local holder = PixelUi.frame(portrait, "Figure", (PORTRAIT_W - 120) // 2, PORTRAIT_H - 114, 96, 96)
+		local holder = PixelUi.frame(portraitClip, "Figure", (PORTRAIT_W - 120) // 2, PORTRAIT_H - 114, 96, 96)
 		holder.ZIndex = 2
 		local scale = Instance.new("UIScale")
 		scale.Scale = 1.25
 		scale.Parent = holder
 		local preview = CampaignUi.preview(holder, "Preview", 0, 0)
-		local question = MenuKit.label(portrait, "Question", 0, 0, PORTRAIT_W, PORTRAIT_H, "?", 72, Colors.Text, Enum.TextXAlignment.Center)
+		local question = MenuKit.label(portraitClip, "Question", 0, 0, PORTRAIT_W, PORTRAIT_H, "?", 72, Colors.Text, Enum.TextXAlignment.Center)
 		question.ZIndex = 3
-		local lock = drawLock(portrait)
+		local lock = drawLock(portraitClip)
 
 		local line = PixelUi.frame(frame, "Bloodline", 4, 158, CARD_W - 8, 14)
 		line.ZIndex = 2
@@ -298,7 +302,7 @@ function SlotSelect.new(canvas: Frame, store: SlotStore.Store, callbacks: Callba
 				local character = slot.character
 				card.question.Visible = false
 				card.lock.Visible = slot.locked
-				card.pattern.Visible = slot.locked or character == nil
+				card.pattern.Visible = true
 				card.preview.root.Visible = character ~= nil
 				card.rarity = nil
 				if character then

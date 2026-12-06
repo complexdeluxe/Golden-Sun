@@ -54,6 +54,15 @@ local function new(store: Store, newId: () -> string, random: (() -> number)?, c
 	local function start(userId: number): Remote.TutorialResponse
 		local existing = sessions[userId]
 		if existing then
+			if not existing.profile.tutorialCompleted then
+				local fresh = store.load(userId)
+				if fresh then
+					existing.profile = fresh
+					if fresh.tutorialCompleted then
+						existing.battle.outcome = "Victory"
+					end
+				end
+			end
 			return response(existing)
 		end
 
@@ -114,17 +123,27 @@ local function new(store: Store, newId: () -> string, random: (() -> number)?, c
 
 	local function choose(userId: number, request: Remote.ChooseOriginRequest): Remote.ChooseOriginResponse
 		local session = sessions[userId]
-		if not session or not session.profile.tutorialCompleted then
+		local profile = if session then session.profile else store.load(userId)
+		if profile and not profile.tutorialCompleted then
+			local fresh = store.load(userId)
+			if fresh then
+				profile = fresh
+				if session then
+					session.profile = fresh
+				end
+			end
+		end
+		if not profile or not profile.tutorialCompleted then
 			return rejected("TutorialIncomplete", "Win the tutorial before choosing an origin.", session)
 		end
-		if session.profile.origin == request.origin then
-			return { ok = true, profile = table.clone(session.profile) }
+		if profile.origin == request.origin then
+			return { ok = true, profile = table.clone(profile) }
 		end
-		if session.profile.origin then
+		if profile.origin then
 			return rejected("OriginAlreadyChosen", "This profile already has an origin.", session)
 		end
-		local committed, code = store.update(userId, function(profile)
-			return Progress.choose(profile, request.origin)
+		local committed, code = store.update(userId, function(currentProfile)
+			return Progress.choose(currentProfile, request.origin)
 		end)
 		if not committed then
 			if code == "OriginAlreadyChosen" then
@@ -132,7 +151,9 @@ local function new(store: Store, newId: () -> string, random: (() -> number)?, c
 			end
 			return rejected("SaveUnavailable", "Your origin could not be saved. Try again.", session)
 		end
-		session.profile = committed
+		if session then
+			session.profile = committed
+		end
 		return { ok = true, profile = table.clone(committed) }
 	end
 

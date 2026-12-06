@@ -17,6 +17,7 @@ export type Lobby = Remote.PartyLobby
 export type Snapshot = Remote.PartySnapshot
 
 export type Options = {
+	topY: number?,
 	toast: (message: string) -> (),
 	onLaunchFlagLobby: ((lobby: Lobby) -> ())?,
 }
@@ -24,6 +25,9 @@ export type Options = {
 export type Handle = {
 	getState: () -> Snapshot?,
 	activeLobbyId: () -> string?,
+	isInParty: () -> boolean,
+	isHost: () -> boolean,
+	setTopY: (y: number) -> (),
 	hostLobby: (nodeId: string, playOptionId: string) -> boolean,
 	joinLobby: (lobbyId: string) -> boolean,
 	launchLobby: () -> boolean,
@@ -39,40 +43,58 @@ end
 
 function PartyHud.mount(parent: Instance, options: Options): Handle
 	local layer = PixelUi.frame(parent, "PartyHud", 0, 0, WindowKit.W, WindowKit.H)
-	layer.ZIndex = 46
+	layer.ZIndex = 80
 	local scale = Instance.new("UIScale")
 	scale.Scale = 0.5
 	scale.Parent = layer
 
+	local currentTopY = options.topY or 36
+
 	-- Incoming Party Invite Toast (top-center)
-	local toastPanel = MenuKit.panel(layer, "InviteToast", (WindowKit.W - 268) // 2, 42, 268, 48, "PARTY INVITE", Colors.Gold).frame
-	toastPanel.ZIndex = 48
+	local toastPanel = MenuKit.panel(layer, "InviteToast", (WindowKit.W - 268) // 2, currentTopY, 268, 48, "PARTY INVITE", Colors.Gold).frame
+	toastPanel.ZIndex = 82
 	toastPanel.Visible = false
 	local toastMsg = WindowKit.label(toastPanel, "Msg", 8, 22, 138, 20, "", MenuKit.TINY, Colors.Text)
 	toastMsg.TextTruncate = Enum.TextTruncate.AtEnd
-	toastMsg.ZIndex = 49
+	toastMsg.ZIndex = 83
 	local acceptBtn = WindowKit.button(toastPanel, "Accept", 150, 23, 54, 18, "ACCEPT", "Primary", MenuKit.TINY)
-	acceptBtn.frame.ZIndex = 49
+	acceptBtn.frame.ZIndex = 83
 	local declineBtn = WindowKit.button(toastPanel, "Decline", 208, 23, 52, 18, "DECLINE", "Danger", MenuKit.TINY)
-	declineBtn.frame.ZIndex = 49
+	declineBtn.frame.ZIndex = 83
+
+	-- Active Flag Fight Lobby Banner (top-center, makes joining / launching a party fight obvious)
+	local lobbyBanner = MenuKit.panel(layer, "LobbyBanner", (WindowKit.W - 310) // 2, currentTopY, 310, 48, "PARTY FIGHT LOBBY", Colors.Gold).frame
+	lobbyBanner.ZIndex = 82
+	lobbyBanner.Visible = false
+	local bannerMsg = WindowKit.label(lobbyBanner, "Msg", 8, 22, 198, 20, "", MenuKit.TINY, Colors.Text)
+	bannerMsg.TextTruncate = Enum.TextTruncate.AtEnd
+	bannerMsg.ZIndex = 83
+	local bannerBtn = WindowKit.button(lobbyBanner, "Action", 210, 22, 92, 18, "JOIN FIGHT", "Gold", MenuKit.TINY)
+	bannerBtn.frame.ZIndex = 83
 
 	-- Compact Active Party Strip (bottom-left above Hub dock; clear of BottomDock x=130..510)
 	local strip = MenuKit.panel(layer, "PartyStrip", 6, WindowKit.H - 96, 120, 90, "PARTY (1/4)", Colors.Lavender).frame
-	strip.ZIndex = 47
+	strip.ZIndex = 81
 	strip.Visible = false
 	local membersLbl = WindowKit.paragraph(strip, "Members", 6, 22, 108, 36, "", MenuKit.TINY, Colors.Text)
-	membersLbl.ZIndex = 48
+	membersLbl.ZIndex = 82
 	local lobbyBtn = WindowKit.button(strip, "LobbyAct", 6, 58, 56, 16, "JOIN", "Gold", MenuKit.TINY)
-	lobbyBtn.frame.ZIndex = 48
+	lobbyBtn.frame.ZIndex = 82
 	lobbyBtn.frame.Visible = false
 	local leaveBtn = WindowKit.button(strip, "Leave", 64, 58, 50, 16, "LEAVE", "Danger", MenuKit.TINY)
-	leaveBtn.frame.ZIndex = 48
+	leaveBtn.frame.ZIndex = 82
 
 	local state: Snapshot? = nil
 	local alive = true
 	local conns: { RBXScriptConnection } = {}
 	local remoteFn: RemoteFunction? = nil
 	local lastLaunchedId: string? = nil
+
+	local function layoutTopBanners()
+		toastPanel.Position = UDim2.fromOffset((WindowKit.W - 268) // 2, currentTopY)
+		local bannerY = if toastPanel.Visible then currentTopY + 52 else currentTopY
+		lobbyBanner.Position = UDim2.fromOffset((WindowKit.W - 310) // 2, bannerY)
+	end
 
 	local function render()
 		if not alive then return end
@@ -107,23 +129,49 @@ function PartyHud.mount(parent: Instance, options: Options): Handle
 			local isHost = current ~= nil and current.hostId == myId
 			if lobby and not lobby.launched then
 				local inLobby = table.find(lobby.members, myId) ~= nil
+				lobbyBanner.Visible = true
+				local bannerTitle = lobbyBanner:FindFirstChild("Title", true)
+				if bannerTitle and bannerTitle:IsA("TextLabel") then
+					bannerTitle.Text = `PARTY FIGHT  ·  {string.upper(lobby.nodeId)}`
+				end
+				local readyCount = #lobby.members
+				local partyCount = math.max(readyCount, #members)
+				local hostName = if current and current.hostId then displayNameFor(current.hostId) else "HOST"
 				if isHost then
 					lobbyBtn.setText("LAUNCH")
 					lobbyBtn.setStyle("Primary")
 					lobbyBtn.frame.Visible = true
+					if readyCount >= 2 then
+						bannerMsg.Text = `{readyCount}/{partyCount} READY — PRESS LAUNCH FIGHT!`
+						bannerBtn.setText("LAUNCH FIGHT")
+						bannerBtn.setStyle("Primary")
+					else
+						bannerMsg.Text = `{readyCount}/{partyCount} READY — WAIT FOR MEMBERS`
+						bannerBtn.setText("WAIT (1+)")
+						bannerBtn.setStyle("Normal")
+					end
 				elseif not inLobby then
 					lobbyBtn.setText("JOIN")
 					lobbyBtn.setStyle("Gold")
 					lobbyBtn.frame.Visible = true
+					bannerMsg.Text = `{hostName} OPENED {string.upper(lobby.nodeId)} ({readyCount}/{partyCount})`
+					bannerBtn.setText("JOIN FIGHT")
+					bannerBtn.setStyle("Gold")
 				else
 					lobbyBtn.frame.Visible = false
+					bannerMsg.Text = `JOINED! WAITING FOR {hostName} ({readyCount}/{partyCount})`
+					bannerBtn.setText("READY ✓")
+					bannerBtn.setStyle("Normal")
 				end
 			else
 				lobbyBtn.frame.Visible = false
+				lobbyBanner.Visible = false
 			end
 		else
 			strip.Visible = false
+			lobbyBanner.Visible = false
 		end
+		layoutTopBanners()
 	end
 
 	local function applyState(nextState: Snapshot?)
@@ -208,23 +256,36 @@ function PartyHud.mount(parent: Instance, options: Options): Handle
 	leaveBtn.button.Activated:Connect(function()
 		task.spawn(function() send({ kind = "Leave" }) end)
 	end)
-	lobbyBtn.button.Activated:Connect(function()
+	local function triggerLobbyAction()
 		local current = state
 		local lobby = if current then current.lobby else nil
 		local lp = Players.LocalPlayer
 		if not current or not lobby or not lp then return end
 		if current.hostId == lp.UserId then
 			task.spawn(function() send({ kind = "Launch" }) end)
-		else
+		elseif table.find(lobby.members, lp.UserId) == nil then
 			task.spawn(function() send({ kind = "Join", lobbyId = lobby.id }) end)
 		end
-	end)
+	end
+	lobbyBtn.button.Activated:Connect(triggerLobbyAction)
+	bannerBtn.button.Activated:Connect(triggerLobbyAction)
 
 	return {
 		getState = function(): Snapshot? return state end,
 		activeLobbyId = function(): string?
 			local lobby = if state then state.lobby else nil
 			return if lobby and lobby.launched then lobby.id else nil
+		end,
+		isInParty = function(): boolean
+			return state ~= nil and #state.members > 1
+		end,
+		isHost = function(): boolean
+			local lp = Players.LocalPlayer
+			return state ~= nil and lp ~= nil and state.hostId == lp.UserId
+		end,
+		setTopY = function(y: number)
+			currentTopY = y
+			layoutTopBanners()
 		end,
 		hostLobby = function(nodeId: string, playOptionId: string): boolean
 			return send({ kind = "Host", nodeId = nodeId, playOptionId = playOptionId })
