@@ -74,6 +74,9 @@ function RecruitCard.new(parent: Instance, x: number, y: number, onRecruit: () -
 			button.frame.Visible = state == "Offered"
 			status.Visible = state ~= "Offered"
 			local key = info.spriteKey or (entry and entry.spriteKey) or "CompanionIdle"
+			if (info.companionId == "danny" or string.lower(info.label) == "danny") and (key == "CompanionIdle" or key == nil) then
+				key = "DannyIdle"
+			end
 			if key ~= shownSprite then
 				shownSprite = key
 				picture.setSprite(key)

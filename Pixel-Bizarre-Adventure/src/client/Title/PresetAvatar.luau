@@ -1,5 +1,6 @@
 --!strict
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Appearance = require(ReplicatedStorage.Shared.Contracts.CharacterAppearanceTypes)
 local HubAvatar = require(script.Parent.Parent.Campaign.HubAvatar)
@@ -65,10 +66,21 @@ local function apply(rig: Model, look: Appearance.Appearance)
 	end
 end
 
-local function mount(parent: Frame, initial: Appearance.Appearance, ready: () -> (), framing: HubAvatar.Framing?): View
+local function mount(parent: Frame, initial: Appearance.Appearance, ready: (() -> ())?, framing: HubAvatar.Framing?): View
 	local rig: Model? = nil
 	local look = initial
+	local useRobloxAvatar = (initial :: any).model == "RobloxAvatar"
+	local usedRoblox = false
 	local viewport = HubAvatar.mountRig(parent, function()
+		if useRobloxAvatar and Players.LocalPlayer then
+			local ok, desc = pcall(function()
+				return Players:GetHumanoidDescriptionFromUserIdAsync(Players.LocalPlayer.UserId)
+			end)
+			if ok and typeof(desc) == "Instance" and desc:IsA("HumanoidDescription") then
+				usedRoblox = true
+				return HubAvatar.buildR6(desc)
+			end
+		end
 		local description = Instance.new("HumanoidDescription")
 		description.TorsoColor = Color3.fromHex("#37334D")
 		description.LeftLegColor = Color3.fromHex("#27253A")
@@ -76,11 +88,12 @@ local function mount(parent: Frame, initial: Appearance.Appearance, ready: () ->
 		return HubAvatar.buildR6(description)
 	end, function(model)
 		rig = model
-		apply(model, look)
-		ready()
+		if not usedRoblox then apply(model, look) end
+		if ready then ready() end
 	end, framing)
 	return {
 		set = function(updated: Appearance.Appearance)
+			if usedRoblox then return end
 			local changed = updated.skinToneId ~= look.skinToneId or updated.hairStyleId ~= look.hairStyleId
 				or updated.hairColorHex ~= look.hairColorHex
 			look = table.clone(updated)

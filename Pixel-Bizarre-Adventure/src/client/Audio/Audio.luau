@@ -9,11 +9,10 @@
 -- burst of the same cue never piles up. A cue played again within
 -- SFX_COOLDOWN is skipped.
 --
--- No approved clips are uploaded yet, so every cue below is still the unset
--- asset and nothing plays. Each cue lists its intended use; see the art and
--- audio handoff for the missing clip list.
+-- Creator Store free/licensed audio tracks and SFX are wired below (and skip safely if unset).
 
 local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
 
 export type MusicCue = "Hub" | "Battle" | "Boss"
 export type SfxCue = "Hit" | "HeavyHit" | "Guard" | "Dodge" | "QteMiss" | "Victory" | "Defeat"
@@ -25,19 +24,19 @@ local SFX_VOLUME = 0.6
 
 -- Intended use for each cue is in the comment beside it.
 local MUSIC: { [MusicCue]: string } = {
-	Hub = UNSET, -- Hub, Act Map, stations, Hall and Activities (loop)
-	Battle = UNSET, -- Tutorial and Act fights (loop)
-	Boss = UNSET, -- Castle fights (loop)
+	Hub = "rbxassetid://9044949493", -- Hub, Act Map, stations, Hall and Activities (loop)
+	Battle = "rbxassetid://108313683646320", -- Tutorial and Act fights (loop)
+	Boss = "rbxassetid://71096548712027", -- Castle fights (loop)
 }
 
 local SFX: { [SfxCue]: string } = {
-	Hit = UNSET, -- a fighter takes damage
-	HeavyHit = UNSET, -- a heavy or finisher lands
-	Guard = UNSET, -- a fighter guards
-	Dodge = UNSET, -- an attack is dodged
-	QteMiss = UNSET, -- a timing check missed
-	Victory = UNSET, -- fight won (one shot over the music)
-	Defeat = UNSET, -- fight lost
+	Hit = "rbxassetid://114826990377864", -- a fighter takes damage
+	HeavyHit = "rbxassetid://76662794569106", -- a heavy or finisher lands
+	Guard = "rbxassetid://76232975295298", -- a fighter guards
+	Dodge = "rbxassetid://74528226820775", -- an attack is dodged
+	QteMiss = "rbxassetid://113851393729949", -- a timing check missed
+	Victory = "rbxassetid://1845287239", -- fight won (one shot over the music)
+	Defeat = "rbxassetid://1837769261", -- fight lost
 }
 
 local Audio = {}
@@ -64,6 +63,20 @@ end
 -- (master x music, master x effects) apply to every Sound, current and new.
 local groups: { [string]: SoundGroup } = {}
 local volumes = { master = 0.5, music = 0.7, sfx = 0.9 }
+local muteWhenUnfocused = true
+local windowFocused = true
+
+local function effectiveMaster(): number
+	return if (muteWhenUnfocused and not windowFocused) then 0 else volumes.master
+end
+
+local function applyGroupVolumes()
+	local m = effectiveMaster()
+	local musicGrp = groups.Music
+	if musicGrp and musicGrp.Parent then musicGrp.Volume = m * volumes.music end
+	local sfxGrp = groups.Sfx
+	if sfxGrp and sfxGrp.Parent then sfxGrp.Volume = m * volumes.sfx end
+end
 
 local function group(name: "Music" | "Sfx"): SoundGroup
 	local existing = groups[name]
@@ -73,16 +86,30 @@ local function group(name: "Music" | "Sfx"): SoundGroup
 	local groupName = `PBA_{name}`
 	local shared = SoundService:FindFirstChild(groupName)
 	if shared and shared:IsA("SoundGroup") then
-		shared.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+		shared.Volume = effectiveMaster() * (if name == "Music" then volumes.music else volumes.sfx)
 		groups[name] = shared
 		return shared
 	end
 	local made = Instance.new("SoundGroup")
 	made.Name = groupName
-	made.Volume = volumes.master * (if name == "Music" then volumes.music else volumes.sfx)
+	made.Volume = effectiveMaster() * (if name == "Music" then volumes.music else volumes.sfx)
 	made.Parent = SoundService
 	groups[name] = made
 	return made
+end
+
+UserInputService.WindowFocusReleased:Connect(function()
+	windowFocused = false
+	applyGroupVolumes()
+end)
+UserInputService.WindowFocused:Connect(function()
+	windowFocused = true
+	applyGroupVolumes()
+end)
+
+function Audio.setMuteWhenUnfocused(enabled: boolean)
+	muteWhenUnfocused = enabled
+	applyGroupVolumes()
 end
 
 -- Settings volumes, each 0 to 100.
@@ -90,8 +117,9 @@ function Audio.setVolumes(master: number, music: number, sfx: number)
 	volumes.master = math.clamp(master, 0, 100) / 100
 	volumes.music = math.clamp(music, 0, 100) / 100
 	volumes.sfx = math.clamp(sfx, 0, 100) / 100
-	group("Music").Volume = volumes.master * volumes.music
-	group("Sfx").Volume = volumes.master * volumes.sfx
+	group("Music")
+	group("Sfx")
+	applyGroupVolumes()
 end
 
 -- The group a Sound outside this module (for example the title's music)

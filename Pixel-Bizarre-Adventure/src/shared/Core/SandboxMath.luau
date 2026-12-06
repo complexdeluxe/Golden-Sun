@@ -17,9 +17,20 @@ export type DamageInput = {
 	shatter: boolean?,
 	armor: number,
 	act: number,
+	-- Damage range roll in [0, 1]. Nil (or 0.5) lands on the middle of the range.
+	roll: number?,
+	-- Half-width of the damage range as a fraction of the hit. Nil uses DamageSpread.
+	spread: number?,
+	-- Crit multiplier. Nil uses BaseCritMultiplier.
+	critMultiplier: number?,
 }
 
 local Math = {}
+
+-- Every hit rolls inside +/-15% of its middle value.
+Math.DamageSpread = 0.15
+Math.BaseCritMultiplier = 1.5
+Math.MaxCritMultiplier = 2.0
 
 function Math.playerHp(level: number, health: number): number
 	return 42 + 3 * level + health
@@ -84,7 +95,9 @@ function Math.damage(hit: DamageInput): number
 	local raw = hit.raw * (1 + math.min(0.35, hit.sourceBonus or 0)) * (hit.timing or 1)
 	if hit.onFire then raw *= 1.15 end
 	if hit.stageMatch then raw *= 1.15 end
-	if hit.critical then raw *= 1.50 end
+	if hit.critical then raw *= (hit.critMultiplier or Math.BaseCritMultiplier) end
+	local spread = math.clamp(hit.spread or Math.DamageSpread, 0, 0.9)
+	raw *= 1 - spread + 2 * spread * math.clamp(hit.roll or 0.5, 0, 1)
 
 	local defensePp = math.clamp(hit.defense * 0.2, 0, 51)
 	local cappedMitigation = math.min(75, defensePp + (hit.mitigationPp or 0))
@@ -94,6 +107,19 @@ function Math.damage(hit: DamageInput): number
 	local afterGuard = afterMitigation * (if guarding then 0.65 else 1)
 	local flat = math.min(0.20 * afterGuard, hit.armor + (if guarding then hit.act else 0))
 	return math.floor(math.max(1, afterGuard - flat))
+end
+
+-- Lowest and highest damage this hit can roll (crit excluded unless the input
+-- sets critical).
+function Math.damageRange(hit: DamageInput): (number, number)
+	local low, high = table.clone(hit), table.clone(hit)
+	low.roll, high.roll = 0, 1
+	return Math.damage(low), Math.damage(high)
+end
+
+-- Focus sharpens crits: 1.5x at 0 Focus, +0.1x per 30 Focus, capped at 2.0x.
+function Math.critMultiplier(focus: number): number
+	return math.min(Math.MaxCritMultiplier, Math.BaseCritMultiplier + math.max(0, focus) / 300)
 end
 
 return table.freeze(Math)

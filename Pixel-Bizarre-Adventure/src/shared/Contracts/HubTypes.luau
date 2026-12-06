@@ -65,7 +65,7 @@ export type StatsView = {
 	resetLegality: Combat.ActionLegality,
 }
 
-export type CompanionAbilityView = { name: string, detail: string, target: "Single" | "AllFoes" | "Self" }
+export type CompanionAbilityView = { name: string, detail: string, target: "Single" | "AllFoes" | "Self" | "Ally" }
 
 export type CompanionCardView = {
 	companionId: string,
@@ -90,6 +90,8 @@ export type PartyView = {
 }
 
 export type CampaignSnapshot = {
+	flagRun: Map.FlagRunView?,
+	traffic: Map.TrafficOffer?,
 	-- Revision is monotonic within a server-assigned profile session.
 	sessionId: string,
 	revision: number,
@@ -110,6 +112,7 @@ export type CampaignSnapshot = {
 	party: PartyView?,
 	stats: StatsView?,
 	loadout: Loadout.View?,
+	tormentUnlocked: number?,
 }
 
 return table.freeze({})

@@ -29,6 +29,7 @@ local PartArt = require(script.Parent.Windows.PartArt)
 local PartSelect = require(script.Parent.Windows.PartSelect)
 local DifficultyModal = require(script.Parent.Windows.DifficultyModal)
 local PathChoiceOverlay = require(script.Parent.Windows.PathChoiceOverlay)
+local CharacterWindow = require(script.Parent.Windows.CharacterWindow)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type NodeView = MapTypes.NodeView
@@ -167,6 +168,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local finalAttempt: { generation: number }? = nil
 	local pendingCastle: { nodeId: string, optionId: string }? = nil
 	local picker: PartSelect.Picker? = nil
+	local midCharPopup: { render: (Snapshot) -> (), setBusy: (boolean) -> (), destroy: () -> () }? = nil
 	local alive = true
 
 	local revealPart = PartSelect.takeReveal()
@@ -542,8 +544,9 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				nodeLabel = node.label,
 				part = view.part,
 				foeName = foeName,
+				tormentUnlocked = if currentSnap then currentSnap.tormentUnlocked else nil,
 				onClose = function() end,
-				onPlay = function(pickedDiff, pickedMode)
+				onPlay = function(pickedDiff, pickedMode, pickedTorment)
 					PathChoiceOverlay.open(layer, {
 						nodeId = node.id :: string,
 						nodeLabel = node.label,
@@ -555,6 +558,24 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 						stageAsset = WindowKit.asset(node.stageAssetKey),
 						difficulty = pickedDiff,
 						runMode = pickedMode,
+						torment = pickedTorment,
+						onCharacter = function()
+							if midCharPopup then
+								midCharPopup.destroy()
+								midCharPopup = nil
+								return
+							end
+							local win = CharacterWindow.open(layer, {
+								actions = actions,
+								identity = actions.identity,
+								onClose = function()
+									midCharPopup = nil
+								end,
+							})
+							midCharPopup = win
+							local latest = snapshot
+							if latest then win.render(latest) end
+						end,
 						onBattle = function(runBonusYen: number, runBuffNote: string?)
 							if runBonusYen > 0 then
 								actions.toast(`Expedition Loot: +{runBonusYen} Yen!`)
@@ -563,10 +584,19 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 							if runBuffNote then
 								actions.toast(`Expedition Buff Active: {runBuffNote}`)
 							end
-							local diffSuffix = if pickedDiff == "Extreme" then ":extreme" elseif pickedDiff == "Hard" then ":hard" else ""
+							local diffSuffix = if pickedTorment and pickedTorment > 0
+								then `:torment{pickedTorment}`
+								elseif pickedDiff == "Extreme" then ":extreme"
+								elseif pickedDiff == "Hard" then ":hard"
+								else ""
 							actions.submit({ kind = "StartNode", nodeId = node.id, playOptionId = option.id .. diffSuffix })
 						end,
-						onClose = function() end,
+						onClose = function()
+							if midCharPopup then
+								midCharPopup.destroy()
+								midCharPopup = nil
+							end
+						end,
 					})
 				end,
 			})
@@ -648,6 +678,7 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		render(current)
 		local open = picker
 		if open and current.parts then open.setParts(current.parts) end
+		if midCharPopup then midCharPopup.render(current) end
 	end
 
 	function self.setBusy(_self: Screen.Screen, value: boolean)
@@ -656,12 +687,17 @@ function ActMapScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		if current then
 			render(current)
 		end
+		if midCharPopup then midCharPopup.setBusy(value) end
 	end
 
 	function self.destroy(_self: Screen.Screen)
 		alive = false
 		clearTweens()
 		closePicker()
+		if midCharPopup then
+			midCharPopup.destroy()
+			midCharPopup = nil
+		end
 		frame:Destroy()
 	end
 

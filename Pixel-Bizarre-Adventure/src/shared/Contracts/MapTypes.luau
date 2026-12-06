@@ -59,6 +59,22 @@ export type ActBattleSnapshot = Combat.BattleHudSnapshot & {
 	outcome: Combat.CombatOutcome | "Retreated",
 }
 
+export type FlagPath = "GruntFight" | "HarderFight" | "SupplyCache" | "RareEvent"
+export type SupplyChoice = "Shop" | "Heal" | "Buff"
+export type FlagRunView = {
+	id: string,
+	act: number,
+	nodeId: NodeId,
+	phase: "ChoosePath" | "Fighting" | "ChooseNext" | "Complete",
+	lobbyId: string?,
+	step: number,
+	hp: number?,
+	resolve: number,
+	paths: { FlagPath },
+}
+export type TrafficSource = "GoldenCar" | "GoldenTrain" | "DiamondCar" | "DiamondTrain"
+export type TrafficOffer = { id: string, source: TrafficSource, expiresAt: number, clicks: number, requiredClicks: number }
+
 export type ItemReward = {
 	item: Inventory.ItemDisplay,
 	quantity: number,

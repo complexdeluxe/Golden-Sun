@@ -65,12 +65,21 @@ function Stats.bonus(spent: Spent): Bonus
 	}
 end
 
+-- The battle engine applies this bonus to its legacy base stats.
+function Stats.combatBonus(level: number, act: number, spent: Spent, gearDefense: number): Bonus
+	local bonus = Stats.bonus(spent)
+	local steps = math.clamp(level - 1, 0, 99)
+	bonus.defense += 2 * steps + 4 * (act - 1) + gearDefense - (if act == 1 then 0 else 36)
+	bonus.speed += steps // 8
+	return bonus
+end
+
 -- The player's fight numbers, matching BlackSabbathBattle.newActEncounter.
 function Stats.fight(level: number, act: number, physicalBonus: number, focus: number, bonus: Bonus)
 	local power = 2 * level + 4 * act + bonus.power
 	return {
 		maxHp = Math.playerHp(level, level) + bonus.maxHp,
-		power = power + physicalBonus,
+		power = power + math.max(0, physicalBonus),
 		defense = (if act == 1 then 14 else 50) + bonus.defense,
 		speed = 12 + bonus.speed,
 		stamina = 5 + math.floor(40 / 20),

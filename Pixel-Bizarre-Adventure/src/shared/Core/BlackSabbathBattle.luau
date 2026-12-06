@@ -6,6 +6,7 @@ local Remote = require("../Contracts/RemoteContract")
 local Math = require("./SandboxMath")
 local Encounter = require("../Data/BlackSabbathEncounter")
 local MoveCatalog = require("../Data/MoveCatalogData")
+local CompanionCatalog = require("../Data/CompanionCatalog")
 
 local Limits = Combat.Phase2Limits
 local Heavy = Combat.HighRiskHeavy
@@ -17,6 +18,15 @@ local RING_LEAD_SECONDS = 0.12
 local RING_APPROACH_SECONDS = 0.65
 local RING_HIT_WINDOW_SECONDS = 0.45
 local RING_RESET_SECONDS = 0.22
+-- Enemy attacks wait on a server-side defence ring. The telegraph gives the
+-- client time to finish the last animation and warn the player first.
+local DEFEND_TELEGRAPH_SECONDS = 1.0
+local DEFEND_APPROACH_SECONDS = 0.65
+local DEFEND_BLOCK_WINDOW_SECONDS = 0.40
+local DEFEND_DODGE_WINDOW_SECONDS = 0.14
+local BLOCK_DAMAGE_FRACTION = 0.5
+local DODGE_RESOLVE = 5
+local DEFEND_RING_GAP_SECONDS = 0.25
 
 export type ActOpponent = {
 	id: string,
@@ -31,9 +41,36 @@ export type ActOpponent = {
 	spriteKey: Assets.AssetKey?,
 	enemyTier: Combat.EnemyTier?,
 	silhouette: boolean?,
+	appearance: Combat.FighterLook?,
+	standId: string?,
+	standSpriteKey: Assets.AssetKey?,
+	-- The heavy can only be blocked (ranged or unseen attacks).
+	heavyBlockOnly: boolean?,
+	rare: boolean?,
+}
+
+-- A companion's Stand skill. Power is a multiple of the companion's basic hit.
+export type CompanionSkill = {
+	id: string,
+	label: string,
+	target: "Single" | "AllFoes" | "Self" | "Ally",
+	power: number,
+	trueDamage: boolean?,
+	freezeTurns: number?,
+	-- Heals this fraction of the target's max HP.
+	heal: number?,
+	-- Heals the companion for this fraction of the damage dealt.
+	drain: number?,
+	cooldown: number?,
 }
 
 export type ActCompanion = {
+	-- CompanionCatalog id; fills skills when they are not given.
+	companionId: string?,
+	-- The companion's own skills. Nil or empty: basic strikes only.
+	skills: { CompanionSkill }?,
+	-- The server plays the companion's turns (default). False hands them to the client.
+	auto: boolean?,
 	label: string,
 	spriteKey: Assets.AssetKey?,
 	-- Party companions scale the base companion. Nil keeps the base numbers.
@@ -72,6 +109,36 @@ type Challenge = {
 	| { mode: "UntimedCue", kind: "HighRiskThreeCheck", cues: { Combat.QteInput } }
 )
 
+-- An enemy attack paused before damage, waiting on the target's defence ring.
+type Defense = {
+	id: string,
+	enemyId: string,
+	targetId: string,
+	intent: Combat.SandboxIntent,
+	status: ("Bleed" | "Stun")?,
+	vfxKey: Combat.BattleVfxKey?,
+	telegraphAt: number,
+	-- One ring for a normal hit; boss heavies ask for several in a row.
+	rings: { Combat.ManualQteCheck },
+	dodges: { { opens: number, closes: number } },
+	results: { Combat.QteCheckResult },
+	grades: { Combat.DefenseGrade },
+	nextIndex: number,
+	blockOnly: boolean,
+}
+
+-- Torment and Raid rules the encounter sets on the enemy side.
+export type EnemyRules = {
+	-- Every heavy can only be blocked.
+	blockOnlyHeavies: boolean?,
+	-- Chance (0-1) that a jab can only be blocked.
+	blockOnlyJabChance: number?,
+	-- Heavy windups can't be interrupted by an offensive hit.
+	uninterruptibleHeavies: boolean?,
+	-- Rings a boss heavy asks for (Raid bosses). Nil or 1: one ring.
+	bossHeavyChecks: number?,
+}
+
 export type State = {
 	playerMoves: { Encounter.Move }?,
 	id: string,
@@ -98,6 +165,12 @@ export type State = {
 	intents: { [string]: Combat.SandboxIntent },
 	exposed: boolean,
 	qte: Challenge?,
+	defense: Defense?,
+	-- Torment and bosses shrink the defence windows (1 = normal).
+	defenseWindowScale: number?,
+	enemyRules: EnemyRules?,
+	companionSkills: { CompanionSkill }?,
+	companionAuto: boolean?,
 	random: () -> number,
 	clock: () -> number,
 	charges: number,
@@ -110,6 +183,7 @@ export type State = {
 }
 
 local Battle = {}
+local finishTurn: (actor: Actor) -> ()
 
 local function blocked(reason: string): Combat.ActionLegality
 	return { canUse = false, disabledReason = reason }
@@ -126,6 +200,10 @@ end
 
 local function note(state: State, kind: "Action" | "Guard" | "Defeated" | "Outcome" | "Assist" | "Resolve" | "Status", message: string, id: string?)
 	raise(state, { turn = state.round, kind = kind, message = message, actorId = id })
+end
+
+local function qteOpen(state: State): boolean
+	return state.qte ~= nil or state.defense ~= nil
 end
 
 local function chance(state: State, percent: number): boolean
@@ -202,7 +280,7 @@ local function syncPrimaryEnemy(state: State)
 end
 
 local function applyDamage(state: State, source: Actor, target: Actor, damage: number, moveId: string, grade: number?,
-	vfxKey: Combat.BattleVfxKey?, clipKey: Combat.BattleClipKey?)
+	vfxKey: Combat.BattleVfxKey?, clipKey: Combat.BattleClipKey?, critical: boolean?, defenseGrade: Combat.DefenseGrade?)
 	local view = target.view
 	local before = view.hp
 	view.hp = math.max(0, view.hp - damage)
@@ -211,7 +289,9 @@ local function applyDamage(state: State, source: Actor, target: Actor, damage: n
 	raise(state, {
 		turn = state.round, kind = "Damage", actorId = source.view.id, targetId = view.id,
 		moveId = moveId, amount = damageTaken, qteGrade = grade, vfxKey = vfxKey, clipKey = clipKey,
-		message = string.format("%s %s %d damage.", view.displayName, verb, damageTaken),
+		critical = if critical then true else nil, defenseGrade = defenseGrade,
+		message = string.format("%s%s %s %d damage%s", if critical then "Critical! " else "", view.displayName, verb, damageTaken,
+			if defenseGrade == "Block" then " through the block." else "."),
 	})
 	if view.hp == 0 then
 		local surrender = view.team == "Enemy" and state.actOpponent ~= nil
@@ -325,9 +405,10 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 		raw = raw, timing = timing, critical = critical, onFire = onFire, defense = target.defense, armor = target.view.armor,
 		penetrationPp = if actor.whetstone then 15 else 0, exposurePp = exposurePp,
 		guarding = target.view.isDefending, act = state.act,
+		roll = state.random(), critMultiplier = Math.critMultiplier(actor.focus),
 	})
 	actor.whetstone = false
-	applyDamage(state, actor, target, damage, move.id, grade, move.vfxKey, move.clipKey)
+	applyDamage(state, actor, target, damage, move.id, grade, move.vfxKey, move.clipKey, critical)
 	local effect = move.onHit
 	if effect and target.view.hp > 0 and chance(state, effect.chance) then
 		applyStatus(target, actor, effect.status, effect.turns)
@@ -356,7 +437,7 @@ local function resolvePrimary(state: State, actor: Actor, target: Actor, move: E
 		local assistRaw = Math.basicRaw(state.level, math.max(partner.physical, partner.special))
 		applyDamage(state, partner, target, Math.damage({
 			raw = assistRaw * Limits.ManualAssistStrength, defense = target.defense, armor = target.view.armor,
-			guarding = target.view.isDefending, act = state.act,
+			guarding = target.view.isDefending, act = state.act, roll = state.random(),
 		}), "Assist", nil)
 	end
 end
@@ -371,35 +452,35 @@ local function setIntent(state: State, targetId: string, grab: boolean)
 	}
 end
 
-local function enemyTurn(state: State, enemyId: string)
-	local intent = state.intents[enemyId] or (if enemyId == state.enemyId then state.intent else nil)
-	if not intent or intent.landingTurn ~= state.round then return end
-	local enemy = state.actors[enemyId]
-	if not enemy or enemy.view.hp == 0 then return end
-	local target = state.actors[intent.targetId]
-	local grab = intent.moveId == "ShadowGrab"
-	local flag = if state.actOpponents then state.actOpponents[enemyId] else state.actOpponent
-	local vfxKey = if flag and intent.moveId == "FlagJab" then flag.jabVfxKey else nil
-	local status = if grab then "Stun" elseif flag and intent.moveId == "FlagHeavy" then flag.heavyStatus else nil
-	state.intents[enemyId] = nil
-	if state.intent == intent then state.intent = nil end
-	syncPrimaryEnemy(state)
-	if target.view.hp == 0 then
-		note(state, "Action", intent.label .. " loses its target.", enemyId)
+local function landEnemyAttack(state: State, enemy: Actor, target: Actor, intent: Combat.SandboxIntent,
+	status: ("Bleed" | "Stun")?, vfxKey: Combat.BattleVfxKey?, defenseGrade: Combat.DefenseGrade?)
+	if target.view.hp == 0 or enemy.view.hp == 0 then
+		note(state, "Action", intent.label .. " loses its target.", enemy.view.id)
 		return
 	end
-	if not chance(state, 100 - dodge(target)) then
+	if defenseGrade == "Dodge" then
 		raise(state, {
-			turn = state.round, kind = "Dodged", actorId = enemyId, targetId = target.view.id,
-			moveId = intent.moveId, vfxKey = vfxKey, message = target.view.displayName .. " dodges " .. intent.label .. ".",
+			turn = state.round, kind = "Dodged", actorId = enemy.view.id, targetId = target.view.id, moveId = intent.moveId,
+			vfxKey = vfxKey, defenseGrade = "Dodge", message = "Perfect dodge! " .. intent.label .. " misses.",
 		})
+		local gain = addResolve(state, target, DODGE_RESOLVE)
+		if gain > 0 then
+			raise(state, {
+				turn = state.round, kind = "Resolve", actorId = target.view.id, resolveDelta = gain,
+				message = string.format("Resolve %+d.", gain),
+			})
+		end
 		return
 	end
-	applyDamage(state, enemy, target, Math.damage({
+	local damage = Math.damage({
 		raw = intent.estimatedPower, defense = target.defense, armor = target.view.armor,
-		guarding = target.view.isDefending, act = state.act, stageMatch = state.stage == "Night",
-	}), intent.moveId, nil, vfxKey)
-	if status and target.view.hp > 0 and not target.view.isDefending and chance(state, Math.statusChance(100, Math.focusResist(target.focus))) then
+		guarding = target.view.isDefending, act = state.act, stageMatch = state.stage == "Night", roll = state.random(),
+	})
+	if defenseGrade == "Block" then damage = math.max(1, math.floor(damage * BLOCK_DAMAGE_FRACTION)) end
+	applyDamage(state, enemy, target, damage, intent.moveId, nil, vfxKey, nil, nil, defenseGrade)
+	-- A Block also stops the hit's status.
+	if status and defenseGrade ~= "Block" and target.view.hp > 0 and not target.view.isDefending
+		and chance(state, Math.statusChance(100, Math.focusResist(target.focus))) then
 		if status == "Stun" then
 			target.stunned = true
 		else
@@ -407,6 +488,77 @@ local function enemyTurn(state: State, enemyId: string)
 		end
 		note(state, "Status", target.view.displayName .. (if status == "Stun" then " is Stunned." else " is Bleeding."), target.view.id)
 	end
+end
+
+-- Pauses the attack on a server-side defence ring when the player is the
+-- target and plays Manual QTEs. Returns true while the battle waits on it.
+local function beginDefense(state: State, enemy: Actor, target: Actor, intent: Combat.SandboxIntent,
+	status: ("Bleed" | "Stun")?, vfxKey: Combat.BattleVfxKey?): boolean
+	if state.mode ~= "Manual" or target.view.id ~= PLAYER then return false end
+	local scale = math.clamp(state.defenseWindowScale or 1, 0.25, 2)
+	local rules = state.enemyRules
+	local count = if rules and rules.bossHeavyChecks and enemy.view.enemyTier == "Boss" and intent.telegraphKind == "Heavy"
+		then math.clamp(math.floor(rules.bossHeavyChecks), 1, 5) else 1
+	local now = state.clock()
+	local halfBlock = (DEFEND_BLOCK_WINDOW_SECONDS + math.clamp(target.focus, 0, 150) / 1000) * scale / 2
+	local halfDodge = DEFEND_DODGE_WINDOW_SECONDS * scale / 2
+	local blockOnly = intent.blockOnly == true
+	local rings: { Combat.ManualQteCheck } = {}
+	local dodges: { { opens: number, closes: number } } = {}
+	local startsAt = now + DEFEND_TELEGRAPH_SECONDS
+	for index = 1, count do
+		local overlapAt = startsAt + DEFEND_APPROACH_SECONDS
+		rings[index] = {
+			index = index, approachStartsAtServerTime = startsAt, overlapAtServerTime = overlapAt,
+			opensAtServerTime = overlapAt - halfBlock, closesAtServerTime = overlapAt + halfBlock,
+		}
+		dodges[index] = { opens = overlapAt - halfDodge, closes = overlapAt + halfDodge }
+		startsAt = overlapAt + halfBlock + DEFEND_RING_GAP_SECONDS
+	end
+	state.defense = {
+		id = state.id .. ":defend:" .. intent.id .. ":" .. tostring(state.revision),
+		enemyId = enemy.view.id, targetId = target.view.id, intent = intent, status = status, vfxKey = vfxKey,
+		telegraphAt = now, blockOnly = blockOnly, rings = rings, dodges = dodges,
+		results = table.create(count, "Pending" :: Combat.QteCheckResult), grades = {}, nextIndex = 1,
+	}
+	raise(state, {
+		turn = state.round, kind = "Telegraph", actorId = enemy.view.id, targetId = target.view.id, moveId = intent.moveId,
+		intentId = intent.id, vfxKey = vfxKey,
+		message = enemy.view.displayName .. " readies " .. intent.label
+			.. (if count > 1 then string.format("! %d checks", count) else "")
+			.. (if blockOnly then "! It can't be dodged. Block!" else "! Block or dodge!"),
+	})
+	return true
+end
+
+-- Returns true when the attack waits on the player's defence ring.
+local function enemyTurn(state: State, enemyId: string): boolean
+	local intent = state.intents[enemyId] or (if enemyId == state.enemyId then state.intent else nil)
+	if not intent or intent.landingTurn ~= state.round then return false end
+	local enemy = state.actors[enemyId]
+	if not enemy or enemy.view.hp == 0 then return false end
+	local target = state.actors[intent.targetId]
+	local grab = intent.moveId == "ShadowGrab"
+	local flag = if state.actOpponents then state.actOpponents[enemyId] else state.actOpponent
+	local vfxKey = if flag and intent.moveId == "FlagJab" then flag.jabVfxKey else nil
+	local status: ("Bleed" | "Stun")? = if grab then "Stun" elseif flag and intent.moveId == "FlagHeavy" then flag.heavyStatus else nil
+	state.intents[enemyId] = nil
+	if state.intent == intent then state.intent = nil end
+	syncPrimaryEnemy(state)
+	if target.view.hp == 0 then
+		note(state, "Action", intent.label .. " loses its target.", enemyId)
+		return false
+	end
+	if not chance(state, 100 - dodge(target)) then
+		raise(state, {
+			turn = state.round, kind = "Dodged", actorId = enemyId, targetId = target.view.id,
+			moveId = intent.moveId, vfxKey = vfxKey, message = target.view.displayName .. " dodges " .. intent.label .. ".",
+		})
+		return false
+	end
+	if beginDefense(state, enemy, target, intent, status, vfxKey) then return true end
+	landEnemyAttack(state, enemy, target, intent, status, vfxKey, nil)
+	return false
 end
 
 local function startRound(state: State)
@@ -431,6 +583,10 @@ local function startRound(state: State)
 			else
 				local windup = flagBeat == 1
 				local landing = state.round + (if windup then 1 else 0)
+				local rules = state.enemyRules
+				local blockOnly = (windup and flag.heavyBlockOnly == true)
+					or (rules ~= nil and (if windup then rules.blockOnlyHeavies == true
+						else chance(state, 100 * (rules.blockOnlyJabChance or 0))))
 				state.intents[id] = {
 					id = state.id .. ":" .. id .. ":" .. tostring(landing), actorId = flag.id,
 					moveId = if windup then "FlagHeavy" else "FlagJab",
@@ -438,7 +594,9 @@ local function startRound(state: State)
 					telegraphKind = if windup then "Heavy" else "Attack",
 					estimatedPower = if windup then (flag.heavyPower or 15) else (flag.jabPower or 8),
 					targeting = "Single", stage = if windup then "Windup" else "Scheduled",
-					offensiveInterruptible = windup, uvCancelable = false,
+					offensiveInterruptible = windup and not (rules and rules.uninterruptibleHeavies),
+					uvCancelable = false,
+					blockOnly = if blockOnly then true else nil,
 				}
 			end
 		end
@@ -478,6 +636,134 @@ local function expireAntiRegen(actor: Actor)
 	end
 end
 
+function finishTurn(actor: Actor)
+	local view = actor.view
+	expireAntiRegen(actor)
+	view.primaryAvailable = false
+	view.secondaryAvailable = false
+	view.bonusPrimaryAvailable = false
+	actor.whetstone = false
+	if view.onFireTurnsRemaining > 0 and not actor.fireStartedAfterPrimary then
+		view.onFireTurnsRemaining -= 1
+		if view.onFireTurnsRemaining == 0 then stopFire(actor) end
+	end
+end
+
+local COMPANION_STRIKE: CompanionSkill = { id = "CompanionStrike", label = "Strike", target = "Single", power = 1 }
+local COMPANION_CRIT_PERCENT = 10
+
+local function livingTeam(state: State, team: "Player" | "Enemy"): { Actor }
+	local list: { Actor } = {}
+	for _, id in state.roster do
+		local actor = state.actors[id]
+		if actor and actor.view.team == team and actor.view.hp > 0 then table.insert(list, actor) end
+	end
+	return list
+end
+
+local function hpRatio(actor: Actor): number
+	return actor.view.hp / math.max(1, actor.view.maxHp)
+end
+
+-- Lowest (or highest) current HP; ties keep roster order.
+local function pickByHp(list: { Actor }, lowest: boolean, ratio: boolean?): Actor?
+	local best: Actor? = nil
+	local bestValue = 0
+	for _, actor in list do
+		local value = if ratio then hpRatio(actor) else actor.view.hp
+		if not best or (if lowest then value < bestValue else value > bestValue) then
+			best, bestValue = actor, value
+		end
+	end
+	return best
+end
+
+local function skillReady(actor: Actor, skill: CompanionSkill): boolean
+	return (actor.readyTurnByMove[skill.id] or 0) <= actor.naturalTurns
+end
+
+export type CompanionPlan = { skill: CompanionSkill, targetIds: { string } }
+
+-- What the companion does this turn. Heals go to the most hurt ally once one
+-- drops under half HP (three quarters on Support). Area skills fire when two or
+-- more foes stand. Single hits pick the lowest-HP foe on Aggressive (finish
+-- someone off) and the highest-HP foe otherwise (wear the big one down).
+function Battle.planCompanionTurn(state: State, actor: Actor): CompanionPlan?
+	local foes = livingTeam(state, "Enemy")
+	if #foes == 0 then return nil end
+	local allies = livingTeam(state, "Player")
+	local ready: { CompanionSkill } = {}
+	for _, skill in state.companionSkills or {} do
+		if skillReady(actor, skill) then table.insert(ready, skill) end
+	end
+	local healLine = if state.tactic == "Support" then 0.75 else 0.5
+	for _, skill in ready do
+		if not skill.heal then continue end
+		local hurt = if skill.target == "Self" then actor else pickByHp(allies, true, true)
+		if hurt and hpRatio(hurt) < healLine then return { skill = skill, targetIds = { hurt.view.id } } end
+	end
+	local best: CompanionSkill? = nil
+	if #foes >= 2 then
+		for _, skill in ready do
+			if skill.target == "AllFoes" and skill.power > 0 and (not best or skill.power > best.power) then best = skill end
+		end
+	end
+	if best then
+		local ids: { string } = {}
+		for _, foe in foes do table.insert(ids, foe.view.id) end
+		return { skill = best, targetIds = ids }
+	end
+	for _, skill in ready do
+		if skill.target == "Single" and skill.power > 0 and (not best or skill.power > best.power) then best = skill end
+	end
+	local target = assert(pickByHp(foes, state.tactic == "Aggressive"))
+	return { skill = best or COMPANION_STRIKE, targetIds = { target.view.id } }
+end
+
+local function companionTurn(state: State, actor: Actor)
+	local plan = Battle.planCompanionTurn(state, actor)
+	if not plan then return end
+	local skill = plan.skill
+	local view = actor.view
+	if skill.cooldown then actor.readyTurnByMove[skill.id] = actor.naturalTurns + skill.cooldown + 1 end
+	raise(state, {
+		turn = state.round, kind = "Action", actorId = view.id, targetId = if #plan.targetIds == 1 then plan.targetIds[1] else nil,
+		moveId = skill.id, clipKey = if skill.id == COMPANION_STRIKE.id then "basic" else "skill",
+		message = view.displayName .. " uses " .. skill.label .. ".",
+	})
+	if skill.heal then
+		local target = state.actors[plan.targetIds[1]]
+		local gain = math.min(target.view.maxHp - target.view.hp, math.floor(target.view.maxHp * skill.heal))
+		target.view.hp += gain
+		note(state, "Status", string.format("%s recovers %d HP.", target.view.displayName, gain), target.view.id)
+		return
+	end
+	local raw = Math.basicRaw(state.level, math.max(actor.physical, actor.special)) * skill.power
+	for _, id in plan.targetIds do
+		local target = state.actors[id]
+		if not target or target.view.hp == 0 or state.outcome ~= "InProgress" then continue end
+		local critical = chance(state, COMPANION_CRIT_PERCENT)
+		local damage = if skill.trueDamage
+			then Math.damage({ raw = raw, critical = critical, critMultiplier = Math.critMultiplier(actor.focus), defense = 0, armor = 0, act = state.act, roll = state.random() })
+			else Math.damage({
+				raw = raw, critical = critical, critMultiplier = Math.critMultiplier(actor.focus), defense = target.defense,
+				armor = target.view.armor, guarding = target.view.isDefending, act = state.act, roll = state.random(),
+			})
+		applyDamage(state, actor, target, damage, skill.id, nil, nil, if skill.id == COMPANION_STRIKE.id then "basic" else "skill", critical)
+		if skill.drain and view.hp > 0 then
+			view.hp = math.min(view.maxHp, view.hp + math.floor(damage * skill.drain))
+		end
+		local intent = state.intents[id] or (if id == state.enemyId then state.intent else nil)
+		if skill.freezeTurns and target.view.hp > 0 and intent then
+			state.intents[id] = nil
+			if state.intent == intent then state.intent = nil end
+			syncPrimaryEnemy(state)
+			note(state, "Status", target.view.displayName .. " is frozen and loses " .. intent.label .. ".", id)
+		end
+	end
+	if state.outcome == "InProgress" then addResolve(state, actor, 8) end
+end
+
 local function nextTurn(state: State)
 	state.active = nil
 	while state.outcome == "InProgress" do
@@ -505,8 +791,8 @@ local function nextTurn(state: State)
 		end
 		if view.hp == 0 then continue end
 		if view.team == "Enemy" then
-			enemyTurn(state, view.id)
 			expireAntiRegen(actor)
+			if enemyTurn(state, view.id) then return end
 			continue
 		end
 
@@ -521,27 +807,26 @@ local function nextTurn(state: State)
 		actor.fireStartedAfterPrimary = false
 		if state.round > 1 then view.stamina = math.min(view.maxStamina, view.stamina + 1) end
 		if actor.stunned then note(state, "Status", view.displayName .. " loses the Primary to Stun.", view.id) end
+		if state.companionAuto and view.id ~= PLAYER then
+			if not actor.stunned then companionTurn(state, actor) end
+			actor.stunned = false
+			state.active = nil
+			finishTurn(actor)
+			continue
+		end
 		actor.stunned = false
 		return
 	end
 end
 
 local function endTurn(state: State, actor: Actor)
-	local view = actor.view
-	expireAntiRegen(actor)
-	view.primaryAvailable = false
-	view.secondaryAvailable = false
-	view.bonusPrimaryAvailable = false
-	actor.whetstone = false
-	if view.onFireTurnsRemaining > 0 and not actor.fireStartedAfterPrimary then
-		view.onFireTurnsRemaining -= 1
-		if view.onFireTurnsRemaining == 0 then stopFire(actor) end
-	end
+	finishTurn(actor)
 	nextTurn(state)
 end
 
 local function canAct(state: State, actor: Actor?): Combat.ActionLegality
 	if state.qte then return blocked("Finish the active QTE.") end
+	if state.defense then return blocked("Defend against the incoming attack first.") end
 	return when(state.outcome == "InProgress" and actor ~= nil and state.active == actor.view.id, "Wait for this fighter's turn.")
 end
 
@@ -591,8 +876,19 @@ local function targetOdds(state: State, actor: Actor, move: Encounter.Move, targ
 	local precision = actor.view.precisionPercent + (move.precisionPp or 0)
 	local targetDodge = dodge(target)
 	local hit = if defensive then 100 else Math.hitPercent(targetDodge, precision, move.qte == "HighRiskThreeCheck" or move.trait == "Basic")
+	local damageMin, damageMax
+	if not defensive and move.multiplier then
+		local timing = if move.qte == "HighRiskThreeCheck" then 1 elseif move.qte == "Standard" then 1.10 else 1
+		damageMin, damageMax = Math.damageRange({
+			raw = Math.basicRaw(state.level, Math.scalingStat(move.tag, actor.physical, actor.special)) * move.multiplier,
+			timing = timing, onFire = actor.view.onFireTurnsRemaining > 0, defense = target.defense, armor = view.armor,
+			penetrationPp = if actor.whetstone then 15 else 0, exposurePp = if state.exposed then Limits.ExposedMitigationPp else 0,
+			guarding = view.isDefending, act = state.act,
+		})
+	end
 	return {
 		targetId = view.id, legality = when(valid, "Pick a living target for this move."),
+		damageMin = damageMin, damageMax = damageMax,
 		effectiveDodgePercent = if defensive then 0 else Math.dodgePercent(targetDodge, precision),
 		hitIfExecutedPercent = hit,
 		interruptIfExecutedPercent = if canInterrupt(state, target) and (move.trait == "WindupInterrupt" or move.qte == "HighRiskThreeCheck") then hit else nil,
@@ -750,7 +1046,30 @@ local function redirectView(state: State, actor: Actor?): Combat.RedirectView?
 	return { intentId = intent.id, originalTargetId = intent.targetId, usesRemaining = state.redirects, legality = legality, targets = targets }
 end
 
-local function promptView(challenge: Challenge?): Combat.QtePrompt?
+local function defenseView(defense: Defense): Combat.QtePrompt
+	local intent = defense.intent
+	local checks: { Combat.ManualQteCheck } = {}
+	local windows: { Combat.DodgeWindow } = {}
+	for index, ring in defense.rings do
+		checks[index] = table.clone(ring)
+		windows[index] = { opensAtServerTime = defense.dodges[index].opens, closesAtServerTime = defense.dodges[index].closes }
+	end
+	local current = math.min(defense.nextIndex, #defense.rings)
+	return {
+		id = defense.id, mode = "Manual", kind = if #checks > 1 then "HighRiskThreeCheck" else "Standard", checks = checks,
+		checkResults = table.clone(defense.results), nextCheckIndex = if defense.nextIndex <= #defense.rings then defense.nextIndex else nil,
+		defense = {
+			attackerId = defense.enemyId, targetId = defense.targetId, intentId = intent.id, label = intent.label,
+			telegraphKind = intent.telegraphKind, telegraphAtServerTime = defense.telegraphAt,
+			dodgeOpensAtServerTime = defense.dodges[current].opens, dodgeClosesAtServerTime = defense.dodges[current].closes,
+			dodgeWindows = windows, blockOnly = defense.blockOnly, blockDamageFraction = BLOCK_DAMAGE_FRACTION,
+		},
+	}
+end
+
+local function promptView(state: State): Combat.QtePrompt?
+	if state.defense then return defenseView(state.defense) end
+	local challenge = state.qte
 	if not challenge then return nil end
 	if challenge.mode == "Manual" then
 		local manualChecks: { Combat.ManualQteCheck } = {}
@@ -817,7 +1136,7 @@ function Battle.hudSnapshot(state: State): Combat.BattleHudSnapshot
 			assistAvailableThisRound = companion.hp > 0 and not state.assistUsed, redirect = redirectView(state, active),
 		} else nil,
 		exposure = if state.exposed then { targetId = state.enemyId, mitigationPenaltyPp = Limits.ExposedMitigationPp, exposedFollowUpActorId = exposureOwner } else nil,
-		qteMode = state.mode, qtePrompt = promptView(state.qte), log = table.clone(state.log),
+		qteMode = state.mode, qtePrompt = promptView(state), log = table.clone(state.log),
 	}
 end
 
@@ -893,6 +1212,9 @@ export type ActSetup = {
 	companion: ActCompanion?,
 	-- Stat point bonuses (CharacterStats.bonus). Nil adds nothing.
 	bonus: { power: number, maxHp: number, defense: number, speed: number }?,
+	-- Torment / Raid rules for the enemy side, and the defence ring scale.
+	enemyRules: EnemyRules?,
+	defenseWindowScale: number?,
 }
 
 local function actEnemy(opponent: ActOpponent, level: number, act: number): Actor
@@ -902,8 +1224,28 @@ local function actEnemy(opponent: ActOpponent, level: number, act: number): Acto
 	enemy.view.spriteKey = opponent.spriteKey
 	enemy.view.enemyTier = opponent.enemyTier
 	enemy.view.silhouette = opponent.silhouette
+	enemy.view.appearance = opponent.appearance
+	enemy.view.standId = opponent.standId
+	enemy.view.standSpriteKey = opponent.standSpriteKey
+	enemy.view.rare = opponent.rare
 	enemy.defense = 14
 	return enemy
+end
+
+-- The catalog skills for a companion, found by id or else by label.
+function Battle.companionSkills(companion: ActCompanion): { CompanionSkill }
+	local entry = (if companion.companionId then CompanionCatalog.ById[companion.companionId] else nil)
+		or CompanionCatalog.ByLabel[companion.label]
+	local skills: { CompanionSkill } = {}
+	if not entry then return skills end
+	for _, ability in entry.abilities do
+		table.insert(skills, {
+			id = ability.id, label = ability.name, target = ability.target, power = ability.power,
+			trueDamage = ability.trueDamage, freezeTurns = ability.freezeTurns, heal = ability.heal,
+			drain = ability.drain, cooldown = ability.cooldown,
+		})
+	end
+	return skills
 end
 
 function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> number, clock: () -> number): State
@@ -943,7 +1285,7 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 		enemyId = primary.id, enemyIds = enemyIds, actOpponent = primary, actOpponents = actOpponents,
 		actors = actors, roster = roster, tieOrder = tieOrder,
 		queue = {}, queueIndex = 0, outcome = "InProgress", log = {}, intents = {}, exposed = false,
-		playerMoves = setup.playerMoves,
+		playerMoves = setup.playerMoves, enemyRules = setup.enemyRules, defenseWindowScale = setup.defenseWindowScale,
 		random = random, clock = clock, charges = Limits.PartyBeltCharges, heals = Limits.DirectHealsPerFight,
 		medKit = false, stock = table.clone(setup.stock), tactic = "Aggressive", redirects = 0, assistUsed = false,
 	}
@@ -963,6 +1305,8 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 			companion.view.power = companion.physical
 		end
 		companion.view.speed = setup.companion.speed or companion.view.speed
+		state.companionSkills = setup.companion.skills or Battle.companionSkills(setup.companion)
+		state.companionAuto = setup.companion.auto ~= false
 		state.actors[COMPANION] = companion
 		table.insert(state.roster, 2, COMPANION)
 		state.tieOrder[COMPANION] = 10
@@ -972,8 +1316,8 @@ function Battle.newActEncounter(id: string, setup: ActSetup, random: () -> numbe
 	return state
 end
 
-function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, waveIndex: number)
-	assert(state.outcome == "Victory" and state.actOpponent ~= nil and state.qte == nil and #opponents > 0)
+function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, waveIndex: number, intro: string?)
+	assert(state.outcome == "Victory" and state.actOpponent ~= nil and not qteOpen(state) and #opponents > 0)
 	for _, previousEnemy in state.enemyIds do
 		state.actors[previousEnemy] = nil
 		state.tieOrder[previousEnemy] = nil
@@ -1005,6 +1349,7 @@ function Battle.startNextWaveGroup(state: State, opponents: { ActOpponent }, wav
 	state.outcome = "InProgress"
 	state.exposed = false
 	note(state, "Action", string.format("Wave %d: %s enters.", waveIndex, table.concat(names, " & ")), opponents[1].id)
+	if intro then note(state, "Status", (if opponents[1].rare then "RARE STAND USER! " else "") .. intro, opponents[1].id) end
 	startRound(state)
 	nextTurn(state)
 end
@@ -1124,7 +1469,7 @@ function Battle.submitPrimary(state: State, request: Remote.SandboxPrimaryReques
 	for _, move in movesFor(state, actor) do
 		if move.id ~= request.moveId then continue end
 		local legality = primaryLegality(state, actor, move, request.slot)
-		if not legality.canUse then return reject(state, if state.qte then "QtePending" else "IllegalAction", legality.disabledReason) end
+		if not legality.canUse then return reject(state, if qteOpen(state) then "QtePending" else "IllegalAction", legality.disabledReason) end
 		local targetId = request.targetId or (if move.trait == "Guard" then actor.view.id else "")
 		local target = state.actors[targetId]
 		if not target or not targetOdds(state, actor, move, target).legality.canUse then
@@ -1192,7 +1537,7 @@ function Battle.submitSecondary(state: State, request: Remote.SandboxSecondaryRe
 	local actor = state.actors[request.actorId]
 	if not actor then return reject(state, "IllegalAction", "Unknown fighter.") end
 	local function illegal(reason: string): Remote.SandboxResponse
-		return reject(state, if state.qte then "QtePending" else "IllegalAction", reason)
+		return reject(state, if qteOpen(state) then "QtePending" else "IllegalAction", reason)
 	end
 	if request.kind == "EndTurn" then
 		local legality = endTurnLegality(state, actor)
@@ -1247,7 +1592,7 @@ end
 function Battle.setQteMode(state: State, request: Remote.SandboxQteModeRequest): Remote.SandboxResponse
 	local stale = checkRevision(state, request)
 	if stale then return stale end
-	if state.qte then return reject(state, "QtePending", "Finish the active QTE first.") end
+	if qteOpen(state) then return reject(state, "QtePending", "Finish the active QTE first.") end
 	state.mode = request.qteMode
 	return commit(state)
 end
@@ -1260,7 +1605,7 @@ function Battle.attemptFlagRetreat(state: State, request: Remote.SandboxBattleRe
 	local stale = checkRevision(state, request)
 	if stale then return stale, false end
 	local legality = Battle.retreatLegality(state)
-	if not legality.canUse then return reject(state, if state.qte then "QtePending" else "IllegalAction", legality.disabledReason), false end
+	if not legality.canUse then return reject(state, if qteOpen(state) then "QtePending" else "IllegalAction", legality.disabledReason), false end
 	if actorId ~= PLAYER then return reject(state, "IllegalAction", "Only the player can retreat."), false end
 	local player = state.actors[PLAYER].view
 	local enemy = state.actors[state.enemyId].view
@@ -1287,12 +1632,55 @@ local function checkResult(state: State, challenge: Challenge, hit: boolean)
 	end
 end
 
+-- Several rings: any miss lets the hit land, all perfect dodges it, else a Block.
+local function finalGrade(grades: { Combat.DefenseGrade }): Combat.DefenseGrade
+	local dodged = true
+	for _, grade in grades do
+		if grade == "Miss" then return "Miss" end
+		if grade ~= "Dodge" then dodged = false end
+	end
+	return if dodged then "Dodge" else "Block"
+end
+
+local function gradeDefense(defense: Defense, at: number): Combat.DefenseGrade
+	local ring, dodgeWindow = defense.rings[defense.nextIndex], defense.dodges[defense.nextIndex]
+	if at < ring.opensAtServerTime or at > ring.closesAtServerTime then return "Miss" end
+	if not defense.blockOnly and at >= dodgeWindow.opens and at <= dodgeWindow.closes then return "Dodge" end
+	return "Block"
+end
+
+-- Records the current ring; once the last ring is in, the hit lands.
+local function defendCheck(state: State, defense: Defense, grade: Combat.DefenseGrade)
+	defense.results[defense.nextIndex] = if grade == "Miss" then "Miss" else "Hit"
+	table.insert(defense.grades, grade)
+	defense.nextIndex += 1
+	if defense.nextIndex <= #defense.rings then return end
+	state.defense = nil
+	local enemy, target = state.actors[defense.enemyId], state.actors[defense.targetId]
+	if enemy and target then
+		landEnemyAttack(state, enemy, target, defense.intent, defense.status, defense.vfxKey, finalGrade(defense.grades))
+	end
+	if state.outcome == "InProgress" then nextTurn(state) end
+end
+
 function Battle.nextDeadline(state: State): number?
+	local defense = state.defense
+	if defense then return defense.rings[defense.nextIndex].closesAtServerTime end
 	local challenge = state.qte
 	return if challenge and challenge.mode == "Manual" then challenge.rings[challenge.nextIndex].closesAtServerTime else nil
 end
 
 local function expireChecksAt(state: State, now: number): boolean
+	local expired = false
+	while state.defense and now >= state.defense.rings[state.defense.nextIndex].closesAtServerTime do
+		-- The next ring, or the next enemy's, has a later deadline.
+		defendCheck(state, state.defense, "Miss")
+		expired = true
+	end
+	if expired then
+		state.revision += 1
+		return true
+	end
 	local challenge = state.qte
 	if not challenge or challenge.mode ~= "Manual" then return false end
 	local changed = false
@@ -1311,6 +1699,16 @@ end
 function Battle.submitCheck(state: State, request: Remote.SandboxQteCheckRequest): Remote.SandboxResponse
 	local receivedAt = state.clock()
 	expireChecksAt(state, receivedAt)
+	local defense = state.defense
+	if defense and state.id == request.battleId and defense.id == request.challengeId then
+		if request.checkIndex ~= defense.nextIndex then return reject(state, "InvalidCheck", "Answer the current check in order.") end
+		if request.input ~= "Confirm" then return reject(state, "InvalidCheck", "Use Confirm for this timing check.") end
+		if receivedAt < defense.rings[defense.nextIndex].approachStartsAtServerTime then
+			return reject(state, "InvalidCheck", "Wait for the ring.")
+		end
+		defendCheck(state, defense, gradeDefense(defense, receivedAt))
+		return commit(state)
+	end
 	local challenge = state.qte
 	if state.id ~= request.battleId or not challenge or challenge.id ~= request.challengeId then
 		return reject(state, "ChallengeExpired", "That QTE is no longer active.")

@@ -193,5 +193,9 @@ assert(partCounts[3] == 16 and partCounts[4] == 11 and partCounts[5] == 18)
 for _, id in expectedArrow do assert(seenStands[id]) end
 for _, id in expectedDiscs do assert(seenStands[id]) end
 assert(Build.StandsById.star_platinum.grades.Power == "A+" and Build.StandsById.gold_experience_requiem.grades.Power == "∞")
+assert(#Build.PlayableStands == 24 and table.isfrozen(Build.PlayableStands))
+for _, stand in Build.PlayableStands do
+	assert(stand.playable == true and stand.sheetKey ~= nil)
+end
 
-print("Phase 5 catalogs passed: 5 Parts, 85 encounter entries, both routes, 5 Boss Sets, opt-in evolutions, and 45 Stand records")
+print("Phase 5 catalogs passed: 5 Parts, 85 encounter entries, both routes, 5 Boss Sets, opt-in evolutions, and 45 Stand records (24 playable)")

@@ -15,6 +15,7 @@ local Stats = require("./CharacterStats")
 local Companions = require("../Data/CompanionCatalog")
 local Encounters = require("../Data/ActOneEncounters")
 local BuildCatalog = require("../Data/BuildCatalogData")
+local Economy = require("./Phase4Economy")
 local LoadoutValidator = require("./LoadoutValidator")
 
 export type Profile = {
@@ -33,7 +34,12 @@ export type Profile = {
 	stats: Stats.Spent,
 	equippedLoadout: Loadout.Saved?,
 	starterStand: string?,
+	learnedTechnique: string?,
+	lastDrops: { string }?,
+	trafficClaimedAt: number?,
+	worldBossClaimId: string?,
 	devLevelOverride: number?,
+	tormentUnlocked: number?,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -63,6 +69,8 @@ function Profile.appearance(value: unknown): Appearance.Appearance?
 	local fields = value :: { [string]: unknown }
 	local skin, hair = appearanceOptions(fields.skinToneId, fields.hairStyleId)
 	if not skin or not hair then return nil end
+	local model = fields.model
+	if model ~= nil and model ~= "CustomR6" and model ~= "RobloxAvatar" then return nil end
 	local hex = fields.hairColorHex
 	local color = Starter.DefaultHairColor
 	if hex ~= nil then
@@ -78,7 +86,7 @@ function Profile.appearance(value: unknown): Appearance.Appearance?
 		if not inPalette then return nil end
 		color = selected
 	end
-	return { skinToneId = skin.id, hairStyleId = hair.id, hairColorHex = color }
+	return { skinToneId = skin.id, hairStyleId = hair.id, hairColorHex = color, model = if model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6" }
 end
 
 function Profile.appearanceSprites(appearance: Appearance.Appearance?): Appearance.AppearanceSprites?
@@ -106,13 +114,14 @@ function Profile.decode(value: unknown): Profile?
 
 	local appearance = Profile.appearance(raw.appearance)
 	if raw.appearance ~= nil and not appearance then return nil end
+	if appearance and (raw.appearance :: { [string]: unknown }).model == nil then appearance.model = nil end
 	local actOne = ActBattle.decode(raw.actOne, raw.f1)
 	local progression = Progression.decode(raw.progression)
 	if not actOne or not progression then return nil end
 	local stock: { [string]: number } = {}
 	for id, quantity in raw.stock :: { [string]: unknown } do
 		local item = Starter.Items[id]
-		if not item or not integer(quantity, 0, if item.gearSlot then 1 else 2 ^ 53 - 1) then return nil end
+		if (not item and not Economy.dropDisplay(id)) or not integer(quantity, 0, if item and item.gearSlot then 1 else 2 ^ 53 - 1) then return nil end
 		stock[id] = quantity :: number
 	end
 
@@ -150,14 +159,27 @@ function Profile.decode(value: unknown): Profile?
 	local stats = Stats.decode(raw.stats)
 	if not stats then return nil end
 
+	local lastDrops: { string }? = nil
+	if type(raw.lastDrops) == "table" then
+		local items: { string } = {}
+		for _, id in raw.lastDrops :: { unknown } do
+			if type(id) == "string" and Economy.dropDisplay(id) then table.insert(items, id) end
+		end
+		lastDrops = items
+	end
 	local devLv = if type(raw.devLevelOverride) == "number" and raw.devLevelOverride >= 1
 		then math.clamp(math.floor(raw.devLevelOverride), 1, 100) else nil
+	if raw.tormentUnlocked ~= nil and not integer(raw.tormentUnlocked, 0, ActBattle.MaxTorment) then return nil end
 	return {
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
 		equippedLoadout = LoadoutValidator.shape(raw.equippedLoadout),
 		starterStand = if type(raw.starterStand) == "string" and BuildCatalog.StandsById[raw.starterStand] then raw.starterStand else nil,
-		devLevelOverride = devLv,
+		devLevelOverride = devLv, lastDrops = lastDrops,
+		learnedTechnique = if raw.learnedTechnique == "Hamon" then "Hamon" else nil,
+		worldBossClaimId = if type(raw.worldBossClaimId) == "string" and #raw.worldBossClaimId <= 64 then raw.worldBossClaimId else nil,
+		trafficClaimedAt = if integer(raw.trafficClaimedAt, 0, 2 ^ 53 - 1) then raw.trafficClaimedAt :: number else nil,
+		tormentUnlocked = if raw.tormentUnlocked ~= nil then raw.tormentUnlocked :: number else nil,
 	}
 end
 
@@ -242,6 +264,17 @@ local function inventory(profile: Profile): Inventory.InventoryView
 			})
 		end
 	end
+	local drops: { string } = {}
+	for id, quantity in profile.stock do
+		if quantity > 0 and not Starter.Items[id] and Economy.dropDisplay(id) then table.insert(drops, id) end
+	end
+	table.sort(drops)
+	for _, id in drops do
+		table.insert(entries, {
+			kind = "Stack" :: "Stack", entryId = id, item = assert(Economy.dropDisplay(id)), quantity = profile.stock[id],
+			beltLegality = blocked("This item cannot be put on the battle belt."),
+		})
+	end
 	local gear: { Inventory.GearSlotView } = {}
 	for _, slot in Inventory.GearSlots do
 		table.insert(gear, { slot = slot, entryId = profile.gear[slot], legality = OK })
@@ -258,7 +291,14 @@ function Profile.scene(profile: Profile, tutorial: Save.Profile, destination: De
 	if not tutorial.tutorialCompleted then return { kind = "Tutorial" } end
 	local origin = tutorial.origin
 	if not origin then return { kind = "OriginSelect" } end
-	if profile.actOne.result then return { kind = "ActResults", result = ActBattle.resultView(profile.actOne.result) } end
+	if profile.actOne.result then
+		local result = ActBattle.resultView(profile.actOne.result)
+		for _, id in profile.lastDrops or {} do
+			local item = Economy.dropDisplay(id)
+			if item then table.insert(result.rewards.items, { item = item, quantity = 1 }) end
+		end
+		return { kind = "ActResults", result = result }
+	end
 	if destination == "ActMap" then
 		local route = Starter.ActOneRoutes[origin]
 		local nodes: { Map.NodeView } = {}

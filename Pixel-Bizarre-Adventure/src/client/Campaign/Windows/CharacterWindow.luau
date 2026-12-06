@@ -611,33 +611,46 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 		end
 	end
 
-	-- SKILLS -------------------------------------------------------------------
+	-- SKILLS (Two-Box Layout: EQUIPPED <-> UNEQUIPPED + centered button anchors) -
 	local skillsPage = pages.Skills
-	table.insert(cards, heroCard(skillsPage, "Choose moves for the next fight. Keep a basic attack. Defend is always available."))
-	local skillList = WindowKit.inset(skillsPage, "List", 184, 2, 170, 254, Colors.Row, Colors.RowEdge)
-	local skillDetail = WindowKit.inset(skillsPage, "Detail", 360, 2, 176, 254, Colors.Row, Colors.RowEdge)
-	local skillName = WindowKit.label(skillDetail, "Name", 8, 6, 160, 14, "", MenuKit.SMALL, Colors.GoldHi)
-	local skillKind = WindowKit.label(skillDetail, "Kind", 8, 22, 160, 10, "", MenuKit.TINY, Colors.Muted)
-	local skillCost = WindowKit.label(skillDetail, "Cost", 8, 38, 160, 12, "", MenuKit.TINY, Colors.Text)
-	local skillPower = WindowKit.label(skillDetail, "Power", 8, 52, 160, 12, "", MenuKit.TINY, Colors.Text)
-	local skillText = WindowKit.paragraph(skillDetail, "Text", 8, 72, 160, 106, "", MenuKit.TINY, Colors.Text)
-	local skillStatus = WindowKit.label(skillDetail, "Status", 8, 184, 160, 16, "", MenuKit.SMALL, Colors.Gold)
-	local skillToggle = WindowKit.button(skillDetail, "ToggleMove", 8, 211, 160, 26, "EQUIP", "Normal", MenuKit.SMALL)
+	table.insert(cards, heroCard(skillsPage, "Equip or unequip unlocked combat moves. Keep a basic attack. Defend is always ready."))
+	local eqBox = WindowKit.inset(skillsPage, "EquippedBox", 184, 2, 172, 166, Colors.Row, Colors.Gold)
+	local unBox = WindowKit.inset(skillsPage, "UnequippedBox", 360, 2, 176, 166, Colors.Row, Colors.RowEdge)
+	local eqHeader = WindowKit.label(eqBox, "Title", 6, 4, 160, 12, "EQUIPPED", MenuKit.TINY, Colors.GoldHi)
+	WindowKit.label(unBox, "Title", 6, 4, 164, 12, "UNEQUIPPED / AVAILABLE", MenuKit.TINY, Colors.Cyan)
+	local eqScroll, setEqHeight = WindowKit.scroller(eqBox, "EqScroll", 2, 18, 168, 144)
+	local unScroll, setUnHeight = WindowKit.scroller(unBox, "UnScroll", 2, 18, 172, 144)
+
+	local skillDetail = WindowKit.inset(skillsPage, "Detail", 184, 172, 352, 84, Colors.PanelDark, Colors.RowEdge)
+	local skillName = WindowKit.label(skillDetail, "Name", 8, 6, 196, 14, "", MenuKit.SMALL, Colors.GoldHi)
+	local skillKind = WindowKit.label(skillDetail, "Kind", 8, 22, 196, 10, "", MenuKit.TINY, Colors.Muted)
+	local skillCost = WindowKit.label(skillDetail, "Cost", 8, 34, 98, 12, "", MenuKit.TINY, Colors.Text)
+	local skillPower = WindowKit.label(skillDetail, "Power", 108, 34, 98, 12, "", MenuKit.TINY, Colors.Text)
+	local skillText = WindowKit.paragraph(skillDetail, "Text", 8, 48, 220, 32, "", MenuKit.TINY, Colors.Text)
+	local skillStatus = WindowKit.label(skillDetail, "Status", 232, 6, 112, 14, "", MenuKit.TINY, Colors.Gold, Enum.TextXAlignment.Right)
+	local skillToggle = WindowKit.button(skillDetail, "ToggleMove", 234, 24, 110, 24, "EQUIP", "Normal", MenuKit.TINY)
+	local awaken = WindowKit.button(skillDetail, "AwakenStand", 234, 54, 110, 22, "AWAKEN STAND", "Gold", MenuKit.TINY)
+	awaken.button.Activated:Connect(function() submit({ kind = "AwakenStarterStand" }) end)
+
 	local chosenSkill: CombatTypes.SandboxMoveId = "BasicStrike"
-	local moveScroll, setMoveHeight = WindowKit.scroller(skillList, "Moves", 2, 2, 166, 195)
+	local moveW, moveH = 154, 22
 	type SkillRow = { button: WindowKit.Button }
-	local skillRows: { [CombatTypes.SandboxMoveId]: SkillRow } = {}
+	local eqRows: { [CombatTypes.SandboxMoveId]: SkillRow } = {}
+	local unRows: { [CombatTypes.SandboxMoveId]: SkillRow } = {}
 	for _, move in MoveCatalog.Moves do
-		local button = WindowKit.button(moveScroll, move.id, 4, 0, 154, 22, string.upper(move.label), "Normal", MenuKit.TINY)
-		skillRows[move.id] = { button = button }
-		button.button.Activated:Connect(function()
+		local bEq = WindowKit.button(eqScroll, move.id, 4, 0, moveW, moveH, string.upper(move.label), "Normal", MenuKit.TINY)
+		eqRows[move.id] = { button = bEq }
+		bEq.button.Activated:Connect(function()
+			chosenSkill = move.id
+			rerender()
+		end)
+		local bUn = WindowKit.button(unScroll, move.id, 4, 0, moveW, moveH, string.upper(move.label), "Normal", MenuKit.TINY)
+		unRows[move.id] = { button = bUn }
+		bUn.button.Activated:Connect(function()
 			chosenSkill = move.id
 			rerender()
 		end)
 	end
-	local slotsUsed = WindowKit.label(skillList, "SlotsUsed", 6, 200, 158, 16, "", MenuKit.TINY, Colors.Muted)
-	local awaken = WindowKit.button(skillList, "AwakenStand", 6, 222, 158, 24, "AWAKEN STARTER STAND", "Gold", MenuKit.TINY)
-	awaken.button.Activated:Connect(function() submit({ kind = "AwakenStarterStand" }) end)
 	local function equipped(loadout: LoadoutTypes.View, id: CombatTypes.SandboxMoveId): boolean
 		return id == "Defend" or id == loadout.equipped.finisherMoveId or table.find(loadout.equipped.slotMoveIds, id) ~= nil
 	end
@@ -674,37 +687,48 @@ function CharacterWindow.open(layer: Frame, options: Options): Window
 	end)
 	local function renderSkills(current: Snapshot)
 		local loadout = current.loadout
-		local displayed = 0
+		local eqCount, unCount = 0, 0
 		if loadout and chosenSkill ~= "Defend" and not available(loadout, chosenSkill) then chosenSkill = "BasicStrike" end
 		for _, move in MoveCatalog.Moves do
-			local row = skillRows[move.id]
-			local show = if loadout then (move.id == "Defend" or available(loadout, move.id))
+			local unlocked = if loadout then (move.id == "Defend" or available(loadout, move.id))
 				else table.find(Encounter.Moves, move) ~= nil
-			row.button.frame.Visible = show
-			if not show then continue end
-			row.button.frame.Position = UDim2.fromOffset(4 + 77, 4 + 11 + displayed * 26)
-			displayed += 1
-			row.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
-			row.button.setText((if loadout and equipped(loadout, move.id) then "[E] " else "") .. string.upper(move.label))
+			local isEq = unlocked and (not loadout or equipped(loadout, move.id))
+			local rEq = eqRows[move.id]
+			local rUn = unRows[move.id]
+			rEq.button.frame.Visible = unlocked and isEq
+			rUn.button.frame.Visible = unlocked and not isEq
+			if unlocked and isEq then
+				-- WindowKit.button uses AnchorPoint (0.5, 0.5), so add half width & half height.
+				rEq.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, 4 + moveH / 2 + eqCount * 26)
+				eqCount += 1
+				rEq.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
+				rEq.button.setText("[E] " .. string.upper(move.label))
+			elseif unlocked and not isEq then
+				rUn.button.frame.Position = UDim2.fromOffset(4 + moveW / 2, 4 + moveH / 2 + unCount * 26)
+				unCount += 1
+				rUn.button.setStyle(if move.id == chosenSkill then "Gold" else "Normal")
+				rUn.button.setText(string.upper(move.label))
+			end
 		end
-		setMoveHeight(displayed * 26 + 4)
+		setEqHeight(eqCount * 26 + 8)
+		setUnHeight(unCount * 26 + 8)
 		awaken.frame.Visible = loadout ~= nil and loadout.starterStandReady == true
 		awaken.setEnabled(not busy)
 		local move = MoveCatalog.ById[chosenSkill]
 		local text = SKILL_TEXT[move.id] or { kind = if move.trait == "Finisher" then "FINISHER" else "MOVE", detail = "" }
 		skillName.Text = string.upper(move.label)
 		skillKind.Text = `{text.kind}  ·  SCALES WITH {string.upper(move.tag)}`
-		skillCost.Text = if move.cost > 0 then `COST: {move.cost} STAMINA` else "COST: FREE"
-		skillPower.Text = if move.multiplier > 0 then `POWER: {move.multiplier}x` else "POWER: -"
+		skillCost.Text = if move.cost > 0 then `COST: {move.cost} STA` else "COST: FREE"
+		skillPower.Text = if move.multiplier > 0 then `PWR: {move.multiplier}x` else "PWR: -"
 		skillText.Text = move.description or text.detail
-		slotsUsed.Text = if loadout then `{#loadout.equipped.slotMoveIds} / {loadout.slotLimit} MOVE SLOTS` else ""
+		eqHeader.Text = if loadout then `EQUIPPED ({#loadout.equipped.slotMoveIds}/{loadout.slotLimit})` else "EQUIPPED"
 		local always = move.id == "Defend"
 		local allowed = loadout ~= nil and available(loadout, move.id)
 		local active = loadout ~= nil and equipped(loadout, move.id)
-		skillStatus.Text = if not loadout then "" elseif always then "ALWAYS AVAILABLE" elseif not allowed then "LOCKED"
-			elseif active then "EQUIPPED" else "AVAILABLE"
+		skillStatus.Text = if not loadout then "" elseif always then "ALWAYS READY" elseif not allowed then "LOCKED"
+			elseif active then "EQUIPPED" else "UNEQUIPPED"
 		skillToggle.frame.Visible = not always and allowed and not (active and MoveCatalog.isBasic(move.id))
-		skillToggle.setText(if MoveCatalog.isBasic(move.id) then "SET BASIC" elseif active then "UNEQUIP" else "EQUIP")
+		skillToggle.setText(if MoveCatalog.isBasic(move.id) then "SET BASIC" elseif active then "UNEQUIP ->" else "<- EQUIP")
 		skillToggle.setEnabled(not busy and allowed and not always)
 	end
 

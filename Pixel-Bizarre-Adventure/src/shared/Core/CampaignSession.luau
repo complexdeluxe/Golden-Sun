@@ -17,6 +17,11 @@ local Companions = require("../Data/CompanionCatalog")
 local Battle = require("./BlackSabbathBattle")
 local Lineage = require("./SuccessionProfile")
 local BuildCatalog = require("../Data/BuildCatalogData")
+local Economy = require("./Phase4Economy")
+local Phase4 = require("./Phase4Profile")
+local Inventory = require("../Contracts/InventoryTypes")
+local Item = require("../Contracts/ItemInstanceTypes")
+local FlagRun = require("./FlagRunSession")
 local LoadoutValidator = require("./LoadoutValidator")
 
 export type Store = {
@@ -25,6 +30,7 @@ export type Store = {
 	update: (number, (unknown) -> { [string]: unknown }?) -> (unknown, boolean),
 }
 
+type GearChange = { read slot: Inventory.GearSlot, read entryId: string? }
 type Lease = { sessionId: string, expiresAt: number }
 type Record = {
 	profile: Profile.Profile,
@@ -35,6 +41,7 @@ type Record = {
 	devTechnique: string?,
 	devPhysical: number,
 	devFocus: number,
+	phase4: Phase4.Saved?,
 }
 type State = {
 	sessionId: string,
@@ -47,7 +54,15 @@ type State = {
 	fullRoute: boolean,
 	-- The Act picked in the Part carousel for this session.
 	selectedAct: number?,
-	lastBonusAt: number?,
+	flagRun: FlagRun.Run?,
+	flagFightId: string?,
+	traffic: Map.TrafficOffer?,
+	trafficClickAt: number?,
+	trafficWindow: number?,
+	pendingDrops: { string }?,
+	torment: boolean?,
+	tormentLevel: number?,
+	releaseMode: boolean,
 }
 
 local LEASE_SECONDS = 180
@@ -70,6 +85,7 @@ local function decode(value: unknown): Record?
 		if type(id) ~= "string" or type(expiresAt) ~= "number" or not (expiresAt >= 0 and expiresAt < 2 ^ 53) then return nil end
 		lease = { sessionId = id, expiresAt = expiresAt }
 	end
+	local economy = if raw.phase4 ~= nil then Phase4.decode(raw) else nil
 	local _, lineage = Lineage.decodeRow(raw)
 	local devBuild = if type(raw.devBuild) == "table" then raw.devBuild :: { [string]: unknown } else nil
 	local devTech = if devBuild and type(devBuild.technique) == "string" and devBuild.technique ~= "" then devBuild.technique else nil
@@ -80,7 +96,7 @@ local function decode(value: unknown): Record?
 		tacticalBreadth = lineage ~= nil and (lineage.ranks.tactical_breadth or 0) > 0,
 		devTechnique = devTech,
 		devPhysical = devPhys,
-		devFocus = devFoc,
+		devFocus = devFoc, phase4 = if economy then economy.phase4 else nil,
 	}
 end
 
@@ -220,23 +236,39 @@ local function partyView(record: Record): Hub.PartyView
 	}
 end
 
-local function physicalBonus(record: Record): number
-	return (if record.profile.gear.Weapon == "training-wraps" then 2 else 0) + record.devPhysical
-end
-local function focusBonus(record: Record): number
-	return (if record.profile.gear.Head == "brimmed-cap" then 2 else 0) + record.devFocus
+local function combatStats(record: Record, act: number): (number, number, Stats.Bonus)
+	local profile = record.profile
+	local level = Profile.level(profile)
+	local physical, focus, defense = Economy.starterGearStats(level, profile.gear.Weapon, profile.gear.Head)
+	local bonus = Stats.combatBonus(level, act, profile.stats, defense)
+	local economy = record.phase4
+	if economy then
+		for id in economy.equippedGear do
+			local gear = economy.items[id]
+			if not gear then continue end
+			local stats = Economy.equippedStats(gear)
+			local special = stats.Special or 0
+			physical += (stats.Physical or 0) - special
+			focus += stats.Focus or 0
+			bonus.power += special
+			bonus.maxHp += stats.Health or 0
+			bonus.defense += stats.Defense or 0
+			bonus.speed += stats.Speed or 0
+		end
+	end
+	return physical + record.devPhysical, focus + record.devFocus, bonus
 end
 
 local function statsView(record: Record, origin: Save.Origin?): Hub.StatsView
 	local profile = record.profile
 	local level = Profile.level(profile)
 	local unspent = Stats.unspent(level, profile.stats)
-	local bonus = Stats.bonus(profile.stats)
 	local act = Progression.currentAct(profile.progression, profile.actOne.clears, origin)
+	local physical, focus, bonus = combatStats(record, act)
 	return {
 		level = level, pointsPerLevel = Stats.PointsPerLevel, cap = Stats.Cap, unspent = unspent,
 		spent = table.clone(profile.stats), bonus = bonus,
-		fight = Stats.fight(level, act, physicalBonus(record), focusBonus(record), bonus),
+		fight = Stats.fight(level, act, physical, focus, bonus),
 		spendLegality = if unspent > 0 then { canUse = true } else { canUse = false, disabledReason = "No points left. Each level gives 3." },
 		resetLegality = if Stats.total(profile.stats) > 0 then { canUse = true } else { canUse = false, disabledReason = "No points spent yet." },
 	}
@@ -255,11 +287,64 @@ local function partner(record: Record): Battle.ActCompanion?
 	return companion
 end
 
+-- The first route's authored main opponents bypass generated difficulty scaling.
+local function scaleAuthoredOpponents(fight: ActBattle.Fight, scale: number)
+	if scale == 1 or (fight.attempt.act or 1) ~= 1 then return end
+	local node = fight.attempt.nodeId
+	if node ~= "F1" and node ~= "F2" and node ~= "D1" then return end
+	for index, group in fight.waves do
+		local opponent = table.clone(group[1])
+		local hp = math.max(1, math.round((opponent.hp or 46) * scale))
+		opponent.hp = hp
+		opponent.jabPower = math.max(1, math.round((opponent.jabPower or 8) * scale))
+		opponent.heavyPower = math.max(1, math.round((opponent.heavyPower or 15) * scale))
+		group[1] = opponent
+		if index == 1 then
+			local battle = fight.battle
+			local enemy = battle.actors[opponent.id]
+			enemy.view.maxHp, enemy.view.hp = hp, hp
+			local intent = battle.intents[opponent.id]
+			if intent then intent.estimatedPower = math.max(1, math.round(intent.estimatedPower * scale)) end
+			battle.actOpponent = opponent
+			assert(battle.actOpponents)[opponent.id] = opponent
+		end
+	end
+end
+
 local function scene(state: State): Hub.Scene
 	local fight = currentFight(state)
 	if fight then return { kind = "ActEncounter", encounter = ActBattle.encounter(fight) } end
 	local record = state.record
-	local base = Profile.scene(record.profile, record.tutorial, state.destination)
+	local profile = record.profile
+	if state.flagRun and state.flagRun.phase ~= "Complete" and profile.actOne.result then
+		profile = table.clone(profile)
+		profile.actOne = table.clone(profile.actOne)
+		profile.actOne.result = nil
+	end
+	local base = Profile.scene(profile, record.tutorial, state.destination)
+	local economy = record.phase4
+	if base.kind == "Hub" and economy then
+		local ids: { string } = {}
+		for id in economy.items do table.insert(ids, id) end
+		table.sort(ids)
+		for _, id in ids do
+			local item: Item.ItemInstance = economy.items[id]
+			local known = Starter.Items[item.familyId]
+			local display: Inventory.ItemDisplay = if known then known.display else { itemId = item.familyId, label = item.familyId, description = "", iconKey = nil }
+			local lines: { string } = {}
+			for stat, value in Economy.equippedStats(item) do table.insert(lines, string.format("%+g %s", value, stat)) end
+			table.sort(lines)
+			table.insert(base.inventory.entries, {
+				kind = "Gear" :: "Gear", entryId = id, item = display, slot = item.slot, tier = item.tier,
+				rarity = item.rarity, baseStatLines = lines, equipLegality = { canUse = true :: true },
+			})
+			if economy.equippedGear[id] then
+				for _, slot in base.inventory.gear do
+					if slot.slot == item.slot then slot.entryId = id; break end
+				end
+			end
+		end
+	end
 	if state.fullRoute and base.kind == "ActMap" then
 		local origin = assert(record.tutorial.origin)
 		return routeMap(record.profile, origin, chooseAct(record.profile, state.selectedAct, origin))
@@ -270,7 +355,12 @@ end
 local function snapshot(state: State): Hub.CampaignSnapshot
 	local record = state.record
 	local origin = record.tutorial.origin
+	local loadout = if origin then LoadoutValidator.view(record.profile.equippedLoadout, origin, slotLimit(record, origin),
+		record.profile.starterStand, record.devTechnique or record.profile.learnedTechnique) else nil
+	if loadout and state.releaseMode then loadout.starterStandReady = false end
 	return {
+		flagRun = if state.flagRun then FlagRun.view(state.flagRun) else nil,
+		traffic = if state.traffic then table.clone(state.traffic) else nil,
 		sessionId = state.sessionId, revision = state.revision,
 		character = {
 			appearance = record.profile.appearance,
@@ -285,8 +375,8 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		focusPart = focusPart(record.profile, record.tutorial.origin),
 		party = partyView(record),
 		stats = statsView(record, origin),
-		loadout = if origin then LoadoutValidator.view(record.profile.equippedLoadout, origin, slotLimit(record, origin),
-			record.profile.starterStand, record.devTechnique) else nil,
+		loadout = loadout,
+		tormentUnlocked = record.profile.tormentUnlocked or 0,
 	}
 end
 
@@ -296,7 +386,8 @@ end
 
 local function new(
 		store: Store, clock: () -> number, makeId: () -> string, battleClock: (() -> number)?, random: (() -> number)?,
-	bridge: Progression.Bridge?
+	bridge: Progression.Bridge?, releaseMode: boolean?,
+	worldBoss: { read hit: (number, number) -> (), read reward: (number, string) -> string?, read acknowledge: (number, string) -> () }?
 )
 	local sessions: { [number]: State } = {}
 	local battleNow = battleClock or clock
@@ -304,7 +395,7 @@ local function new(
 
 	local function transact(
 		userId: number, id: string, operation: "Acquire" | "Renew" | "Write" | "Release",
-		profile: Profile.Profile?, expectedWriteRevision: number?
+		profile: Profile.Profile?, expectedWriteRevision: number?, gearChange: GearChange?
 	): (Record?, Remote.CampaignErrorCode, Record?)
 		local rejection: Remote.CampaignErrorCode = "SaveUnavailable"
 		local newerRecord: Record? = nil
@@ -335,6 +426,23 @@ local function new(
 			raw.version = record.tutorial.version
 			raw.tutorialCompleted = record.tutorial.tutorialCompleted
 			raw.origin = record.tutorial.origin
+			if gearChange then
+				local phase = record.phase4
+				local entryId = gearChange.entryId
+				if not phase or (entryId and (not phase.items[entryId] or phase.items[entryId].slot ~= gearChange.slot)) then
+					rejection = "IllegalAction"
+					return nil
+				end
+				local nextPhase = table.clone(phase)
+				nextPhase.equippedGear = table.clone(phase.equippedGear)
+				for itemId in phase.equippedGear do
+					local item = phase.items[itemId]
+					if item and item.slot == gearChange.slot then nextPhase.equippedGear[itemId] = nil end
+				end
+				if entryId then nextPhase.equippedGear[entryId] = true end
+				nextPhase.revision += 1
+				raw.phase4 = nextPhase
+			end
 			if profile then
 				-- Patch only campaign-owned fields on the current row, including its shared wallet.
 				local current = raw.campaign
@@ -352,6 +460,10 @@ local function new(
 				campaign.stats = profile.stats
 				campaign.equippedLoadout = profile.equippedLoadout
 				campaign.starterStand = profile.starterStand
+				campaign.learnedTechnique = profile.learnedTechnique
+				campaign.lastDrops = profile.lastDrops
+				campaign.trafficClaimedAt = profile.trafficClaimedAt
+				campaign.worldBossClaimId = profile.worldBossClaimId
 				campaign.devLevelOverride = profile.devLevelOverride
 				raw.campaign = campaign
 			elseif raw.campaign == nil then
@@ -372,6 +484,9 @@ local function new(
 			state.destination = "Hub"
 			state.fight = nil
 			state.finishedBattles = {}
+			state.flagRun = nil
+			state.pendingDrops = nil
+			state.traffic = nil
 		end
 		if record.writeRevision ~= state.record.writeRevision
 			or record.tutorial.tutorialCompleted ~= state.record.tutorial.tutorialCompleted
@@ -379,10 +494,15 @@ local function new(
 			or record.tacticalBreadth ~= state.record.tacticalBreadth
 			or record.devTechnique ~= state.record.devTechnique
 			or record.devPhysical ~= state.record.devPhysical
-			or record.devFocus ~= state.record.devFocus then
+			or record.devFocus ~= state.record.devFocus
+			or (if record.phase4 then record.phase4.revision else 0) ~= (if state.record.phase4 then state.record.phase4.revision else 0) then
 			state.revision += 1
 		end
 		state.record = record
+		if state.flagRun and state.flagFightId and record.profile.actOne.pending
+			and record.profile.actOne.pending.battleId == state.flagFightId then
+			state.flagRun.phase = "Fighting"
+		end
 	end
 
 	local function drain(userId: number, state: State): boolean
@@ -428,6 +548,11 @@ local function new(
 		if not fight then return nil end
 		local result = ActBattle.result(fight)
 		if not result then return nil end
+		local run = state.flagRun
+		local inRun = run ~= nil and run.phase == "Fighting"
+		local won = result.outcome == "Clear"
+		local intermediate = inRun and assert(run).step == 1 and won
+		if intermediate then result.yen, result.levels = 0, 0 end
 		local saved = state.record.profile.actOne.result
 		if not saved or saved.attempt.battleId ~= fight.attempt.battleId then
 			if not retry or not currentFight(state) or battleNow() < state.settleAfter then return nil end
@@ -439,7 +564,7 @@ local function new(
 			local act, id = attempt.act or 1, attempt.nodeId
 			local first = attempt.mode == "FirstClear"
 			profile.progression = table.clone(profile.progression)
-			if result.outcome == "Clear" and first then
+			if won and first and not intermediate then
 				local clears = table.clone(clearsFor(profile, act))
 				clears[id] = true
 				if act == 1 then
@@ -449,7 +574,7 @@ local function new(
 					profile.progression.clears[tostring(act)] = clears
 				end
 			end
-			if bridge and attempt.lifeId and first
+			if bridge and attempt.lifeId and first and not intermediate
 				and (result.outcome == "Clear" or (id == "Castle" and result.outcome == "Defeat")) then
 				profile.progression.pending = {
 					lifeId = attempt.lifeId, battleId = attempt.battleId, act = act, part = Progression.part(fight.origin, act).storyPart,
@@ -460,6 +585,29 @@ local function new(
 			profile.actOne = progress
 			profile.yen += result.yen
 			profile.stock = table.clone(profile.stock)
+			if won and not intermediate then
+				local part = Progression.part(fight.origin, act).storyPart
+				local node = Progression.node(fight.origin, act, id)
+				if node.kind == "Flag" then
+					local curU = profile.tormentUnlocked or 0
+					if curU == 0 then
+						profile.tormentUnlocked = 1
+					elseif state.tormentLevel and state.tormentLevel >= curU and curU < ActBattle.MaxTorment then
+						profile.tormentUnlocked = curU + 1
+					end
+				end
+				if not state.pendingDrops then
+					local firstArrow = fight.origin == "Part3_Stand" and not profile.starterStand
+						and (profile.stock["stand-arrow:3"] or 0) == 0
+					state.pendingDrops = Economy.rollCampaignDrops(part, node.kind, first, state.torment == true, firstArrow, roll)
+				end
+				profile.lastDrops = state.pendingDrops
+				for _, drop in assert(state.pendingDrops) do
+					profile.stock[drop] = (profile.stock[drop] or 0) + 1
+				end
+			else
+				profile.lastDrops = nil
+			end
 			for _, entryId in profile.belt do
 				local itemId = Starter.Items[entryId].beltItemId
 				if itemId then
@@ -476,6 +624,11 @@ local function new(
 			replaceRecord(state, record)
 		end
 		if not drain(userId, state) then return nil end
+		if inRun and state.flagRun == run then
+			local actor = fight.battle.actors.player.view
+			FlagRun.endFight(assert(run), won, actor.hp, actor.resolve)
+		end
+		state.pendingDrops = nil
 		local campaign = snapshot(state)
 		state.finishedBattles[fight.attempt.battleId] = { ok = true, snapshot = ActBattle.snapshot(fight), campaignSnapshot = campaign }
 		state.fight = nil
@@ -499,6 +652,23 @@ local function new(
 		return nil
 	end
 
+	local sources: { Map.TrafficSource } = { "GoldenCar", "GoldenTrain", "DiamondCar", "DiamondTrain" }
+	local function refreshTraffic(userId: number, state: State)
+		local seconds = clock()
+		local window = seconds - seconds % 20
+		if state.trafficWindow == window then
+			if state.traffic and state.traffic.expiresAt <= seconds then state.traffic = nil end
+			return
+		end
+		state.traffic, state.trafficWindow, state.trafficClickAt = nil, window, nil
+		local kind = scene(state).kind
+		if (kind ~= "Hub" and kind ~= "ActMap") or seconds >= window + 12
+			or (state.record.profile.trafficClaimedAt or -1) >= window then return end
+		local source = sources[(window // 20 + userId) % #sources + 1]
+		state.traffic = { id = makeId(), source = source, expiresAt = window + 12, clicks = 0,
+			requiredClicks = if source == "DiamondCar" or source == "DiamondTrain" then 3 else 1 }
+	end
+
 	local function get(userId: number): Remote.CampaignResponse
 		local state = sessions[userId]
 		if not state then
@@ -508,7 +678,7 @@ local function new(
 			local opened: State = {
 				sessionId = id, revision = 1, record = record,
 				destination = if record.profile.actOne.pending then "ActMap" else "Hub",
-				finishedBattles = {}, settleAfter = 0, fullRoute = bridge ~= nil,
+				finishedBattles = {}, settleAfter = 0, fullRoute = bridge ~= nil, releaseMode = releaseMode == true,
 			}
 			state = opened
 			sessions[userId] = opened
@@ -520,6 +690,7 @@ local function new(
 		end
 		local settled = settle(userId, state, true)
 		if not settled and not state.fight then drain(userId, state) end
+		refreshTraffic(userId, state)
 		return { ok = true, snapshot = settled or snapshot(state) }
 	end
 
@@ -532,29 +703,64 @@ local function new(
 		if rejected then return rejected end
 		local settled = settle(userId, state, true)
 		if not settled and not state.fight then drain(userId, state) end
+		refreshTraffic(userId, state)
 		return { ok = true, snapshot = settled or snapshot(state) }
 	end
 
-	local function submit(userId: number, request: Remote.CampaignActionRequest): Remote.CampaignResponse
+	local function submit(userId: number, incoming: Remote.CampaignActionRequest): Remote.CampaignResponse
 		local state = sessions[userId]
 		if not state then return reject("NotReady", "Open the campaign first.", nil) end
 		if assert(state.record.lease).expiresAt <= clock() then
 			sessions[userId] = nil
 			return reject("ProfileLocked", "Campaign session expired. Refresh to reconnect.", nil)
 		end
-		if state.sessionId ~= request.sessionId or state.revision ~= request.expectedRevision then
+		if state.sessionId ~= incoming.sessionId or state.revision ~= incoming.expectedRevision then
 			return reject("StaleRevision", "Campaign state changed. Try again.", state)
 		end
 
 		if not drain(userId, state) then
 			return reject("SaveUnavailable", "Progression is still saving. Try again.", state)
 		end
-		if state.revision ~= request.expectedRevision then return reject("StaleRevision", "Refresh the committed progression.", state) end
+		if state.revision ~= incoming.expectedRevision then return reject("StaleRevision", "Refresh the committed progression.", state) end
+		local translated: Remote.CampaignActionRequest? = nil
+		local selectedPath: Map.FlagPath? = nil
+		local supply: Map.SupplyChoice? = nil
+		local continuation: FlagRun.Run? = nil
+		local run = state.flagRun
+		if incoming.kind == "ChooseFlagPath" then
+			if not run or run.id ~= incoming.runId or run.phase ~= "ChoosePath"
+				or (incoming.path == "SupplyCache") ~= (incoming.supply ~= nil) then
+				return reject("IllegalAction", "Choose a path for the active Flag.", state)
+			end
+			selectedPath, supply = incoming.path, incoming.supply
+			translated = { kind = "StartNode" :: "StartNode", sessionId = state.sessionId, expectedRevision = state.revision,
+				nodeId = run.nodeId, playOptionId = run.optionId }
+		elseif incoming.kind == "ContinueFlagRun" then
+			if not run or run.id ~= incoming.runId then return reject("IllegalAction", "That Flag run is closed.", state) end
+			if run.phase == "ChooseNext" and not incoming.nodeId then
+				run.step, run.phase = 2, "ChoosePath"
+				state.revision += 1
+				return { ok = true, snapshot = snapshot(state) }
+			end
+			if run.phase ~= "Complete" or not run.hp or run.hp <= 0 or not incoming.nodeId
+				or incoming.nodeId == run.nodeId or not incoming.playOptionId then
+				return reject("IllegalAction", "Choose the next available Flag.", state)
+			end
+			continuation = run
+			translated = { kind = "PrepareFlagRun" :: "PrepareFlagRun", sessionId = state.sessionId, expectedRevision = state.revision,
+				nodeId = assert(incoming.nodeId), playOptionId = assert(incoming.playOptionId), lobbyId = nil }
+		end
+		local request: Remote.CampaignActionRequest = translated or incoming
 		local entryScene = scene(state)
+		if continuation and entryScene.kind == "ActResults" then
+			local record = state.record
+			local origin = assert(record.tutorial.origin)
+			entryScene = routeMap(record.profile, origin, continuation.act)
+		end
 		local enteringMap = (request.kind == "Navigate" and request.destination == "ActMap") or request.kind == "OpenPart"
 			and (entryScene.kind == "Hub" or entryScene.kind == "ActResults" or entryScene.kind == "ActMap")
 		local life: Progression.Life? = nil
-		if bridge and (enteringMap or (request.kind == "StartNode" and entryScene.kind == "ActMap")) then
+		if bridge and (enteringMap or ((request.kind == "StartNode" or request.kind == "PrepareFlagRun") and entryScene.kind == "ActMap")) then
 			life = bridge.life(userId, request.kind == "Navigate" or request.kind == "OpenPart")
 			if not life then return reject("SaveUnavailable", "Could not open the lineage ledger.", state) end
 			if life.settled then return reject("IllegalAction", "This life has ended. Begin the next life at the Hub.", state) end
@@ -577,8 +783,9 @@ local function new(
 				if request.kind == "StartNode" then return reject("StaleRevision", "Campaign life changed. Choose the stage again.", state) end
 			end
 		end
-		local currentScene = scene(state)
+		local currentScene = if continuation then entryScene else scene(state)
 		local updated: Profile.Profile? = nil
+		local gearChange: GearChange? = nil
 		if request.kind == "Navigate" or request.kind == "OpenPart" then
 			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" and currentScene.kind ~= "ActResults" then
 				return reject("IllegalAction", "Finish the current scene first.", state)
@@ -598,14 +805,15 @@ local function new(
 				destination = request.destination
 			end
 			state.destination = destination
-			if currentScene.kind ~= "ActResults" then
+			if currentScene.kind ~= "ActResults" and state.record.profile.actOne.result == nil then
+				state.flagRun = nil
 				state.revision += 1
 				return { ok = true, snapshot = snapshot(state) }
 			end
 			updated = table.clone(state.record.profile)
 			updated.actOne = table.clone(updated.actOne)
 			updated.actOne.result = nil
-		elseif request.kind == "StartNode" then
+		elseif request.kind == "StartNode" or request.kind == "PrepareFlagRun" then
 			if currentScene.kind ~= "ActMap" then return reject("IllegalAction", "Open the Act Map first.", state) end
 			local profile = state.record.profile
 			local finalAttempt = request.nodeId == "Castle" and life ~= nil and life.isFinalAttempt
@@ -618,10 +826,20 @@ local function new(
 				end
 			end
 			if not option then return reject("NodeLocked", "Clear the previous node first.", state) end
-			-- Support optional :hard (+20%) / :extreme (+45%) difficulty suffixes on non-Castle nodes.
+			-- Support :torment{N} (Flags) and :hard / :extreme suffixes.
 			local rawOptId = request.playOptionId
 			local diffMult = 1
-			if request.nodeId ~= "Castle" then
+			local torment = false
+			local tormentLevel: number? = nil
+			local targetNode = Progression.node(assert(state.record.tutorial.origin), currentScene.map.act, request.nodeId)
+			local tormentSuffix, tormentDigits = string.match(rawOptId, "(:torment(%d*))$")
+			if tormentSuffix then
+				torment = true
+				local parsed = if tormentDigits ~= "" then tonumber(tormentDigits) else 1
+				tormentLevel = math.clamp(parsed or 1, 1, ActBattle.MaxTorment)
+				diffMult = if targetNode.kind == "Flag" then 1 else 1.65
+				rawOptId = string.sub(rawOptId, 1, #rawOptId - #tormentSuffix)
+			elseif request.nodeId ~= "Castle" then
 				if string.sub(rawOptId, -8) == ":extreme" then
 					diffMult = 1.45
 					rawOptId = string.sub(rawOptId, 1, -9)
@@ -634,6 +852,26 @@ local function new(
 			if rawOptId ~= optionId then
 				return reject("IllegalAction", if finalAttempt then "Final attempt: confirm that defeat ends this generation."
 					else "Choose the available play option.", state)
+			end
+			if request.kind == "PrepareFlagRun" then
+				local origin = assert(state.record.tutorial.origin)
+				if Progression.node(origin, currentScene.map.act, request.nodeId).kind ~= "Flag" or state.fight
+					or (run and run.phase ~= "Complete")
+					or (continuation and (not profile.actOne.result or profile.actOne.result.outcome ~= "Clear")) then
+					return reject("IllegalAction", "Choose an available Flag.", state)
+				end
+				state.flagRun = FlagRun.new(makeId(), currentScene.map.act, request.nodeId, request.playOptionId,
+					if continuation then continuation.resolve else nil, request.lobbyId)
+				state.revision += 1
+				return { ok = true, snapshot = snapshot(state) }
+			end
+			if run and run.phase ~= "Complete" and not selectedPath then
+				return reject("IllegalAction", "Choose a path for the active Flag or return to the Hub.", state)
+			end
+			local scale, heal, power, price = 1, 0, 0, 0
+			if selectedPath then
+				scale, heal, power, price = FlagRun.modifiers(selectedPath, supply, if selectedPath == "RareEvent" then roll() else 0)
+				if profile.yen < price then return reject("InsufficientYen", "You need 12 Yen for the supply cache.", state) end
 			end
 			local fight = state.fight
 			if fight and fight.attempt.nodeId ~= request.nodeId then
@@ -658,17 +896,38 @@ local function new(
 					kitId = if bridge then (if origin == "Part1_Hamon" then "hamon" else "stand_origin") else nil,
 				}
 				local loadout = LoadoutValidator.effective(profile.equippedLoadout, origin, slotLimit(state.record, origin),
-					profile.starterStand, state.record.devTechnique)
+					profile.starterStand, state.record.devTechnique or profile.learnedTechnique)
 				local standEntry = if profile.starterStand then BuildCatalog.StandsById[profile.starterStand] else nil
 				local standSheetKey = if standEntry then standEntry.sheetKey else nil
+				local physical, focus, bonus = combatStats(state.record, currentScene.map.act)
+				bonus.power += power
 				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
-					physicalBonus(state.record), focusBonus(state.record), partner(state.record), roll, battleNow, Stats.bonus(profile.stats),
-					LoadoutValidator.battleMoves(loadout), standSheetKey, diffMult)
+					physical, focus, partner(state.record), roll, battleNow, bonus,
+					LoadoutValidator.battleMoves(loadout), standSheetKey, diffMult * scale, tormentLevel)
+				scaleAuthoredOpponents(fight, diffMult * scale)
+				if selectedPath and run then
+					local actor = fight.battle.actors.player.view
+					actor.hp = math.min(actor.maxHp, (run.hp or actor.maxHp) + math.floor(actor.maxHp * heal))
+					actor.resolve = run.resolve
+					if actor.resolve == Combat.Phase2Limits.MaxResolve then
+						actor.onFireTurnsRemaining, actor.finisherReady = Combat.Phase2Limits.OnFireTurns, true
+					end
+				end
+				state.torment = torment
+				state.tormentLevel = tormentLevel
 				state.fight = fight
+				state.flagFightId = if selectedPath then fight.attempt.battleId else nil
 			end
 			updated = table.clone(profile)
 			updated.actOne = table.clone(profile.actOne)
 			updated.actOne.pending = assert(fight).attempt
+			updated.actOne.result = nil
+			updated.lastDrops = nil
+			updated.yen -= price
+			if price > 0 then
+				updated.stock = table.clone(profile.stock)
+				updated.stock["tonio-water"] = (updated.stock["tonio-water"] or 0) + 1
+			end
 			local playedAct = currentScene.map.act
 			if profile.progression.starterPurseRank ~= nil or (bridge and profile.progression.lastAct ~= playedAct) then
 				updated.progression = table.clone(profile.progression)
@@ -676,6 +935,7 @@ local function new(
 				if bridge then updated.progression.lastAct = playedAct end
 			end
 		elseif request.kind == "AwakenStarterStand" then
+			if state.releaseMode then return reject("IllegalAction", "Earn a Stand Arrow in Part 3.", state) end
 			if currentScene.kind ~= "Hub" or state.record.tutorial.origin ~= "Part3_Stand" then
 				return reject("IllegalAction", "The Stand origin awakens its starter at the Hub.", state)
 			end
@@ -691,7 +951,7 @@ local function new(
 			end
 			local loadout = LoadoutValidator.shape(request.loadout)
 			if not loadout then return reject("InvalidRequest", "Choose distinct moves and exactly one basic attack.", state) end
-			if not LoadoutValidator.allowed(loadout, origin, slotLimit(state.record, origin), state.record.profile.starterStand, state.record.devTechnique) then
+			if not LoadoutValidator.allowed(loadout, origin, slotLimit(state.record, origin), state.record.profile.starterStand, state.record.devTechnique or state.record.profile.learnedTechnique) then
 				return reject("IllegalAction", "This build cannot equip the selected moves.", state)
 			end
 			updated = table.clone(state.record.profile)
@@ -714,21 +974,87 @@ local function new(
 				table.insert(grown, offer.companionId)
 				updated.party = grown
 			end
+		elseif request.kind == "SetGearSlot" and state.record.phase4 then
+			if currentScene.kind ~= "Hub" then return reject("IllegalAction", "Return to the Hub to equip gear.", state) end
+			local item = if request.entryId then state.record.phase4.items[request.entryId] else nil
+			if item then
+				if item.slot ~= request.slot then return reject("IllegalAction", "Choose gear for that slot.", state) end
+				updated = table.clone(state.record.profile)
+				updated.gear = table.clone(updated.gear)
+				updated.gear[request.slot] = nil
+				gearChange = { slot = request.slot, entryId = item.uuid }
+			else
+				local profile, code, message = Profile.update(state.record.profile, request, state.record.tutorial)
+				if not profile then return reject(code or "IllegalAction", message or "Action is unavailable.", state) end
+				updated = profile
+				gearChange = { slot = request.slot, entryId = nil }
+			end
+		elseif request.kind == "UseObtainment" then
+			if currentScene.kind ~= "Hub" or (state.record.profile.stock[request.itemId] or 0) < 1 then
+				return reject("IllegalAction", "Use an owned obtainment item at the Hub.", state)
+			end
+			updated = table.clone(state.record.profile)
+			if request.itemId == "hamon-catalyst" then
+				if updated.learnedTechnique then return reject("IllegalAction", "Hamon is already unlocked.", state) end
+				updated.learnedTechnique = "Hamon"
+			else
+				local source, part = string.match(request.itemId, "^stand%-(%a+):([345])$")
+				local pool: { string } = {}
+				for _, stand in BuildCatalog.Stands do
+					if stand.storyPart == tonumber(part) and ((source == "arrow" and stand.arrowCore) or (source == "disc" and stand.bossDisc)) then
+						table.insert(pool, stand.id)
+					end
+				end
+				if #pool == 0 then return reject("IllegalAction", "This item does not grant a Stand or technique.", state) end
+				updated.starterStand = pool[math.clamp(math.floor(roll() * #pool) + 1, 1, #pool)]
+			end
+			updated.equippedLoadout = nil
+			updated.stock = table.clone(updated.stock)
+			updated.stock[request.itemId] -= 1
+		elseif request.kind == "ClaimWorldBoss" then
+			local profile = state.record.profile
+			local drop = if worldBoss then worldBoss.reward(userId, request.bossId) else nil
+			if worldBoss and profile.worldBossClaimId == request.bossId then
+				worldBoss.acknowledge(userId, request.bossId)
+			end
+			if not drop or profile.worldBossClaimId == request.bossId or not Economy.dropDisplay(drop) then
+				return reject("IllegalAction", "No unclaimed World Boss reward.", state)
+			end
+			updated = table.clone(profile)
+			updated.worldBossClaimId = request.bossId
+			updated.stock = table.clone(updated.stock)
+			updated.stock[drop] = (updated.stock[drop] or 0) + 1
+		elseif request.kind == "ClickTraffic" then
+			local offer = state.traffic
+			local seconds = clock()
+			if (currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap") or not offer or offer.id ~= request.offerId
+				or offer.expiresAt <= seconds or (state.record.profile.trafficClaimedAt or -1) >= assert(state.trafficWindow)
+				or (state.trafficClickAt and battleNow() - state.trafficClickAt < 0.12) then
+				return reject("IllegalAction", "This traffic reward is unavailable.", state)
+			end
+			if offer.clicks + 1 < offer.requiredClicks then
+				offer.clicks += 1
+				state.trafficClickAt = battleNow()
+				state.revision += 1
+				return { ok = true, snapshot = snapshot(state) }
+			end
+			updated = table.clone(state.record.profile)
+			local train = offer.source == "GoldenTrain" or offer.source == "DiamondTrain"
+			updated.yen += if offer.requiredClicks == 3 then (if train then 180 else 70) else (if train then 100 else 35)
+			updated.trafficClaimedAt = seconds
+			if offer.requiredClicks == 3 then
+				updated.stock = table.clone(updated.stock)
+				updated.stock["diamond-cache"] = (updated.stock["diamond-cache"] or 0) + 1
+			end
 		elseif request.kind == "ClaimBonusYen" then
 			if currentScene.kind ~= "Hub" and currentScene.kind ~= "ActMap" then
 				return reject("IllegalAction", "Claim bonus Yen from the Hub or Act map.", state)
 			end
 			local source = request.source
-			local cap = if source == "GoldenCar" then 35 elseif source == "GoldenTrain" then 100 elseif source == "Expedition" then 150 else 0
+			local cap = if source == "Expedition" then 150 else 0
 			local amount = request.amount
 			if cap == 0 or type(amount) ~= "number" or amount < 1 or amount > cap or amount % 1 ~= 0 then
 				return reject("InvalidRequest", "Invalid bonus Yen amount.", state)
-			end
-			if (source == "GoldenCar" or source == "GoldenTrain") and state.lastBonusAt and (clock() - state.lastBonusAt) < 3 then
-				return reject("IllegalAction", "Bonus cooldown active.", state)
-			end
-			if source == "GoldenCar" or source == "GoldenTrain" then
-				state.lastBonusAt = clock()
 			end
 			updated = table.clone(state.record.profile)
 			updated.yen += amount
@@ -747,7 +1073,7 @@ local function new(
 			if not profile then return reject(code or "IllegalAction", message or "Action is unavailable.", state) end
 			updated = profile
 		end
-		local current, failure, newerRecord = transact(userId, state.sessionId, "Write", updated, state.record.writeRevision)
+		local current, failure, newerRecord = transact(userId, state.sessionId, "Write", updated, state.record.writeRevision, gearChange)
 		if not current then
 			if request.kind == "StartNode" and failure ~= "SaveUnavailable" and failure ~= "StaleRevision" then state.fight = nil end
 			if failure == "ProfileLocked" then
@@ -765,8 +1091,28 @@ local function new(
 		end
 
 		replaceRecord(state, current)
+		if request.kind == "ClickTraffic" then state.traffic = nil end
+		if request.kind == "ClaimWorldBoss" and worldBoss then worldBoss.acknowledge(userId, request.bossId) end
+		if selectedPath and run then
+			run.phase = "Fighting"
+		elseif request.kind == "StartNode" or request.kind == "Navigate" or request.kind == "OpenPart" then
+			state.flagRun = nil
+		end
 		if request.kind ~= "StartNode" and not currentFight(state) then state.fight = nil end
 		return { ok = true, snapshot = snapshot(state) }
+	end
+
+	local function reportBossDamage(userId: number, fight: ActBattle.Fight, before: number)
+		if not worldBoss or not fight.isCastle then return end
+		local damage = 0
+		for index = before + 1, #fight.battle.log do
+			local entry = fight.battle.log[index]
+			local target = if entry.targetId then fight.battle.actors[entry.targetId] else nil
+			if entry.kind == "Damage" and entry.actorId == "player" and (not target or target.view.team == "Enemy") then
+				damage += entry.amount or 0
+			end
+		end
+		if damage > 0 then worldBoss.hit(userId, damage) end
 	end
 
 	local function battle(userId: number, command: ActBattle.Command): Remote.ActBattleResponse
@@ -782,8 +1128,10 @@ local function new(
 			return { ok = false, code = "BattleNotFound", message = "This battle is no longer open." }
 		end
 		local wasTerminal = ActBattle.result(fight) ~= nil
+		local before = #fight.battle.log
 		ActBattle.expireChecks(fight)
 		local result = ActBattle.apply(fight, command)
+		reportBossDamage(userId, fight, before)
 		local finalized = settle(userId, state, not wasTerminal)
 		if finalized then return state.finishedBattles[id] end
 		return result
@@ -799,7 +1147,10 @@ local function new(
 	local function expireChecks(userId: number, battleId: string): Remote.ActBattleResponse?
 		local state = sessions[userId]
 		local fight = if state then currentFight(state) else nil
-		if not state or not fight or fight.attempt.battleId ~= battleId or not ActBattle.expireChecks(fight) then return nil end
+		if not state or not fight or fight.attempt.battleId ~= battleId then return nil end
+		local before = #fight.battle.log
+		if not ActBattle.expireChecks(fight) then return nil end
+		reportBossDamage(userId, fight, before)
 		local campaign = settle(userId, state, true)
 		return { ok = true, snapshot = ActBattle.snapshot(fight), campaignSnapshot = campaign }
 	end
@@ -925,6 +1276,32 @@ local function new(
 
 	return table.freeze({
 		get = get, syncRow = syncRow, submit = submit, renew = renew, close = close,
+		claimWorldBoss = function(userId: number, bossId: string): Remote.CampaignResponse
+			local state = sessions[userId]
+			if not state then return reject("NotReady", "Open the campaign first.", nil) end
+			return submit(userId, { kind = "ClaimWorldBoss", bossId = bossId,
+				sessionId = state.sessionId, expectedRevision = state.revision })
+		end,
+		flagAct = function(userId: number, nodeId: string, optionId: string): number?
+			local state = sessions[userId]
+			if not state then return nil end
+			local current = scene(state)
+			if current.kind ~= "ActMap" then return nil end
+			local origin = assert(state.record.tutorial.origin)
+			for _, node in current.map.nodes do
+				if node.id == nodeId and Progression.node(origin, current.map.act, node.id).kind == "Flag" then
+					local base = string.gsub(string.gsub(string.gsub(optionId, ":torment%d*$", ""), ":extreme$", ""), ":hard$", "")
+					for _, option in node.playOptions do
+						if option.id == base and option.legality.canUse then return current.map.act end
+					end
+				end
+			end
+			return nil
+		end,
+		level = function(userId: number): number?
+			local state = sessions[userId]
+			return if state then Profile.level(state.record.profile) else nil
+		end,
 		appearance = function(userId: number)
 			local state = sessions[userId]
 			return if state then state.record.profile.appearance else nil

@@ -22,6 +22,10 @@ export type Settings = {
 	masterVolume: number,
 	musicVolume: number,
 	sfxVolume: number,
+	-- Mute game audio when Roblox window loses focus.
+	muteUnfocused: boolean,
+	-- True = fill available viewport smoothly; false = whole-number integer step lock.
+	viewportFill: boolean,
 }
 
 export type SaveSettingsResponse = { ok: true, settings: Settings } | { ok: false, message: string, settings: Settings }
@@ -41,6 +45,8 @@ export type ServerEntry = {
 	isCurrent: boolean,
 }
 
+export type DirectoryHealth = "Healthy" | "Degraded" | "LocalOnly"
+
 export type ListServersResponse = {
 	ok: true,
 	servers: { ServerEntry },
@@ -48,6 +54,8 @@ export type ListServersResponse = {
 	privateCode: string?,
 	-- False in Studio, where teleports can't run.
 	canTeleport: boolean,
+	refreshedAt: number,
+	directoryHealth: DirectoryHealth,
 }
 
 export type JoinResponse = { ok: true, message: string? } | { ok: false, message: string }
@@ -68,6 +76,8 @@ Title.DEFAULT_SETTINGS = table.freeze({
 	masterVolume = 50,
 	musicVolume = 70,
 	sfxVolume = 90,
+	muteUnfocused = true,
+	viewportFill = true,
 } :: Settings)
 
 local QTE_MODES: { [string]: boolean } = { Manual = true, AutoGood = true, UntimedCue = true }
@@ -101,7 +111,14 @@ function Title.sanitizeSettings(raw: unknown): Settings
 		masterVolume = volume(t.masterVolume, d.masterVolume),
 		musicVolume = volume(t.musicVolume, d.musicVolume),
 		sfxVolume = volume(t.sfxVolume, d.sfxVolume),
+		muteUnfocused = flag(t.muteUnfocused, d.muteUnfocused),
+		viewportFill = flag(t.viewportFill, d.viewportFill),
 	}
+end
+
+function Title.directoryHealth(studio: boolean, readOk: boolean, heartbeatOk: boolean?): DirectoryHealth
+	if studio then return "LocalOnly" end
+	return if readOk and heartbeatOk ~= false then "Healthy" else "Degraded"
 end
 
 return table.freeze(Title)

@@ -35,8 +35,11 @@ local TRAIN_EVERY = 55
 local TRAIN_TIME = 3.1
 local CAR_SPEED_MIN = 82 -- randomized per-car speed range (map px/sec)
 local CAR_SPEED_MAX = 168
+local DIAMOND_CAR_CHANCE = 0.03
 local GOLDEN_CAR_CHANCE = 0.12
+local DIAMOND_TRAIN_CHANCE = 0.06
 local GOLDEN_TRAIN_CHANCE = 0.20
+local DIAMOND_ICE = Color3.fromRGB(122, 244, 255)
 local SFX_TRAIN_PASS = "rbxassetid://9114221580"
 local SFX_BOOM = "rbxassetid://9114221735"
 -- Players are drawn at this size on the FighterSprite 96 x 96 canvas.
@@ -151,10 +154,34 @@ local function new(
 	railStrip.ZIndex = 2
 	local train = piece("train", 3)
 	train.Visible = false
-	local trainGolden = false
+	local trainTier: "Normal" | "Gold" | "Diamond" = "Normal"
 	local trainDestroyedPass = -1
 	local trainLastPass = -1
 	local trainSparkTimer = 0
+	local function drawCrackLayer(target: GuiObject, w: number, h: number, hitsDone: number)
+		local old = target:FindFirstChild("CrackLayer")
+		if old then old:Destroy() end
+		local layer = Instance.new("Frame")
+		layer.Name = "CrackLayer"
+		layer.BackgroundTransparency = 1
+		layer.BorderSizePixel = 0
+		layer.Size = UDim2.fromScale(1, 1)
+		layer.ZIndex = (if target:IsA("GuiObject") then target.ZIndex else 8) + 2
+		layer.Parent = target
+		local segs = if hitsDone >= 2
+			then { { 0.2, 0.25, 0.55, 0.72, 26 }, { 0.45, 0.18, 0.45, 0.8, -32 }, { 0.72, 0.2, 0.55, 0.75, 42 } }
+			else { { 0.32, 0.3, 0.45, 0.65, 28 }, { 0.62, 0.22, 0.45, 0.58, -28 } }
+		for _, seg in segs do
+			local f = Instance.new("Frame")
+			f.BorderSizePixel = 0
+			f.BackgroundColor3 = Color3.fromHex("#092438")
+			f.Position = UDim2.fromScale(seg[1], seg[2])
+			f.Size = UDim2.fromOffset(math.max(4, math.round(w * seg[3])), 2)
+			f.Rotation = seg[5]
+			f.ZIndex = layer.ZIndex + 1
+			f.Parent = layer
+		end
+	end
 	local function playHubSfx(id: string, volume: number)
 		local s = Instance.new("Sound")
 		s.Name = "HubVfxSfx"
@@ -165,14 +192,17 @@ local function new(
 		s.Ended:Once(function() s:Destroy() end)
 		s:Play()
 	end
-	local function spawnExplosion(cx: number, cy: number, golden: boolean, rewardLabel: string?)
+	local function spawnExplosion(cx: number, cy: number, golden: boolean, rewardLabel: string?, diamond: boolean?)
 		playHubSfx(SFX_BOOM, 0.55)
-		local palette = if golden
+		local palette = if diamond
+			then { Color3.new(1, 1, 1), DIAMOND_ICE, Color3.fromRGB(66, 198, 255) }
+			elseif golden
 			then { Color3.fromRGB(255, 244, 150), Color3.fromRGB(255, 206, 52), Color3.fromRGB(255, 162, 24) }
 			else { Color3.fromRGB(255, 232, 128), Color3.fromRGB(255, 118, 28), Color3.fromRGB(218, 42, 28), Color3.fromRGB(96, 88, 108) }
-		for i = 1, (if golden then 16 else 12) do
-			local ang = (i / (if golden then 16 else 12)) * math.pi * 2 + math.random() * 0.4
-			local dist = math.random(10, if golden then 34 else 24)
+		local count = if diamond or golden then 16 else 12
+		for i = 1, count do
+			local ang = (i / count) * math.pi * 2 + math.random() * 0.4
+			local dist = math.random(10, if diamond or golden then 34 else 24)
 			local sz = math.random(3, 6)
 			local p = PixelUi.frame(root, "BoomPx", math.round(cx), math.round(cy), sz, sz, palette[(i % #palette) + 1])
 			p.ZIndex = NAME_Z + 10
@@ -185,13 +215,14 @@ local function new(
 			tw:Play()
 		end
 		if rewardLabel then
-			local pop = PixelUi.label(root, "GoldPop", math.round(cx - 48), math.round(cy - 14), 96, 14, rewardLabel, Color3.fromRGB(255, 228, 92), Enum.TextXAlignment.Center)
+			local popColor = if diamond then DIAMOND_ICE else Color3.fromRGB(255, 228, 92)
+			local pop = PixelUi.label(root, "GoldPop", math.round(cx - 54), math.round(cy - 14), 108, 14, rewardLabel, popColor, Enum.TextXAlignment.Center)
 			pop.TextSize = 11
 			pop.TextStrokeColor3 = Color3.fromRGB(24, 14, 4)
 			pop.TextStrokeTransparency = 0
 			pop.ZIndex = NAME_Z + 15
 			local tw = TweenService:Create(pop, TweenInfo.new(1.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-				Position = UDim2.fromOffset(math.round(cx - 48), math.round(cy - 38)),
+				Position = UDim2.fromOffset(math.round(cx - 54), math.round(cy - 38)),
 				TextTransparency = 1,
 				TextStrokeTransparency = 1,
 			})
@@ -199,8 +230,9 @@ local function new(
 			tw:Play()
 		end
 	end
-	local function spawnSparkle(px: number, py: number)
-		local sp = PixelUi.frame(root, "GoldSpark", math.round(px), math.round(py), 3, 3, Color3.fromRGB(255, 236, 118))
+	local function spawnSparkle(px: number, py: number, diamond: boolean?)
+		local col = if diamond then (if math.random() < 0.45 then Color3.new(1, 1, 1) else DIAMOND_ICE) else Color3.fromRGB(255, 236, 118)
+		local sp = PixelUi.frame(root, "GoldSpark", math.round(px), math.round(py), 3, 3, col)
 		sp.ZIndex = 9
 		local tw = TweenService:Create(sp, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			Position = UDim2.fromOffset(math.round(px + math.random(-8, 8)), math.round(py - math.random(6, 14))),
@@ -225,13 +257,18 @@ local function new(
 		local cy = train.Position.Y.Offset + train.Size.Y.Offset // 2
 		train.Visible = false
 		railStrip.Visible = false
-		if trainGolden then
-			spawnExplosion(cx, cy, true, "+100 YEN! GOLDEN TRAIN!")
+		if trainTier == "Diamond" then
+			spawnExplosion(cx, cy, true, "+200 YEN! DIAMOND TRAIN!", true)
+			if callbacks and callbacks.onBonusYen then
+				callbacks.onBonusYen(200, "Diamond Train")
+			end
+		elseif trainTier == "Gold" then
+			spawnExplosion(cx, cy, true, "+100 YEN! GOLDEN TRAIN!", false)
 			if callbacks and callbacks.onBonusYen then
 				callbacks.onBonusYen(100, "Golden Train")
 			end
 		else
-			spawnExplosion(cx, cy, false, "BOOM!")
+			spawnExplosion(cx, cy, false, "BOOM!", false)
 		end
 	end)
 
@@ -409,8 +446,8 @@ local function new(
 	local aura = piece("statue_aura", 2 * (10 + statue.y + statue.h) - 1)
 	aura.Visible = false
 
-	-- Client-side multi-direction cars with random speeds, exhaust, click-to-explode & Golden Cars
-	type Car = { label: ImageLabel, x: number, step: number, puffTimer: number, sparkTimer: number, golden: boolean, alive: boolean }
+	-- Client-side multi-direction cars with random speeds, exhaust, click-to-explode & Gold / 3-Click Diamond Cars
+	type Car = { label: ImageLabel, x: number, step: number, puffTimer: number, sparkTimer: number, tier: "Normal" | "Gold" | "Diamond", clicksLeft: number, alive: boolean }
 	local cars: { Car } = {}
 	local nextCar = os.clock() + math.random(2, 6)
 	local function spawnExhaust(px: number, py: number, leftward: boolean)
@@ -430,19 +467,26 @@ local function new(
 	end
 	local function spawnCar()
 		if #cars >= 4 then return end
-		local golden = math.random() < GOLDEN_CAR_CHANCE
-		local color = if golden then "yellow" else Art.CarColors[math.random(1, #Art.CarColors)]
+		local roll = math.random()
+		local tier: "Normal" | "Gold" | "Diamond" = if roll < DIAMOND_CAR_CHANCE then "Diamond" elseif roll < GOLDEN_CAR_CHANCE then "Gold" else "Normal"
+		local color = if tier == "Gold" then "yellow" elseif tier == "Diamond" then "blue" else Art.CarColors[math.random(1, #Art.CarColors)]
 		local leftward = math.random() < 0.5
 		local key = if leftward then `car_{color}_left` else `car_{color}`
 		local sprite = Art.Sprites[key]
 		local x = if leftward then Art.Width + 4 else -sprite.w - 4
-		local speed = math.random(CAR_SPEED_MIN, CAR_SPEED_MAX) * (if golden then 1.25 else 1)
+		local speed = math.random(CAR_SPEED_MIN, CAR_SPEED_MAX) * (if tier ~= "Normal" then 1.25 else 1)
 		local label = piece(key, 8, x, sprite.y + (if leftward then -4 else 2))
-		if golden then
+		if tier == "Gold" then
 			label.ImageColor3 = Color3.fromRGB(255, 224, 72)
 			local nightCopy = label:FindFirstChild("Night")
 			if nightCopy and nightCopy:IsA("ImageLabel") then
 				nightCopy.ImageColor3 = Color3.fromRGB(255, 224, 72)
+			end
+		elseif tier == "Diamond" then
+			label.ImageColor3 = DIAMOND_ICE
+			local nightCopy = label:FindFirstChild("Night")
+			if nightCopy and nightCopy:IsA("ImageLabel") then
+				nightCopy.ImageColor3 = DIAMOND_ICE
 			end
 		end
 		local car: Car = {
@@ -451,7 +495,8 @@ local function new(
 			step = if leftward then -speed else speed,
 			puffTimer = 0,
 			sparkTimer = 0,
-			golden = golden,
+			tier = tier,
+			clicksLeft = if tier == "Diamond" then 3 else 1,
 			alive = true,
 		}
 		local hit = Instance.new("TextButton")
@@ -463,17 +508,32 @@ local function new(
 		hit.Parent = label
 		hit.Activated:Connect(function()
 			if not car.alive then return end
-			car.alive = false
 			local cx = car.x + label.Size.X.Offset // 2
 			local cy = label.Position.Y.Offset + label.Size.Y.Offset // 2
-			label:Destroy()
-			if car.golden then
-				spawnExplosion(cx, cy, true, "+35 YEN! GOLDEN CAR!")
+			if car.tier == "Diamond" then
+				car.clicksLeft -= 1
+				if car.clicksLeft > 0 then
+					playHubSfx(SFX_BOOM, 0.35)
+					drawCrackLayer(label, sprite.w, sprite.h, 3 - car.clicksLeft)
+					return
+				end
+				car.alive = false
+				label:Destroy()
+				spawnExplosion(cx, cy, true, "+85 YEN! DIAMOND CAR!", true)
+				if callbacks and callbacks.onBonusYen then
+					callbacks.onBonusYen(85, "Diamond Car")
+				end
+			elseif car.tier == "Gold" then
+				car.alive = false
+				label:Destroy()
+				spawnExplosion(cx, cy, true, "+35 YEN! GOLDEN CAR!", false)
 				if callbacks and callbacks.onBonusYen then
 					callbacks.onBonusYen(35, "Golden Car")
 				end
 			else
-				spawnExplosion(cx, cy, false, "BOOM!")
+				car.alive = false
+				label:Destroy()
+				spawnExplosion(cx, cy, false, "BOOM!", false)
 			end
 		end)
 		table.insert(cars, car)
@@ -696,8 +756,9 @@ local function new(
 		local activeTrain = into < TRAIN_TIME and pass ~= trainDestroyedPass
 		if activeTrain and pass ~= trainLastPass then
 			trainLastPass = pass
-			trainGolden = math.random() < GOLDEN_TRAIN_CHANCE
-			local tint = if trainGolden then Color3.fromRGB(255, 224, 72) else Color3.new(1, 1, 1)
+			local troll = math.random()
+			trainTier = if troll < DIAMOND_TRAIN_CHANCE then "Diamond" elseif troll < GOLDEN_TRAIN_CHANCE then "Gold" else "Normal"
+			local tint = if trainTier == "Diamond" then DIAMOND_ICE elseif trainTier == "Gold" then Color3.fromRGB(255, 224, 72) else Color3.new(1, 1, 1)
 			train.ImageColor3 = tint
 			local darkTrain = train:FindFirstChild("Night")
 			if darkTrain and darkTrain:IsA("ImageLabel") then
@@ -712,11 +773,11 @@ local function new(
 			local rattle = math.round(math.sin(now * 52) * 1)
 			train.Position = UDim2.fromOffset(math.round(x), trainSprite.y + rattle)
 			railStrip.Position = UDim2.fromOffset(0, trainSprite.y + trainSprite.h - 2 + rattle)
-			if trainGolden then
+			if trainTier ~= "Normal" then
 				trainSparkTimer += dt
 				if trainSparkTimer >= 0.08 then
 					trainSparkTimer = 0
-					spawnSparkle(x + math.random(8, trainSprite.w - 8), trainSprite.y + math.random(2, trainSprite.h - 4))
+					spawnSparkle(x + math.random(8, trainSprite.w - 8), trainSprite.y + math.random(2, trainSprite.h - 4), trainTier == "Diamond")
 				end
 			end
 		end
@@ -740,11 +801,11 @@ local function new(
 				local tailY = car.label.Position.Y.Offset + car.label.Size.Y.Offset - 5
 				spawnExhaust(tailX, tailY, leftward)
 			end
-			if car.golden then
+			if car.tier ~= "Normal" then
 				car.sparkTimer += dt
 				if car.sparkTimer >= 0.14 then
 					car.sparkTimer = 0
-					spawnSparkle(car.x + math.random(6, 40), car.label.Position.Y.Offset + math.random(2, 20))
+					spawnSparkle(car.x + math.random(6, 40), car.label.Position.Y.Offset + math.random(2, 20), car.tier == "Diamond")
 				end
 			end
 			if car.x < -80 or car.x > Art.Width + 80 then

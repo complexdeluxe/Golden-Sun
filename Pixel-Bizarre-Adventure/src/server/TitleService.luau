@@ -118,15 +118,19 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 	end)
 	if okMap then
 		servers = map
+	else
+		warn("Server directory map unavailable", map)
 	end
 	local codes: GlobalDataStore? = nil
 	if not isStudio then
 		codes = DataStoreService:GetDataStore("PBA_PrivateServers_v1")
 	end
 
+	local departing: { [Player]: boolean } = {}
 	local function ownRecord(): Directory.Record
 		local userIds, names = {}, {}
 		for _, player in Players:GetPlayers() do
+			if departing[player] then continue end
 			table.insert(userIds, player.UserId)
 			table.insert(names, player.DisplayName)
 		end
@@ -140,16 +144,37 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		}
 	end
 
-	local closing = false
+	local closing, heartbeatQueued, heartbeatRunning = false, false, false
+	local lastWriteOk: boolean? = nil
 	local function heartbeat()
 		local map = servers
-		if not map or isPrivate or game.JobId == "" then
-			return
-		end
-		pcall(function()
+		if closing or heartbeatRunning or not map or isPrivate or game.JobId == "" then return end
+		heartbeatRunning = true
+		local ok, problem = pcall(function()
 			map:SetAsync(game.JobId, ownRecord(), Directory.RECORD_SECONDS)
 		end)
+		heartbeatRunning = false
+		lastWriteOk = ok
+		if not ok then warn("Server directory heartbeat failed", problem) end
 	end
+	local function queueHeartbeat()
+		if closing or heartbeatQueued then return end
+		heartbeatQueued = true
+		task.delay(0.25, function()
+			while heartbeatRunning and not closing do task.wait(0.25) end
+			heartbeatQueued = false
+			heartbeat()
+		end)
+	end
+	Players.PlayerAdded:Connect(function() queueHeartbeat() end)
+	Players.PlayerRemoving:Connect(function(player)
+		departing[player] = true
+		queueHeartbeat()
+		task.defer(function()
+			while player.Parent == Players do task.wait() end
+			departing[player] = nil
+		end)
+	end)
 	task.spawn(function()
 		while not closing do
 			heartbeat()
@@ -160,13 +185,14 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		closing = true
 		local map = servers
 		if map and not isPrivate and game.JobId ~= "" then
-			pcall(function()
-				map:RemoveAsync(game.JobId)
-			end)
+			while heartbeatRunning do task.wait() end
+			local ok, problem = pcall(function() map:RemoveAsync(game.JobId) end)
+			if not ok then warn("Server directory removal failed", problem) end
 		end
 	end)
 
-	local function readRecords(): { Directory.Record }
+	local function readRecords(): ({ Directory.Record }, boolean)
+		local available = false
 		local list: { Directory.Record } = {}
 		local seen: { [string]: boolean } = {}
 		local map = servers
@@ -174,7 +200,9 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			local ok, items = pcall(function()
 				return map:GetRangeAsync(Enum.SortDirection.Ascending, LIST_LIMIT)
 			end)
+			if not ok then warn("Server directory read failed", items) end
 			if ok and type(items) == "table" then
+				available = true
 				for _, item in items do
 					local value = item.value
 					if type(value) == "table" and type(value.jobId) == "string" and not seen[value.jobId] then
@@ -190,11 +218,11 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		for i, record in list do
 			if record.jobId == own.jobId then
 				list[i] = own
-				return list
+				return list, available
 			end
 		end
 		table.insert(list, own)
-		return list
+		return list, available
 	end
 
 	local friendCache: { [number]: { at: number, ids: { [number]: boolean } } } = {}
@@ -234,8 +262,13 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 	end
 
 	local function list(player: Player): Title.ListServersResponse
-		local entries = Directory.entries(readRecords(), friendsOf(player.UserId), ownRecord().jobId)
-		return { ok = true, servers = entries, privateCode = privateCode, canTeleport = not isStudio }
+		local records, available = readRecords()
+		local refreshedAt = os.time()
+		local entries = Directory.entries(records, friendsOf(player.UserId), ownRecord().jobId)
+		return {
+			ok = true, servers = entries, privateCode = privateCode, canTeleport = not isStudio, refreshedAt = refreshedAt,
+			directoryHealth = Title.directoryHealth(isStudio, available, lastWriteOk),
+		}
 	end
 
 	local lastTeleport: { [number]: number } = {}
@@ -266,7 +299,8 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		if jobId == game.JobId then
 			return { ok = false, message = "You're already in this server." }
 		end
-		for _, record in readRecords() do
+		local records = readRecords()
+		for _, record in records do
 			if record.jobId == jobId then
 				if record.players >= record.maxPlayers then
 					return { ok = false, message = "That server is full." }
@@ -398,7 +432,13 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 		end
 		if request.kind == "Create" and type(request.identity) == "table" then
 			local input = request.identity :: { [string]: unknown }
-			local appearance = CampaignProfile.appearance(input.appearance)
+			local submitted = input.appearance
+			if type(submitted) ~= "table" then return { ok = false, message = "Check your appearance." } end
+			local look = table.clone(submitted :: { [string]: unknown })
+			if look.model == nil then
+				look.model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6"
+			end
+			local appearance = CampaignProfile.appearance(look)
 			local age, gender, origin, bloodline = input.age, input.gender, input.origin, input.bloodlineId
 			if not appearance or type(age) ~= "number" or age < 15 or age > 25 or age % 1 ~= 0
 				or (gender ~= "Male" and gender ~= "Female") or (origin ~= "Part1_Hamon" and origin ~= "Part3_Stand")
@@ -410,7 +450,7 @@ local function bind(useStudioDataStore: boolean, saves: typeof(SaveService.new(f
 			local id, reason = slots.create(userId, index, {
 				firstName = name.name, appearance = appearance, age = age, gender = gender,
 				origin = origin, bloodlineId = bloodline, race = "Human", level = 1,
-				model = if input.model == "RobloxAvatar" then "RobloxAvatar" else "CustomR6",
+				model = appearance.model,
 			})
 			if not id then return { ok = false, message = if reason == "OccupiedSlot" then "Slot already filled. Reopen Character Select." else "Character save unavailable. Try again." } end
 			return { ok = true, characterId = id }

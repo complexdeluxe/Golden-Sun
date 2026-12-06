@@ -5,6 +5,8 @@
 --   - Pixel Lineage Boss Treasure Chest ("CLICK TO OPEN!") on Dungeon/Castle clears
 --   - Bit Heroes Post-Battle STATS Damage Breakdown Modal (# / NAME / TEAM / DAMAGE DONE)
 --   - Recruit Card shown ONLY when a companion is genuinely offered (never haunting later nodes!)
+--   - CONTINUE (straight into the next node), STATS toggle, MAP / HUB, and on
+--     clears a 20-second countdown back to the Hub that any button cancels.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -23,6 +25,14 @@ local Colors = PixelUi.Colors
 local Palette = CampaignUi.Colors
 
 local ITEM_TILES = 4
+local AUTO_HUB_SECONDS = 20
+-- Node order is the same in every Part.
+local NODE_ORDER = { "F1", "F2", "D1", "F3", "F4", "D2", "F5", "F6", "F7", "D3", "Castle" }
+
+local function nextNode(nodeId: string): string?
+	local index = table.find(NODE_ORDER, nodeId)
+	return if index then NODE_ORDER[index + 1] else nil
+end
 
 local ResultsScreen = {}
 
@@ -157,9 +167,41 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		statsModal.Visible = true
 	end
 
-	local statsButton = CampaignUi.button(frame, "StatsButton", 48, 156, 62, 18, "STATS")
-	local mapButton = CampaignUi.button(frame, "MapButton", 128, 156, 64, 18, "MAP")
-	local hubButton = CampaignUi.button(frame, "HubButton", 208, 156, 64, 18, "HUB")
+	local continueButton = CampaignUi.button(frame, "ContinueButton", 20, 156, 78, 18, "CONTINUE")
+	local statsButton = CampaignUi.button(frame, "StatsButton", 104, 156, 60, 18, "STATS")
+	local mapButton = CampaignUi.button(frame, "MapButton", 170, 156, 60, 18, "MAP")
+	local hubButton = CampaignUi.button(frame, "HubButton", 236, 156, 64, 18, "HUB")
+	local countdownLine = PixelUi.label(frame, "AutoHub", 20, 146, 280, 9, "", Colors.TextDim, Enum.TextXAlignment.Center)
+	countdownLine.Visible = false
+
+	-- Clears count down to the Hub; any button (or a pending recruit) stops it.
+	local countdownToken = 0
+	local countdownFor: string? = nil
+	local continueTarget: string? = nil
+	local function stopCountdown()
+		countdownToken += 1
+		countdownLine.Visible = false
+		hubButton.setText("HUB")
+	end
+	local function startCountdown()
+		countdownToken += 1
+		local token = countdownToken
+		local remaining = AUTO_HUB_SECONDS
+		countdownLine.Visible = true
+		local function tick()
+			if token ~= countdownToken or not frame.Parent then return end
+			countdownLine.Text = `BACK TO THE HUB IN {remaining}s`
+			hubButton.setText(`HUB ({remaining})`)
+			if remaining <= 0 then
+				stopCountdown()
+				if not busy then actions.submit({ kind = "Navigate", destination = "Hub" }) end
+				return
+			end
+			remaining -= 1
+			task.delay(1, tick)
+		end
+		tick()
+	end
 
 	local function render(current: Snapshot)
 		local scene = current.scene
@@ -235,9 +277,23 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 				recruitCard.setEnabled(companion.legality.canUse and not busy)
 			end
 		end
-		statsButton.setState(if busy then "Disabled" else "Normal")
+		statsButton.setState(if busy then "Disabled" elseif statsModal.Visible then "Selected" else "Normal")
 		mapButton.setState(if busy then "Disabled" else "Normal")
 		hubButton.setState(if busy then "Disabled" else "Normal")
+
+		continueTarget = if result.outcome == "Clear" then nextNode(result.nodeId) else nil
+		continueButton.outline.Visible = continueTarget ~= nil
+		if continueTarget then
+			continueButton.setText(`CONTINUE > {continueTarget}`)
+			continueButton.setState(if busy then "Disabled" else "Primary")
+		end
+		-- Start the Hub countdown once per clear; hold it while a recruit is on offer.
+		if result.outcome ~= "Clear" or offered then
+			if countdownFor == result.encounterId then stopCountdown() end
+		elseif countdownFor ~= result.encounterId then
+			countdownFor = result.encounterId
+			startCountdown()
+		end
 	end
 
 	function recruitPressed()
@@ -251,22 +307,46 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			return
 		end
 		recruitedHere = true
+		stopCountdown()
 		actions.submit({ kind = "RecruitCompanion", offerId = companion.offerId })
 	end
 	statsButton.button.Activated:Connect(function()
-		if not busy then
+		if busy then return end
+		stopCountdown()
+		if statsModal.Visible then
+			statsModal.Visible = false
+		else
 			openStatsModal()
 		end
+		if snapshot then render(snapshot) end
+	end)
+	statsModal:GetPropertyChangedSignal("Visible"):Connect(function()
+		if snapshot then render(snapshot) end
 	end)
 	mapButton.button.Activated:Connect(function()
 		if not busy then
+			stopCountdown()
 			actions.submit({ kind = "Navigate", destination = "ActMap" })
 		end
 	end)
 	hubButton.button.Activated:Connect(function()
 		if not busy then
+			stopCountdown()
 			actions.submit({ kind = "Navigate", destination = "Hub" })
 		end
+	end)
+	-- Straight into the next node: open the map, then start it. A first clear
+	-- of the next node is ":first"; one already cleared is ":replay".
+	continueButton.button.Activated:Connect(function()
+		local target = continueTarget
+		if busy or not target then return end
+		stopCountdown()
+		task.spawn(function()
+			if not actions.submit({ kind = "Navigate", destination = "ActMap" }) then return end
+			if actions.submit({ kind = "StartNode", nodeId = target, playOptionId = target .. ":first" }) then return end
+			if actions.submit({ kind = "StartNode", nodeId = target, playOptionId = target .. ":replay" }) then return end
+			actions.toast(`{target} isn't open yet. Pick a node on the map.`)
+		end)
 	end)
 
 	local self = {} :: Screen.Screen
@@ -288,6 +368,7 @@ function ResultsScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	end
 
 	function self.destroy(_self: Screen.Screen)
+		countdownToken += 1
 		frame:Destroy()
 	end
 

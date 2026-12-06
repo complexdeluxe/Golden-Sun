@@ -181,7 +181,7 @@ local function start(playerGui: Instance)
 			heading("Stand")
 			note("Pick a Stand to equip its combat kit & sprite immediately.")
 			action("ClearStand", "No Stand", "stand", "", not stand)
-			for _, entry in Catalog.Stands do
+			for _, entry in Catalog.PlayableStands do
 				local tag = if entry.sheetKey then (if string.find(entry.sheetKey, "Idle") then " [Idle]" else " [Anim]") else " [Moves]"
 				action(entry.id, entry.name .. tag, "stand", entry.id, s.stand == entry.id)
 			end
