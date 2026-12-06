@@ -3,6 +3,9 @@
 -- Cyberware, and D'Arby Parlor calculator. Zero Roblox Instance dependencies.
 
 local Data = require("../Data/Phase4EconomyData")
+local Starter = require("../Data/CampaignStarter")
+local Inventory = require("../Contracts/InventoryTypes")
+local Item = require("../Contracts/ItemInstanceTypes")
 
 export type NodeKind = "Flag" | "Dungeon" | "Castle"
 export type RunMode = "FirstClear" | "Replay"
@@ -48,6 +51,50 @@ end
 
 local function roundHalfUp(value: number): number
 	return math.floor(value + 0.5)
+end
+
+local dropItems: { [string]: Inventory.ItemDisplay } = {
+	["stand-arrow"] = { itemId = "stand-arrow", label = "Stand Arrow", description = "Awakens a Stand from this Part's Arrow pool." },
+	["stand-disc"] = { itemId = "stand-disc", label = "Stand Disc", description = "Grants a Stand from this Part's boss Disc pool." },
+	["hamon-catalyst"] = { itemId = "hamon-catalyst", label = "Hamon Catalyst", description = "Unlocks Hamon techniques." },
+	["diamond-cache"] = { itemId = "diamond-cache", label = "Diamond Cache", description = "A bonus find from Diamond traffic." },
+}
+
+function Phase4Economy.dropDisplay(id: string): Inventory.ItemDisplay?
+	local base, part = string.match(id, "^(stand%-%a+):([345])$")
+	if base and part then
+		local display = dropItems[base]
+		if display then
+			return { itemId = id, label = display.label, description = display.description .. " Part " .. part .. "." }
+		end
+	end
+	local supply = Starter.Items[id]
+	if supply and supply.beltItemId then return supply.display end
+	return if id ~= "stand-arrow" and id ~= "stand-disc" then dropItems[id] else nil
+end
+
+function Phase4Economy.rollCampaignDrops(part: number, nodeKind: NodeKind, first: boolean, torment: boolean,
+	firstStand: boolean, roll: () -> number): { string }
+	local boss = nodeKind ~= "Flag"
+	local drops = { if boss then "med-kit" else "tonio-water" }
+	local multiplier = if torment then 1.6 else 1
+	if part >= 3 and ((part == 3 and first and firstStand) or clampRoll(roll) < (if boss then 0.14 else 0.08) * multiplier) then
+		table.insert(drops, "stand-arrow:" .. part)
+	end
+	if part >= 3 and boss and clampRoll(roll) < (if nodeKind == "Castle" then 0.30 else 0.16) * multiplier then
+		table.insert(drops, "stand-disc:" .. part)
+	end
+	if clampRoll(roll) < (if boss then 0.20 else 0.07) * multiplier then
+		table.insert(drops, "hamon-catalyst")
+	end
+	return drops
+end
+
+function Phase4Economy.starterGearStats(level: number, weapon: string?, head: string?): (number, number, number)
+	local upgrades = (math.clamp(level, 1, 100) - 1) // 8
+	return if weapon == "training-wraps" then 2 + upgrades else 0,
+		if head == "brimmed-cap" then 2 + upgrades else 0,
+		if head == "brimmed-cap" then 2 + upgrades * 2 else 0
 end
 
 -- 1. Act 1-5 Node Rewards (Replay = 50% Yen, 0 XP, 0 Marks, 0 Echoes)
@@ -252,9 +299,29 @@ function Phase4Economy.temperCost(tier: number, toLevel: number): (number, numbe
 	return roundHalfUp(lvl.baseYen * mult), roundHalfUp(lvl.baseShards * mult), roundHalfUp(lvl.baseMaterials * mult)
 end
 
+local function tempered(value: number, temperLevel: number): number
+	local pct = math.min(Data.GlobalCaps.TemperMaxBonusPct, temperLevel * Data.GlobalCaps.TemperPctPerLevel)
+	return roundHalfUp(value * (1 + pct / 100))
+end
+
 function Phase4Economy.effectiveBaseStatPts(item: GearInstance): number
-	local pct = math.min(Data.GlobalCaps.TemperMaxBonusPct, item.temperLevel * Data.GlobalCaps.TemperPctPerLevel)
-	return roundHalfUp(item.baseStatPts * (1 + pct / 100))
+	return tempered(item.baseStatPts, item.temperLevel)
+end
+
+function Phase4Economy.equippedStats(item: Item.ItemInstance): { [Item.BaseStatId]: number }
+	local stats: { [Item.BaseStatId]: number } = {}
+	for _, line in item.baseStats do
+		stats[line.statId] = (stats[line.statId] or 0) + tempered(line.value, item.temperLevel)
+	end
+	local flat: { [Item.AffixId]: Item.BaseStatId } = {
+		flat_physical = "Physical", flat_special = "Special", flat_defense = "Defense",
+		flat_focus = "Focus", flat_speed = "Speed",
+	}
+	for _, line in item.rolledLines do
+		local stat = flat[line.affixId]
+		if stat then stats[stat] = (stats[stat] or 0) + line.value end
+	end
+	return stats
 end
 
 function Phase4Economy.temperGear(

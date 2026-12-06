@@ -5,12 +5,14 @@ local Combat = require("./CombatTypes")
 
 export type SkinToneId = "Fair" | "Tan" | "Brown" | "Deep"
 export type HairStyleId = string
+export type Model = "CustomR6" | "RobloxAvatar"
 
 -- Save the selected IDs and color. Older clients and saves may omit the color.
 export type Appearance = {
 	skinToneId: SkinToneId,
 	hairStyleId: HairStyleId,
 	hairColorHex: string?,
+	model: Model?,
 }
 
 -- Campaign snapshots resolve these layers from the selected IDs on every scene.
@@ -47,4 +49,12 @@ export type Catalog = {
 
 local skinTones: { SkinToneId } = { "Fair", "Tan", "Brown", "Deep" }
 
-return table.freeze({ SkinTones = table.freeze(skinTones) })
+local function hubLook(appearance: Appearance?, fallbackModel: unknown): string?
+	if not appearance then return nil end
+	if appearance.model == "RobloxAvatar" or (appearance.model == nil and fallbackModel == "RobloxAvatar") then
+		return "RobloxAvatar"
+	end
+	return appearance.skinToneId .. "/" .. appearance.hairStyleId .. "/" .. (appearance.hairColorHex or "")
+end
+
+return table.freeze({ SkinTones = table.freeze(skinTones), hubLook = hubLook })

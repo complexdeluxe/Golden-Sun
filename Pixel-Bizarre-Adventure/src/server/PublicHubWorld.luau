@@ -3,6 +3,7 @@
 local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local Layout = require("@game/ReplicatedStorage/Shared/Data/PublicHubLayout")
+local Attributes = require("@game/ReplicatedStorage/Shared/Contracts/PlayerAttributes")
 local Appearance = require("@game/ReplicatedStorage/Shared/Contracts/CharacterAppearanceTypes")
 
 local PLAYER_GROUP = "PBA_Players"
@@ -159,7 +160,8 @@ local function new(_openStation: RemoteEvent, isSafeHub: (number) -> boolean,
 		if player.Parent ~= Players then return end
 		local atHub = isSafeHub(player.UserId)
 		local look = if atHub then appearanceFor(player.UserId) else nil
-		local encoded = if look then look.skinToneId .. "/" .. look.hairStyleId .. "/" .. (look.hairColorHex or "") else nil
+		-- The Hub renderer loads the account's R6 viewport when there is no custom look.
+		local encoded = Appearance.hubLook(look, player:GetAttribute(Attributes.AvatarModel))
 		if player:GetAttribute("PBA_HubLook") ~= encoded then player:SetAttribute("PBA_HubLook", encoded) end
 		local character = player.Character
 		if presence[player] == atHub and (not atHub or not character or isInTown(character)) then return end

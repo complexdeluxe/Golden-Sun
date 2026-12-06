@@ -60,46 +60,52 @@ end
 local snap = okSnap(session.get(USER))
 local startYen = snap.character.yen
 
--- GoldenCar (35) succeeds
-snap = okSnap(session.submit(USER, {
-	sessionId = snap.sessionId,
-	expectedRevision = snap.revision,
-	kind = "ClaimBonusYen",
-	source = "GoldenCar",
-	amount = 35,
-}))
-assert(snap.character.yen == startYen + 35)
+local function click(id: string): Remote.CampaignResponse
+	return session.submit(USER, { sessionId = snap.sessionId, expectedRevision = snap.revision, kind = "ClickTraffic", offerId = id })
+end
 
--- Over cap GoldenCar rejected
-local badCap = session.submit(USER, {
-	sessionId = snap.sessionId,
-	expectedRevision = snap.revision,
-	kind = "ClaimBonusYen",
-	source = "GoldenCar",
-	amount = 50,
+local forged = session.submit(USER, {
+	sessionId = snap.sessionId, expectedRevision = snap.revision, kind = "ClaimBonusYen", source = "GoldenCar", amount = 35,
 })
-assert(not badCap.ok and badCap.code == "InvalidRequest")
+assert(not forged.ok and forged.code == "InvalidRequest")
+local guessed = click("not-a-server-offer")
+assert(not guessed.ok and guessed.code == "IllegalAction")
 
--- Cooldown rejects immediate second GoldenTrain (< 3s)
-local cooldown = session.submit(USER, {
-	sessionId = snap.sessionId,
-	expectedRevision = snap.revision,
-	kind = "ClaimBonusYen",
-	source = "GoldenTrain",
-	amount = 100,
-})
-assert(not cooldown.ok and cooldown.code == "IllegalAction")
+-- The deterministic server window starts on Diamond Car for this player.
+local diamond = assert(snap.traffic)
+assert(diamond.source == "DiamondCar" and diamond.requiredClicks == 3)
+snap = okSnap(click(diamond.id))
+assert(snap.character.yen == startYen and assert(snap.traffic).clicks == 1)
+local rapid = click(diamond.id)
+assert(not rapid.ok and rapid.code == "IllegalAction")
+now += 1
+snap = okSnap(click(diamond.id))
+assert(snap.character.yen == startYen and assert(snap.traffic).clicks == 2)
+now += 1
+snap = okSnap(click(diamond.id))
+assert(snap.character.yen == startYen + 70 and snap.traffic == nil)
+assert(snap.scene.kind == "Hub")
+local found = false
+for _, entry in snap.scene.inventory.entries do
+	if entry.entryId == "diamond-cache" and entry.kind == "Stack" and entry.quantity == 1 then found = true end
+end
+assert(found and not click(diamond.id).ok)
+session.close(USER)
+snap = okSnap(session.get(USER))
+assert(snap.traffic == nil and not click(diamond.id).ok)
 
--- Advance 4s -> GoldenTrain (100) succeeds
-now += 4
-snap = okSnap(session.submit(USER, {
-	sessionId = snap.sessionId,
-	expectedRevision = snap.revision,
-	kind = "ClaimBonusYen",
-	source = "GoldenTrain",
-	amount = 100,
-}))
-assert(snap.character.yen == startYen + 135)
+now = 1040
+snap = okSnap(session.get(USER))
+local golden = assert(snap.traffic)
+assert(golden.source == "GoldenCar" and golden.requiredClicks == 1)
+now = golden.expiresAt
+assert(not click(golden.id).ok)
+now = 1060
+snap = okSnap(session.get(USER))
+golden = assert(snap.traffic)
+assert(golden.source == "GoldenTrain" and golden.requiredClicks == 1)
+snap = okSnap(click(golden.id))
+assert(snap.character.yen == startYen + 170)
 
 -- Expedition (85) succeeds
 snap = okSnap(session.submit(USER, {
@@ -109,11 +115,11 @@ snap = okSnap(session.submit(USER, {
 	source = "Expedition",
 	amount = 85,
 }))
-assert(snap.character.yen == startYen + 220)
+assert(snap.character.yen == startYen + 255)
 
 -- devAdmin commands
 snap = okSnap(session.devAdmin(USER, "AddYen", 500))
-assert(snap.character.yen == startYen + 720)
+assert(snap.character.yen == startYen + 755)
 snap = okSnap(session.devAdmin(USER, "SetYen", 12345))
 assert(snap.character.yen == 12345)
 snap = okSnap(session.devAdmin(USER, "SetLevel", 25))

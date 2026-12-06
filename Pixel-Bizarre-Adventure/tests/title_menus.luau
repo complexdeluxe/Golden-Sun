@@ -37,6 +37,10 @@ assert(name(string.rep("a", CharacterName.MAX)) ~= nil)
 assert(name(string.rep("a", CharacterName.MAX + 1)) == nil)
 
 -- Server directory --------------------------------------------------------------------
+assert(Title.directoryHealth(false, true, true) == "Healthy")
+assert(Title.directoryHealth(false, true, false) == "Degraded")
+assert(Title.directoryHealth(false, false, true) == "Degraded")
+assert(Title.directoryHealth(true, false, nil) == "LocalOnly")
 local nameA = Directory.nameFor("job-a")
 assert(nameA == Directory.nameFor("job-a"), "names are stable")
 assert(string.match(nameA, "^.+ #%d%d$") ~= nil, nameA)

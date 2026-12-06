@@ -1,5 +1,6 @@
 --!strict
 
+local Appearance = require("../src/shared/Contracts/CharacterAppearanceTypes")
 local Slots = require("../src/shared/Core/CharacterSlotStore")
 local Campaign = require("../src/shared/Core/CampaignProfile")
 local Session = require("../src/shared/Core/CampaignSession")
@@ -86,6 +87,51 @@ local firstRejoin = sessionFor(1, replacement).get(2)
 local secondRejoin = sessionFor(2, other).get(2)
 assert(firstRejoin.ok and firstRejoin.snapshot.character.origin == "Part1_Hamon")
 assert(secondRejoin.ok and secondRejoin.snapshot.character.origin == "Part3_Stand")
+
+-- The simulated DataStore returns new tables for every read and UpdateAsync attempt.
+local function copySaved(value: unknown): unknown
+	if type(value) ~= "table" then return value end
+	local copy: { [string]: unknown } = {}
+	for key, entry in value :: Row do copy[key] = copySaved(entry) end
+	return copy
+end
+local serialized: unknown = nil
+local function dataStoreSession(loadCharacter: ((string) -> unknown)?)
+	return Slots.new({
+		load = function() return copySaved(serialized), true end,
+		update = function(_, transform)
+			local incoming = copySaved(serialized)
+			local nextRow = transform(incoming)
+			if nextRow then serialized = copySaved(nextRow) end
+			return copySaved(nextRow), true
+		end,
+	}, makeId, loadCharacter)
+end
+local named = { firstName = "Josephine", model = "RobloxAvatar",
+	appearance = { skinToneId = "Tan", hairStyleId = "bald", model = "RobloxAvatar" } }
+local namedId = assert(dataStoreSession().create(42, 1, named))
+named.firstName = "Client mutation"
+local nextSession = dataStoreSession()
+local namedSlot = assert(nextSession.list(42))[1]
+assert(namedSlot.characterId == namedId and assert(namedSlot.identity).firstName == "Josephine")
+local _, _, selected = nextSession.resolve(42, 1, namedId)
+assert(selected and selected.model == "RobloxAvatar")
+local look = assert(Campaign.appearance(selected.appearance))
+assert(look.model == "RobloxAvatar" and Appearance.hubLook(look, nil) == "RobloxAvatar")
+assert(Appearance.hubLook({ skinToneId = "Tan", hairStyleId = "bald" }, "RobloxAvatar") == "RobloxAvatar")
+assert(Appearance.hubLook({ skinToneId = "Tan", hairStyleId = "bald", model = "CustomR6" }, "RobloxAvatar") == "Tan/bald/")
+assert(Slots.enabled(false, false, false, false) and not Slots.enabled(false, true, true, false))
+assert(not Slots.enabled(true, false, false, false) and not Slots.enabled(false, true, false, true))
+assert(assert(Campaign.appearance({ skinToneId = "Tan", hairStyleId = "bald" })).model == "CustomR6")
+assert(not Campaign.appearance({ skinToneId = "Tan", hairStyleId = "bald", model = "R15" }))
+local data = serialized :: Row
+local directory = data.characterDirectory :: Row
+directory.drafts = {}
+local recovered = dataStoreSession(function(key)
+	assert(key == "char:" .. namedId)
+	return { characterIdentity = { firstName = "Josephine", model = "RobloxAvatar" }, campaign = Campaign.default() }
+end)
+assert(assert(assert(recovered.list(42))[1].identity).firstName == "Josephine")
 
 unavailable = true
 local priorWrites = writes

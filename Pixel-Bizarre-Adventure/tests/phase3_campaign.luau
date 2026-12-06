@@ -326,7 +326,8 @@ assert(rejoined.scene.kind == "ActResults" and rejoined.scene.result.encounterId
 local postFightHub = navigate(first, 1, rejoined, "Hub")
 assert(postFightHub.scene.kind == "Hub")
 for _, entry in postFightHub.scene.inventory.entries do
-	if entry.kind == "Stack" and entry.beltItemId == "MineralWater" then assert(entry.quantity == 3) end
+	-- The belt consumed one and the first Flag drop stocked one.
+	if entry.kind == "Stack" and entry.beltItemId == "MineralWater" then assert(entry.quantity == 4) end
 end
 local replayMap = navigate(first, 1, postFightHub, "ActMap")
 assert(replayMap.scene.kind == "ActMap" and replayMap.scene.map.nodes[1].state == "Cleared")

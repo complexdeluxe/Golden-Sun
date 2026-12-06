@@ -109,6 +109,12 @@ export type CampaignActionRequest = {
 	| { read kind: "SaveLoadout", read loadout: unknown }
 	| { read kind: "AwakenStarterStand" }
 	| { read kind: "StartNode", read nodeId: Map.NodeId, read playOptionId: Map.PlayOptionId }
+	| { read kind: "PrepareFlagRun", read nodeId: Map.NodeId, read playOptionId: Map.PlayOptionId, read lobbyId: string? }
+	| { read kind: "ChooseFlagPath", read runId: string, read path: Map.FlagPath, read supply: Map.SupplyChoice? }
+	| { read kind: "ContinueFlagRun", read runId: string, read nodeId: Map.NodeId?, read playOptionId: Map.PlayOptionId? }
+	| { read kind: "UseObtainment", read itemId: string }
+	| { read kind: "ClickTraffic", read offerId: string }
+	| { read kind: "ClaimWorldBoss", read bossId: string }
 	| { read kind: "RecruitCompanion", read offerId: string }
 	| { read kind: "SetParty", read companionIds: { string } }
 	| { read kind: "SpendStatPoints", read stat: Hub.StatId, read amount: number }
@@ -124,6 +130,20 @@ export type CampaignResponse =
 	| { ok: false, code: CampaignErrorCode, message: string, snapshot: Hub.CampaignSnapshot? }
 
 export type CampaignSnapshotChanged = Hub.CampaignSnapshot
+
+export type PartyRequest =
+	{ kind: "Get" | "Leave" | "Launch" }
+	| { kind: "Invite", targetId: number }
+	| { kind: "Accept" | "Decline", inviteId: string }
+	| { kind: "Host", nodeId: string, playOptionId: string }
+	| { kind: "Join", lobbyId: string }
+
+export type PartyInvite = { id: string, hostId: number, expiresAt: number }
+export type FlagLobby = { id: string, act: number, nodeId: string, playOptionId: string, members: { number }, launched: boolean }
+export type PartySnapshot = { hostId: number?, members: { number }, invites: { PartyInvite }, lobby: FlagLobby? }
+export type PartyResponse = { ok: boolean, message: string?, snapshot: PartySnapshot }
+export type WorldBossSnapshot = { id: string, hp: number, maxHp: number, damage: number, rewardItemId: string? }
+
 
 -- StartNode creates the battle. These routes act on its server-issued battle ID.
 export type GetActBattleSnapshotRequest = SandboxBattleRef
@@ -213,6 +233,12 @@ return table.freeze({
 		CampaignSnapshotChanged = remoteEvent("CampaignSnapshotChanged"),
 		OpenHubStation = remoteEvent("OpenHubStation"),
 		ClaimFirstHubDay = remoteFunction("ClaimFirstHubDay"),
+	}),
+	Party = table.freeze({
+		FolderName = "PartyRemotes",
+		SubmitPartyAction = remoteFunction("SubmitPartyAction"),
+		PartyChanged = remoteEvent("PartyChanged"),
+		GetWorldBoss = remoteFunction("GetWorldBoss"),
 	}),
 	ActBattle = table.freeze({
 		FolderName = "ActBattleRemotes",

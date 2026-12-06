@@ -30,7 +30,7 @@ local function directory(row: Row): Directory?
 	local drafts: { [string]: Row } = {}
 	if type(fields.drafts) == "table" then
 		for id, value in fields.drafts :: Row do
-			if seen[id] and type(value) == "table" then drafts[id] = value :: Row end
+			if seen[id] and type(value) == "table" then drafts[id] = table.clone(value :: Row) end
 		end
 	end
 	return { version = 1, slots = slots, legacyId = if type(fields.legacyId) == "string" then fields.legacyId else nil, drafts = drafts }
@@ -40,31 +40,27 @@ local function snapshot(saved: Directory, row: Row, loadCharacter: ((string) -> 
 	local slots: { Slot } = {}
 	for index = 1, MAX_SLOTS do
 		local id = saved.slots[tostring(index)]
-		local draft = if id then saved.drafts[id] else nil
-		local identity = if draft then table.clone(draft) else nil
-		if id and id == saved.legacyId and not identity then
-			local profile = Campaign.decode(row.campaign)
-			identity = {
-				firstName = "Adventurer", age = 18, gender = "Male", bloodlineId = "",
-				race = "Human", level = if profile then Campaign.level(profile) else 1,
-				appearance = if profile and profile.appearance then profile.appearance else { skinToneId = "Tan", hairStyleId = "bald" },
-				origin = row.origin,
-			}
-		end
-		if id and identity then
-			local charRaw = if id == saved.legacyId then row else (if loadCharacter then loadCharacter("char:" .. id) else nil)
-			if type(charRaw) == "table" then
-				local charTable = charRaw :: Row
-				local profile = Campaign.decode(charTable.campaign)
+		local identity: Row? = nil
+		if id then
+			local raw = if id == saved.legacyId then row else (if loadCharacter then loadCharacter("char:" .. id) else nil)
+			local character = if type(raw) == "table" then raw :: Row else nil
+			local cached = if character then character.characterIdentity else nil
+			local draft = saved.drafts[id]
+			identity = if draft then table.clone(draft)
+				elseif type(cached) == "table" and type((cached :: Row).firstName) == "string" then table.clone(cached :: Row)
+				else { firstName = "Adventurer", age = 18, gender = "Male", bloodlineId = "", race = "Human", level = 1,
+					appearance = { skinToneId = "Tan", hairStyleId = "bald" } }
+			if character then
+				local profile = Campaign.decode(character.campaign)
 				if profile then
 					identity.level = Campaign.level(profile)
 					if profile.appearance then
-						identity.appearance = profile.appearance
+						local look = table.clone(profile.appearance)
+						if look.model == nil and identity.model == "RobloxAvatar" then look.model = "RobloxAvatar" end
+						identity.appearance, identity.model = look, look.model or "CustomR6"
 					end
 				end
-				if charTable.origin ~= nil then
-					identity.origin = charTable.origin
-				end
+				if character.origin ~= nil then identity.origin = character.origin end
 			end
 		end
 		slots[index] = { index = index, locked = index > OPEN_SLOTS, characterId = id, identity = identity }
@@ -101,7 +97,7 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 		if not writable then return nil, "SaveUnavailable" end
 		local saved = if type(updated) == "table" then directory(updated :: Row) else nil
 		if not saved then return nil, "InvalidProfile" end
-		return snapshot(saved, updated :: Row), nil
+		return snapshot(saved, updated :: Row, loadCharacter), nil
 	end
 
 	local function create(userId: number, index: number, identity: Row?): (string?, Failure?)
@@ -123,7 +119,7 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 			end
 			local nextRow = table.clone(row)
 			saved.slots[key] = id
-			saved.drafts[id] = identity
+			saved.drafts[id] = if identity then table.clone(identity) else nil
 			nextRow.characterDirectory = saved
 			return nextRow
 		end)
@@ -132,15 +128,26 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 	end
 
 	-- A stale session must never bind a replacement occupant by slot index.
-	local function profileKey(userId: number, index: number, characterId: string): (string?, Failure?)
-		if index < 1 or index > OPEN_SLOTS or index % 1 ~= 0 then return nil, "LockedSlot" end
+	local function resolve(userId: number, index: number, characterId: string): (string?, Failure?, Row?)
+		if index < 1 or index > OPEN_SLOTS or index % 1 ~= 0 then return nil, "LockedSlot", nil end
 		local raw, available = store.load(userId)
-		if not available then return nil, "SaveUnavailable" end
+		if not available then return nil, "SaveUnavailable", nil end
 		local saved = if type(raw) == "table" then directory(raw :: Row) else nil
-		if not saved then return nil, "InvalidProfile" end
-		if saved.slots[tostring(index)] ~= characterId then return nil, "CharacterChanged" end
+		if not saved then return nil, "InvalidProfile", nil end
+		if saved.slots[tostring(index)] ~= characterId then return nil, "CharacterChanged", nil end
 		local key = "player:" .. userId
-		return if saved.legacyId == characterId then key else "char:" .. characterId, nil
+		local row = raw :: Row
+		local identity = saved.drafts[characterId]
+		if saved.legacyId == characterId then
+			local profile = Campaign.decode(row.campaign)
+			return key, nil, { level = if profile then Campaign.level(profile) else 1, appearance = if profile then profile.appearance else nil }
+		end
+		return "char:" .. characterId, nil, if identity then table.clone(identity) else nil
+	end
+
+	local function profileKey(userId: number, index: number, characterId: string): (string?, Failure?)
+		local key, failure = resolve(userId, index, characterId)
+		return key, failure
 	end
 
 	local function wipe(userId: number, index: number, characterId: string): boolean
@@ -159,7 +166,11 @@ local function new(store: ProfileStore, makeId: () -> string, loadCharacter: ((s
 		return available and committed ~= nil
 	end
 
-	return table.freeze({ list = list, create = create, profileKey = profileKey, wipe = wipe })
+	return table.freeze({ list = list, create = create, profileKey = profileKey, resolve = resolve, wipe = wipe })
 end
 
-return table.freeze({ new = new })
+local function enabled(studio: boolean, studioSlots: boolean, disabled: boolean, skipTitle: boolean): boolean
+	return not disabled and not skipTitle and (not studio or studioSlots)
+end
+
+return table.freeze({ new = new, enabled = enabled })
