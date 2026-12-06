@@ -39,6 +39,7 @@ export type Profile = {
 	trafficClaimedAt: number?,
 	worldBossClaimId: string?,
 	devLevelOverride: number?,
+	tormentUnlocked: number?,
 }
 export type Destination = "Hub" | "ActMap"
 
@@ -168,6 +169,7 @@ function Profile.decode(value: unknown): Profile?
 	end
 	local devLv = if type(raw.devLevelOverride) == "number" and raw.devLevelOverride >= 1
 		then math.clamp(math.floor(raw.devLevelOverride), 1, 100) else nil
+	if raw.tormentUnlocked ~= nil and not integer(raw.tormentUnlocked, 0, ActBattle.MaxTorment) then return nil end
 	return {
 		version = 1, appearance = appearance, yen = raw.yen :: number, stock = stock, gear = gear, belt = belt, actOne = actOne,
 		progression = progression, party = party, stats = stats,
@@ -177,6 +179,7 @@ function Profile.decode(value: unknown): Profile?
 		learnedTechnique = if raw.learnedTechnique == "Hamon" then "Hamon" else nil,
 		worldBossClaimId = if type(raw.worldBossClaimId) == "string" and #raw.worldBossClaimId <= 64 then raw.worldBossClaimId else nil,
 		trafficClaimedAt = if integer(raw.trafficClaimedAt, 0, 2 ^ 53 - 1) then raw.trafficClaimedAt :: number else nil,
+		tormentUnlocked = if raw.tormentUnlocked ~= nil then raw.tormentUnlocked :: number else nil,
 	}
 end
 

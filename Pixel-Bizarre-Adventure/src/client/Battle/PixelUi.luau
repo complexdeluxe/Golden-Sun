@@ -168,23 +168,37 @@ function PixelUi.bar(
 	return outer, set
 end
 
--- How far past the safe area the black backdrop reaches, in screen pixels.
+-- How far past the safe area the backdrop reaches, in screen pixels.
 local BACKDROP_BLEED = 400
+local DEEP_INK = Color3.fromHex("#120c20")
 
--- Builds the 320 x 180 root inside a letterbox and keeps it at the largest
--- whole-number scale that fits. The letterbox is the device's safe area, so
--- a notch or a phone's home indicator never covers a control; a black
--- backdrop fills the rest of the screen behind it.
+local integerLock = false
+local refitListeners: { () -> () } = {}
+
+function PixelUi.setIntegerLock(locked: boolean)
+	integerLock = locked
+	for i = #refitListeners, 1, -1 do
+		refitListeners[i]()
+	end
+end
+
+function PixelUi.isIntegerLocked(): boolean
+	return integerLock
+end
+
+-- Builds the 320 x 180 root cleanly scaled inside the full viewport (fractional exact-fit
+-- by default so screens fill cleanly with #120c20 ink framing, or whole-number steps when
+-- integerLock is enabled in Settings).
 function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
+	screenGui.IgnoreGuiInset = true
 	screenGui.ScreenInsets = Enum.ScreenInsets.None
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- ScreenGuis do not clip, so this oversized frame reaches the screen edges
-	-- outside the safe area.
+	-- ScreenGuis do not clip, so this oversized frame reaches the screen edges cleanly.
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
-	backdrop.BackgroundColor3 = Color3.fromHex("#120c20")
+	backdrop.BackgroundColor3 = DEEP_INK
 	backdrop.BorderSizePixel = 0
 	backdrop.Position = UDim2.fromOffset(-BACKDROP_BLEED, -BACKDROP_BLEED)
 	backdrop.Size = UDim2.new(1, 2 * BACKDROP_BLEED, 1, 2 * BACKDROP_BLEED)
@@ -193,7 +207,7 @@ function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
 
 	local letterbox = Instance.new("Frame")
 	letterbox.Name = "Letterbox"
-	letterbox.BackgroundColor3 = Color3.fromHex("#120c20")
+	letterbox.BackgroundColor3 = DEEP_INK
 	letterbox.BackgroundTransparency = 1
 	letterbox.BorderSizePixel = 0
 	letterbox.Size = UDim2.fromScale(1, 1)
@@ -213,13 +227,25 @@ function PixelUi.integerScaledRoot(screenGui: ScreenGui): Frame
 	scale.Parent = root
 
 	local function refit()
+		if not letterbox.Parent then
+			return
+		end
 		local size = letterbox.AbsoluteSize
 		if size.X <= 0 or size.Y <= 0 then
 			return
 		end
-		scale.Scale = math.min(size.X / PixelUi.NATIVE_WIDTH, size.Y / PixelUi.NATIVE_HEIGHT)
+		local fit = math.min(size.X / PixelUi.NATIVE_WIDTH, size.Y / PixelUi.NATIVE_HEIGHT)
+		scale.Scale = if integerLock and fit >= 1 then math.floor(fit) else fit
 	end
-	letterbox:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
+	table.insert(refitListeners, refit)
+	local sizeConn = letterbox:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
+	root.Destroying:Once(function()
+		sizeConn:Disconnect()
+		local idx = table.find(refitListeners, refit)
+		if idx then
+			table.remove(refitListeners, idx)
+		end
+	end)
 	refit()
 
 	return root

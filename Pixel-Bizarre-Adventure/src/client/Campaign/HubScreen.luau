@@ -41,6 +41,8 @@ local PartSelect = require(script.Parent.Windows.PartSelect)
 local StationWindow = require(script.Parent.Windows.StationWindow)
 local LevelFrame = require(script.Parent.Windows.LevelFrame)
 local HolyWarPlayerList = require(script.Parent.Windows.HolyWarPlayerList)
+local SettingsScreen = require(script.Parent.Parent.Title.SettingsScreen)
+local PlayerAttributes = require(ReplicatedStorage.Shared.Contracts.PlayerAttributes)
 
 type Snapshot = HubTypes.CampaignSnapshot
 type ShopOffer = HubTypes.ShopOffer
@@ -139,8 +141,8 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 	local townParty = WindowKit.button(townButtons, "Party", 292, 8, 58, 24, "PARTY", "Normal", 9)
 	-- Set below, once the station handlers exist.
 	local townScene: MoriohHubScene.Scene? = nil
-	-- Compact Top-Right: Server Name + SERVER AGE + compact MENU pill.
-	local serverBox = WindowKit.frame(townButtons, "ServerInfo", 392, 5, 166, 26)
+	-- Compact Top-Right: Server Name + SERVER AGE + compact SETTINGS & MENU pills.
+	local serverBox = WindowKit.frame(townButtons, "ServerInfo", 332, 5, 166, 26)
 	local serverName = if game.JobId ~= "" then ServerDirectory.nameFor(game.JobId) else "MORIOH STUDIO"
 	local serverTitle = WindowKit.label(serverBox, "Name", 0, 1, 166, 12, string.upper(serverName), 8, MenuKit.Colors.GoldHi, Enum.TextXAlignment.Right)
 	serverTitle.TextStrokeTransparency = 0.2
@@ -167,7 +169,8 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			if clockAlive then tickClock() end
 		end
 	end)
-	-- Compact MENU button on far top-right; first press asks, second confirms.
+	-- Compact SETTINGS + MENU pills on far top-right; MENU first press asks, second confirms.
+	local townSettings = WindowKit.button(townButtons, "Settings", 502, 8, 58, 22, "SETTINGS", "Normal", 7)
 	local townMenu = WindowKit.button(townButtons, "MainMenu", 564, 8, 70, 22, "MENU", "Normal", 8)
 	local menuArmedAt = -math.huge
 	townMenu.button.Activated:Connect(function()
@@ -195,21 +198,41 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 			townMenu.setText("MENU")
 		end
 	end)
-	-- Mount Holy War X custom player list (replaces default Roblox leaderboard on top-right).
+	-- Mount Holy War X custom player list (affiliation is strictly Gang/Guild, never clan/bloodline).
 	local currentLevelRef = 1
-	local currentBloodlineRef: string? = if actions.identity then actions.identity.bloodline else nil
 	local playerList = HolyWarPlayerList.mount(townControls, {
 		getLocalLevel = function() return currentLevelRef end,
-		getLocalClan = function() return currentBloodlineRef end,
+		getLocalClan = function()
+			local g = Players.LocalPlayer:GetAttribute(PlayerAttributes.Guild)
+			return if type(g) == "string" and g ~= "" then g else nil
+		end,
 		toast = actions.toast,
 		onInspect = function(plr: Player)
 			local isMe = plr == Players.LocalPlayer
-			local lv = if isMe then currentLevelRef else (plr:GetAttribute("PbaLevel") :: number? or 1)
-			local clan = if isMe then (currentBloodlineRef or "No Affiliation") else "No Affiliation"
-			actions.toast(`{string.upper(plr.DisplayName)}  ·  LV {lv}  ·  {string.upper(clan)}`)
+			local lv = if isMe then currentLevelRef else (plr:GetAttribute(PlayerAttributes.Level) :: number? or 1)
+			local g = plr:GetAttribute(PlayerAttributes.Guild)
+			local guildStr = if type(g) == "string" and g ~= "" then string.upper(g) else nil
+			actions.toast(if guildStr then `{string.upper(plr.DisplayName)} [{guildStr}]  ·  LV {lv}` else `{string.upper(plr.DisplayName)}  ·  LV {lv}`)
 		end,
 	})
 	local windowLayer = WindowKit.layer(root)
+	local settingsOverlay: SettingsScreen.Page? = nil
+	townSettings.button.Activated:Connect(function()
+		if settingsOverlay then
+			settingsOverlay.destroy()
+			settingsOverlay = nil
+			return
+		end
+		settingsOverlay = SettingsScreen.new(windowLayer, {
+			back = function()
+				if settingsOverlay then
+					settingsOverlay.destroy()
+					settingsOverlay = nil
+				end
+			end,
+			toast = actions.toast,
+		})
+	end)
 	local backToTown = CampaignUi.button(frame, "BackToTown", 4, 155, 94, 23, "BACK TO TOWN")
 	local townConnection: RBXScriptConnection? = nil
 	-- The Bazaar is the Hub's own Shop page, shown in an 85% window over the town.
@@ -1083,15 +1106,22 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		townScene = MoriohHubScene.new(townControls, visitStation, claimFirstDay, {
 			onBonusYen = function(amount: number, source: string)
 				actions.toast(`★ {source}! +{amount} YEN!`)
-				actions.submit({
-					kind = "ClaimBonusYen",
-					source = if source == "Golden Train" then "GoldenTrain" else "GoldenCar",
-					amount = amount,
-				})
+				local currentSnap = snapshot
+				local offer = if currentSnap then currentSnap.traffic else nil
+				if offer then
+					actions.submit({ kind = "ClickTraffic", offerId = offer.id })
+				else
+					local isTrain = string.find(source, "Train", 1, true) ~= nil
+					actions.submit({
+						kind = "ClaimBonusYen",
+						source = if isTrain then "GoldenTrain" else "GoldenCar",
+						amount = amount,
+					})
+				end
 			end,
 			onInspectPlayer = function(plr: Player)
 				local isMe = plr == Players.LocalPlayer
-				local lv = if isMe then currentLevelRef else (plr:GetAttribute("PbaLevel") :: number? or 1)
+				local lv = if isMe then currentLevelRef else (plr:GetAttribute(PlayerAttributes.Level) :: number? or 1)
 				actions.toast(`INSPECT: {string.upper(plr.DisplayName)}  ·  LV {lv}`)
 			end,
 		})
@@ -1152,6 +1182,10 @@ function HubScreen.new(root: Frame, actions: Screen.Actions): Screen.Screen
 		closePicker()
 		closeShop()
 		clockAlive = false
+		if settingsOverlay then
+			settingsOverlay.destroy()
+			settingsOverlay = nil
+		end
 		playerList.destroy()
 		if townScene then townScene.destroy() end
 		if town then town.close() end

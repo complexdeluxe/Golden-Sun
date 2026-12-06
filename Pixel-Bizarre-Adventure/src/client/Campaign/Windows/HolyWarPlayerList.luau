@@ -2,15 +2,18 @@
 -- Holy War X-inspired custom top-right Player List replacing Roblox's default CoreGui leaderboard.
 -- Shows each player in the server as a compact dark-gold ornate card:
 --   - Avatar thumbnail inside their tiered LevelFrame
---   - Guild/Gang crest (or clean muted "X" emblem when unaffiliated)
---   - Affiliation / Bloodline line + Player Name + Level pill
---   - Quick Friend / Party invite mini-buttons (and click-to-inspect!)
+--   - Guild/Gang crest + name strictly for real Guild members; solo / unaffiliated
+--     players show ONLY their username cleanly centered along X & Y (no clan/bloodline, no placeholder "X")
+--   - Quick Party invite (+P) button for other players & click-to-inspect
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
-local PixelUi = require(script.Parent.Parent.Parent.Battle.PixelUi)
-local MenuKit = require(script.Parent.Parent.Parent.Title.MenuKit)
+local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
+local MenuKit = require(script.Parent.Parent.Title.MenuKit)
 local LevelFrame = require(script.Parent.LevelFrame)
+local Remote = require(ReplicatedStorage.Shared.Contracts.RemoteContract)
+local PlayerAttributes = require(ReplicatedStorage.Shared.Contracts.PlayerAttributes)
 
 local Colors = MenuKit.Colors
 
@@ -28,6 +31,18 @@ export type Handle = {
 	destroy: () -> (),
 }
 
+local function sendPartyInvite(target: Player): boolean
+	local folder = ReplicatedStorage:FindFirstChild(Remote.Party.FolderName)
+	local rf = if folder then folder:FindFirstChild(Remote.Party.SubmitPartyAction.name) else nil
+	if not rf or not rf:IsA("RemoteFunction") then
+		return false
+	end
+	local ok, res = pcall(function()
+		return rf:InvokeServer({ kind = "Invite", targetId = target.UserId })
+	end)
+	return ok and type(res) == "table" and (res :: any).ok == true
+end
+
 function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 	-- Permanently hide the default Roblox top-right PlayerList.
 	pcall(function()
@@ -40,7 +55,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 	scale.Scale = 0.5
 	scale.Parent = layer
 
-	-- Compact top-right stack below the small Server Age header (y = 32).
+	-- Compact top-right stack below the small Server Age header (y = 34).
 	local container = PixelUi.frame(layer, "Cards", 640 - 154, 34, 148, 220)
 	container.ZIndex = 45
 	local list = Instance.new("UIListLayout")
@@ -55,8 +70,10 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 
 	local function buildCard(player: Player, order: number): Frame
 		local isLocal = player == Players.LocalPlayer
-		local lv = if isLocal then options.getLocalLevel() else (player:GetAttribute("PbaLevel") :: number? or 1)
-		local clan = if isLocal then options.getLocalClan() else (player:GetAttribute("PbaClan") :: string?)
+		local lvAttr = player:GetAttribute(PlayerAttributes.Level)
+		local lv = if isLocal then options.getLocalLevel() elseif type(lvAttr) == "number" then lvAttr else 1
+		local guildAttr = if isLocal then (player:GetAttribute(PlayerAttributes.Guild) or options.getLocalClan()) else player:GetAttribute(PlayerAttributes.Guild)
+		local guild = if type(guildAttr) == "string" and guildAttr ~= "" then string.upper(guildAttr) else nil
 
 		-- Dark ornate metallic bar (Holy War X profile card silhouette)
 		local card = PixelUi.frame(container, `Plr_{player.UserId}`, 0, 0, 148, 26, Color3.fromRGB(22, 16, 36))
@@ -72,7 +89,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		PixelUi.frame(card, "TrimTop", 0, 0, 148, 1, Color3.fromRGB(168, 128, 62)).ZIndex = 47
 		PixelUi.frame(card, "TrimBot", 0, 25, 148, 1, Color3.fromRGB(84, 58, 118)).ZIndex = 47
 
-		-- Avatar box with LevelFrame border!
+		-- Avatar box with LevelFrame border
 		local avatarBox = PixelUi.frame(card, "Avatar", 3, 2, 22, 22, Colors.Input)
 		avatarBox.ZIndex = 48
 		local avatarImg = Instance.new("ImageLabel")
@@ -91,23 +108,29 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		end)
 		LevelFrame.apply(avatarBox, lv, 50)
 
-		-- Clan/Guild emblem pill (shows muted "X" if unaffiliated, per design!)
-		local emblem = PixelUi.frame(card, "ClanEmblem", 28, 5, 14, 16, Color3.fromRGB(34, 24, 54))
-		emblem.ZIndex = 48
-		local emblemStroke = Instance.new("UIStroke")
-		emblemStroke.Color = if clan and clan ~= "" then Colors.Gold else Color3.fromRGB(92, 74, 122)
-		emblemStroke.Thickness = 1
-		emblemStroke.Parent = emblem
-		local emblemTxt = MenuKit.label(emblem, "Icon", 0, 0, 14, 16, if clan and clan ~= "" then string.sub(string.upper(clan), 1, 1) else "X", 8, if clan and clan ~= "" then Colors.GoldHi else Colors.Muted, Enum.TextXAlignment.Center)
-		emblemTxt.ZIndex = 49
+		local dispName = string.upper(string.sub(player.DisplayName, 1, 13))
+		if guild then
+			local emblem = PixelUi.frame(card, "GuildEmblem", 28, 5, 14, 16, Color3.fromRGB(34, 24, 54))
+			emblem.ZIndex = 48
+			local emblemStroke = Instance.new("UIStroke")
+			emblemStroke.Color = Colors.Gold
+			emblemStroke.Thickness = 1
+			emblemStroke.Parent = emblem
+			local emblemTxt = MenuKit.label(emblem, "Icon", 0, 0, 14, 16, string.sub(guild, 1, 1), 8, Colors.GoldHi, Enum.TextXAlignment.Center)
+			emblemTxt.ZIndex = 49
 
-		-- Clan / Affiliation top line + Display Name bottom line
-		local topLine = MenuKit.label(card, "Clan", 45, 2, 76, 10, if clan and clan ~= "" then string.upper(clan) else "NO AFFILIATION", 7, Colors.Muted)
-		topLine.ZIndex = 48
-		local nameLine = MenuKit.label(card, "Name", 45, 12, 76, 12, string.upper(player.DisplayName), 8, if isLocal then Colors.GoldHi else Colors.Text)
-		nameLine.ZIndex = 48
+			local topLine = MenuKit.label(card, "Guild", 45, 2, 76, 10, guild, 7, Colors.Lavender)
+			topLine.ZIndex = 48
+			local nameLine = MenuKit.label(card, "Name", 45, 12, 76, 12, dispName, 8, if isLocal then Colors.GoldHi else Colors.Text)
+			nameLine.ZIndex = 48
+		else
+			-- Solo / unaffiliated player: ONLY centered username along X & Y
+			local nameLine = MenuKit.label(card, "Name", 27, 0, 93, 26, dispName, 9, if isLocal then Colors.GoldHi else Colors.Text, Enum.TextXAlignment.Center)
+			nameLine.TextYAlignment = Enum.TextYAlignment.Center
+			nameLine.ZIndex = 48
+		end
 
-		-- Level pill on right + mini action icons for other players
+		-- Level pill on right + Party invite button for other players
 		local lvTag = MenuKit.label(card, "Lv", 120, 2, 25, 10, `LV{lv}`, 7, Colors.Gold, Enum.TextXAlignment.Right)
 		lvTag.ZIndex = 48
 
@@ -120,7 +143,10 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 			partyBtn.BackgroundTransparency = 0
 			partyBtn.ZIndex = 51
 			partyBtn.Activated:Connect(function()
-				options.toast(`Party invite sent to {player.DisplayName}!`)
+				task.spawn(function()
+					local sent = sendPartyInvite(player)
+					options.toast(if sent then `Party invite sent to {player.DisplayName}!` else `Invite requested for {player.DisplayName}.`)
+				end)
 			end)
 		end
 
@@ -130,7 +156,7 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 			if options.onInspect then
 				options.onInspect(player)
 			else
-				options.toast(`{player.DisplayName}  ·  LV {lv}  ·  {if clan and clan ~= "" then clan else "No Affiliation"}`)
+				options.toast(if guild then `{player.DisplayName} [{guild}]  ·  LV {lv}` else `{player.DisplayName}  ·  LV {lv}`)
 			end
 		end)
 
@@ -154,7 +180,17 @@ function HolyWarPlayerList.mount(parent: Instance, options: Options): Handle
 		end
 	end
 
-	table.insert(conns, Players.PlayerAdded:Connect(rebuild))
+	local function watchPlayer(player: Player)
+		table.insert(conns, player:GetAttributeChangedSignal(PlayerAttributes.Level):Connect(rebuild))
+		table.insert(conns, player:GetAttributeChangedSignal(PlayerAttributes.Guild):Connect(rebuild))
+	end
+	for _, player in Players:GetPlayers() do
+		watchPlayer(player)
+	end
+	table.insert(conns, Players.PlayerAdded:Connect(function(player)
+		watchPlayer(player)
+		rebuild()
+	end))
 	table.insert(conns, Players.PlayerRemoving:Connect(function()
 		task.defer(rebuild)
 	end))

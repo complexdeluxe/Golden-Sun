@@ -17,6 +17,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local MenuKit = require(script.Parent.MenuKit)
@@ -29,15 +30,21 @@ local MenuMotion = require(script.Parent.MenuMotion)
 local PresetAvatar = require(script.Parent.PresetAvatar)
 local HubAvatar = require(script.Parent.Parent.Campaign.HubAvatar)
 local CharacterName = require(ReplicatedStorage.Shared.Core.CharacterName)
+local DevAuth = require(ReplicatedStorage.Shared.Core.DevAuth)
 
 local Colors = MenuKit.Colors
 
 local DEFAULT_AGE = 17
--- Free rolls for one new character.
-local ROLLS = 3
+-- Free rolls for one new character (cached per slot across < BACK).
+local ROLLS = 10
 local ROW_H = 15
 local TIER_H = 18
 local slotRollsCache: { [number]: { rollsLeft: number, bloodlineId: string? } } = {}
+
+local function isDevUser(): boolean
+	local lp = Players.LocalPlayer
+	return DevAuth.isAllowed(if lp then lp.UserId else 0, RunService:IsStudio())
+end
 
 local ORIGIN_TEXT: { [SlotStore.Origin]: string } = { Part1_Hamon = "PART 1 HAMON", Part3_Stand = "PART 3 STAND" }
 
@@ -67,6 +74,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	local origin: SlotStore.Origin = "Part3_Stand"
 	local modelMode: "CustomR6" | "RobloxAvatar" = "CustomR6"
 	local cachedRolls = slotRollsCache[slotIndex]
+	local isDev = isDevUser()
 	local bloodlineId: string? = if cachedRolls then cachedRolls.bloodlineId else nil
 	local rollsLeft = if cachedRolls then cachedRolls.rollsLeft else ROLLS
 	local typedName = ""
@@ -108,11 +116,12 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	MenuKit.divider(left, 8, 100, 184)
 
 	MenuKit.label(left, "BloodlineLabel", 10, 106, 100, 18, "BLOODLINE", MenuKit.SMALL, Colors.Gold)
-	local roll = MenuKit.button(left, "Roll", 108, 104, 82, 21, "ROLL (3)", "Gold", MenuKit.SMALL, true)
+	local roll = MenuKit.button(left, "Roll", 108, 104, 82, 21, `ROLL ({rollsLeft})`, "Gold", MenuKit.SMALL, true)
 	local badge = MenuKit.panel(left, "Rolled", 10, 129, 180, 20, nil, Colors.Gold, Colors.Header).frame
 	local rolled = MenuKit.label(badge, "Text", 4, 0, 172, 20, "", MenuKit.SMALL, Colors.GoldHi, Enum.TextXAlignment.Center)
 	rolled.ZIndex = 2
-	MenuKit.label(left, "ListTitle", 10, 152, 180, 12, "CHANCE PER ROLL:", MenuKit.TINY, Colors.Muted)
+	MenuKit.label(left, "ListTitle", 10, 152, 180, 12,
+		if isDev then "CHANCE (DEV: CLICK TO EQUIP):" else "CHANCE PER ROLL:", MenuKit.TINY, Colors.Muted)
 
 	local scroller = Instance.new("ScrollingFrame")
 	scroller.Name = "Bloodlines"
@@ -129,7 +138,7 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 	scroller.ZIndex = 2
 	scroller.Parent = left
 
-	type Row = { frame: Frame, stroke: UIStroke, name: TextLabel, y: number }
+	type Row = { frame: Frame, stroke: UIStroke, name: TextLabel, y: number, press: TextButton? }
 	local rows: { [string]: Row } = {}
 	local y = 2
 	local listW = 180
@@ -168,7 +177,13 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 				RarityFx.paintText(name, rarity)
 				local chance = MenuKit.label(row, "Chance", listW - 52, 0, 48, ROW_H - 1, Bloodlines.formatChance(Bloodlines.chance(line)), MenuKit.TINY, Colors.Text, Enum.TextXAlignment.Right)
 				chance.ZIndex = 3
-				rows[line.id] = { frame = row, stroke = stroke, name = name, y = y }
+				local rowPress: TextButton? = nil
+				if isDev then
+					local pick = PixelUi.button(row, "DevPick", 0, 0, listW, ROW_H - 1, "")
+					pick.ZIndex = 5
+					rowPress = pick
+				end
+				rows[line.id] = { frame = row, stroke = stroke, name = name, y = y, press = rowPress }
 				if rarity == "Bizarre" then
 					table.insert(stops, RarityFx.emit(name, root, function()
 						return true
@@ -385,11 +400,13 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		refresh()
 	end)
 	on(roll.button.Activated, function()
-		if rollsLeft <= 0 then
+		if rollsLeft <= 0 and not isDev then
 			callbacks.toast("No rolls left for this character.")
 			return
 		end
-		rollsLeft -= 1
+		if rollsLeft > 0 then
+			rollsLeft -= 1
+		end
 		local line = Bloodlines.roll()
 		bloodlineId = line.id
 		slotRollsCache[slotIndex] = { rollsLeft = rollsLeft, bloodlineId = bloodlineId }
@@ -408,6 +425,16 @@ function CharacterCreator.new(canvas: Frame, slotIndex: number, callbacks: Callb
 		end
 		refresh()
 	end)
+	for id, row in rows do
+		if row.press then
+			on(row.press.Activated, function()
+				bloodlineId = id
+				slotRollsCache[slotIndex] = { rollsLeft = rollsLeft, bloodlineId = bloodlineId }
+				hintText = ""
+				refresh()
+			end)
+		end
+	end
 	on(hamon.button.Activated, function()
 		origin = "Part1_Hamon"
 		refresh()

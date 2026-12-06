@@ -61,6 +61,7 @@ type State = {
 	trafficWindow: number?,
 	pendingDrops: { string }?,
 	torment: boolean?,
+	tormentLevel: number?,
 	releaseMode: boolean,
 }
 
@@ -375,6 +376,7 @@ local function snapshot(state: State): Hub.CampaignSnapshot
 		party = partyView(record),
 		stats = statsView(record, origin),
 		loadout = loadout,
+		tormentUnlocked = record.profile.tormentUnlocked or 0,
 	}
 end
 
@@ -586,6 +588,14 @@ local function new(
 			if won and not intermediate then
 				local part = Progression.part(fight.origin, act).storyPart
 				local node = Progression.node(fight.origin, act, id)
+				if node.kind == "Flag" then
+					local curU = profile.tormentUnlocked or 0
+					if curU == 0 then
+						profile.tormentUnlocked = 1
+					elseif state.tormentLevel and state.tormentLevel >= curU and curU < ActBattle.MaxTorment then
+						profile.tormentUnlocked = curU + 1
+					end
+				end
 				if not state.pendingDrops then
 					local firstArrow = fight.origin == "Part3_Stand" and not profile.starterStand
 						and (profile.stock["stand-arrow:3"] or 0) == 0
@@ -816,13 +826,19 @@ local function new(
 				end
 			end
 			if not option then return reject("NodeLocked", "Clear the previous node first.", state) end
-			-- Support optional :hard (+20%) / :extreme (+45%) difficulty suffixes on non-Castle nodes.
+			-- Support :torment{N} (Flags) and :hard / :extreme suffixes.
 			local rawOptId = request.playOptionId
 			local diffMult = 1
 			local torment = false
-			if string.sub(rawOptId, -8) == ":torment" then
-				torment, diffMult = true, 1.65
-				rawOptId = string.sub(rawOptId, 1, -9)
+			local tormentLevel: number? = nil
+			local targetNode = Progression.node(assert(state.record.tutorial.origin), currentScene.map.act, request.nodeId)
+			local tormentSuffix, tormentDigits = string.match(rawOptId, "(:torment(%d*))$")
+			if tormentSuffix then
+				torment = true
+				local parsed = if tormentDigits ~= "" then tonumber(tormentDigits) else 1
+				tormentLevel = math.clamp(parsed or 1, 1, ActBattle.MaxTorment)
+				diffMult = if targetNode.kind == "Flag" then 1 else 1.65
+				rawOptId = string.sub(rawOptId, 1, #rawOptId - #tormentSuffix)
 			elseif request.nodeId ~= "Castle" then
 				if string.sub(rawOptId, -8) == ":extreme" then
 					diffMult = 1.45
@@ -887,7 +903,7 @@ local function new(
 				bonus.power += power
 				fight = ActBattle.new(attempt, origin, Profile.level(profile), stock,
 					physical, focus, partner(state.record), roll, battleNow, bonus,
-					LoadoutValidator.battleMoves(loadout), standSheetKey, diffMult * scale)
+					LoadoutValidator.battleMoves(loadout), standSheetKey, diffMult * scale, tormentLevel)
 				scaleAuthoredOpponents(fight, diffMult * scale)
 				if selectedPath and run then
 					local actor = fight.battle.actors.player.view
@@ -898,6 +914,7 @@ local function new(
 					end
 				end
 				state.torment = torment
+				state.tormentLevel = tormentLevel
 				state.fight = fight
 				state.flagFightId = if selectedPath then fight.attempt.battleId else nil
 			end
@@ -1273,7 +1290,7 @@ local function new(
 			local origin = assert(state.record.tutorial.origin)
 			for _, node in current.map.nodes do
 				if node.id == nodeId and Progression.node(origin, current.map.act, node.id).kind == "Flag" then
-					local base = string.gsub(string.gsub(string.gsub(optionId, ":torment$", ""), ":extreme$", ""), ":hard$", "")
+					local base = string.gsub(string.gsub(string.gsub(optionId, ":torment%d*$", ""), ":extreme$", ""), ":hard$", "")
 					for _, option in node.playOptions do
 						if option.id == base and option.legality.canUse then return current.map.act end
 					end

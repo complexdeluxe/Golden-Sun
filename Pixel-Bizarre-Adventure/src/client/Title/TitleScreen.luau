@@ -39,6 +39,7 @@ local UserInputService = game:GetService("UserInputService")
 local AssetManifest = require(ReplicatedStorage.Shared.Contracts.AssetManifest)
 local PixelUi = require(script.Parent.Parent.Battle.PixelUi)
 local TitleUi = require(script.Parent.TitleUi)
+local MenuKit = require(script.Parent.MenuKit)
 local SlotStore = require(script.Parent.SlotStore)
 local SlotSelect = require(script.Parent.SlotSelect)
 local CharacterCreator = require(script.Parent.CharacterCreator)
@@ -608,6 +609,24 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 
 	local version = TitleUi.label(canvas, "Version", CANVAS_WIDTH - 210, CANVAS_HEIGHT - 18, 200, 14, config.versionText, TitleUi.SMALL, TitleUi.Colors.Dim, Enum.TextXAlignment.Right)
 	version.ZIndex = 7
+
+	-- Collapsible Top-Right Update Log & Codes panel (visible on Menu)
+	local updateBox = MenuKit.panel(menuLayer, "UpdateLog", CANVAS_WIDTH - 176, 10, 166, 98, "UPDATE LOG").frame
+	updateBox.ZIndex = 7
+	local logExpanded = true
+	local logToggle = MenuKit.button(updateBox, "Toggle", 142, 3, 20, 14, "-", nil, MenuKit.TINY)
+	local logBody = MenuKit.label(updateBox, "Lines", 6, 22, 154, 72,
+		"PBA UPDATE LIVE!\n- DEFENSE RINGS & TORMENT\n- GOLD & DIAMOND VEHICLES\n- TWO-BOX SKILLS & STANDS\nCODES: RELEASE SOON!",
+		MenuKit.TINY, MenuKit.Colors.Text)
+	logBody.TextWrapped = true
+	logBody.TextYAlignment = Enum.TextYAlignment.Top
+	logBody.TextTruncate = Enum.TextTruncate.None
+	table.insert(connections, logToggle.button.Activated:Connect(function()
+		logExpanded = not logExpanded
+		logBody.Visible = logExpanded
+		logToggle.setText(if logExpanded then "-" else "+")
+		updateBox.Size = UDim2.fromOffset(166, if logExpanded then 98 else 20)
+	end))
 
 	-- Near the bottom, on a dark strip so it reads over any page.
 	local toastLabel = TitleUi.label(canvas, "Toast", 100, CANVAS_HEIGHT - 62, CANVAS_WIDTH - 200, 18, "", TitleUi.SMALL, GOLD, Enum.TextXAlignment.Center)

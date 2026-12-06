@@ -112,6 +112,7 @@ export type CampaignSnapshot = {
 	party: PartyView?,
 	stats: StatsView?,
 	loadout: Loadout.View?,
+	tormentUnlocked: number?,
 }
 
 return table.freeze({})
