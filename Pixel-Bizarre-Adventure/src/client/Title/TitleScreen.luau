@@ -611,6 +611,7 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	version.ZIndex = 7
 
 	-- Collapsible Top-Right Update Log & Codes panel (visible on Menu)
+	local connections: { RBXScriptConnection } = {}
 	local updateBox = MenuKit.panel(menuLayer, "UpdateLog", CANVAS_WIDTH - 176, 10, 166, 98, "UPDATE LOG").frame
 	updateBox.ZIndex = 7
 	local logExpanded = true
@@ -668,7 +669,6 @@ function TitleScreen.show(playerGui: Instance, store: SlotStore.Store?, showOpti
 	local done = Instance.new("BindableEvent")
 	local chosen: SlotStore.Slot? = nil
 	local leaving = false
-	local connections: { RBXScriptConnection } = {}
 	local pageKind: "Menu" | "Slots" | "Creator" | "Servers" | "Settings" = "Menu"
 	local page: { destroy: () -> () }? = nil
 	local selected = 1

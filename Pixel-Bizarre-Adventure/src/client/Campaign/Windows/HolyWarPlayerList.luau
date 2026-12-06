@@ -32,7 +32,9 @@ export type Handle = {
 }
 
 local function sendPartyInvite(target: Player): boolean
-	local folder = ReplicatedStorage:FindFirstChild(Remote.Party.FolderName)
+	local shared = ReplicatedStorage:FindFirstChild("Shared")
+	local folder = (if shared then shared:FindFirstChild(Remote.Party.FolderName) else nil)
+		or ReplicatedStorage:FindFirstChild(Remote.Party.FolderName)
 	local rf = if folder then folder:FindFirstChild(Remote.Party.SubmitPartyAction.name) else nil
 	if not rf or not rf:IsA("RemoteFunction") then
 		return false
