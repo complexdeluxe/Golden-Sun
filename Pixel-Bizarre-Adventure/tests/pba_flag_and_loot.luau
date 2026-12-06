@@ -91,8 +91,23 @@ local function player(view: Map.ActBattleSnapshot)
 	error("Missing player")
 end
 
+local function defending(view: Map.ActBattleSnapshot): boolean
+	local prompt = view.qtePrompt
+	return prompt ~= nil and prompt.mode == "Manual" and prompt.defense ~= nil
+end
+
+local function letHitsLand(view: Map.ActBattleSnapshot): Map.ActBattleSnapshot
+	while defending(view) do
+		local _, closesAt = session.nextCheck(user)
+		now = assert(closesAt) + 0.01
+		view = battle(assert(session.expireChecks(user, view.battleId)))
+	end
+	return view
+end
+
 local function finish(view: Map.ActBattleSnapshot): Map.ActBattleSnapshot
-	for _ = 1, 75 do
+	for _ = 1, 100 do
+		view = letHitsLand(view)
 		if view.outcome ~= "InProgress" then break end
 		local actor = assert(view.activeActorId)
 		local attack = false
@@ -124,6 +139,8 @@ local opening = currentFight()
 local initialEnemyHp = opening.actors[2].maxHp
 local openingActor = player(opening)
 for _ = 1, 3 do
+	opening = letHitsLand(opening)
+	if opening.outcome ~= "InProgress" then break end
 	local actor = assert(opening.activeActorId)
 	local defended = false
 	for _, option in opening.primaryOptions do
@@ -139,6 +156,7 @@ for _ = 1, 3 do
 			battleId = opening.battleId, expectedRevision = opening.revision, actorId = actor } }))
 	end
 end
+opening = letHitsLand(opening)
 local first = finish(opening)
 local mid = assert(snap.flagRun)
 assert(mid.phase == "ChooseNext" and mid.hp == player(first).hp and mid.resolve == player(first).resolve)
